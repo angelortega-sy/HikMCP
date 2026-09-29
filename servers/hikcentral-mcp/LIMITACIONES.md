@@ -96,12 +96,29 @@ igual (`hcPostPaged` agrega páginas y devuelve todo). No es un bug — el total
 de este equipo es 16 — pero **un equipo grande podría devolver cientos de
 filas de una vez**. `hcPostPaged` tiene tope de 50 páginas para acotarlo.
 
-## 8. No existe `hc_device_list`
+## 8. Inventario de equipos: `hc_device_list` existe (esto SÍ se corrigió)
 
-Sólo hay inventario a nivel **cámara** (`hc_camera_list`). El YAML expone
-`/api/resource/v1/devices` (equipos) pero **no está implementado** como tool.
-Por eso la única forma de saber qué grabadores hay hoy es leer
-`encodeDevIndexCode` de las cámaras. Limitante conocido, pendiente Fase B/C.
+Antes sólo había `hc_camera_list`. Ahora `hc_device_list` pega a
+`/api/resource/v1/encodeDevice/encodeDeviceList` y trae el equipo real:
+
+```
+encodeDevIndexCode 30 · encodeDevName "Chihuahua" · 192.168.10.164:8000
+encodeDevCode DS-7616NXI-K2/16P/VPro 1620260314CCRRGR7399999WC
+treatyType hiksdk_net · status 1 (online)
+```
+
+Las 16 cámaras cuelgan de ese mismo `encodeDevIndexCode: "30"` (NVR de 16
+canales, una sola unidad física).
+
+Dos endpoints del YAML **no sirven** en esta versión (V3.1.0.0), verificado en vivo:
+
+| Endpoint | Resultado real |
+|---|---|
+| `/api/resource/v1/encodeDevice/indexCode/{id}/encodeDeviceInfo` | `code 8` "This product version is not supported." |
+| `/api/resource/v1/encodeDevice/advance/encodeDeviceList` | funciona pero devuelve **exactamente lo mismo** que el normal |
+
+Por eso no existe `hc_device_info`: la lista ya trae nombre, IP, puerto, modelo,
+serial, protocolo y estado; la tool de detalle sólo añadiría un error.
 
 ## 9. Descarga de video: 2 pasos, caducidad y **ventana máx. de 1 minuto**
 
@@ -144,11 +161,12 @@ Cerrar la suscripción es `hc_event_unsubscribe` con los mismos `eventTypes`
 
 ## 11. Ejercitadas de verdad contra el gateway (2026-09-29)
 
-Todas las 17 tools se invocaron contra el equipo real. Resultado:
+Todas las 18 tools se invocaron contra el equipo real. Resultado:
 
 | Tool                                     | Resultado                                        |
 | ---------------------------------------- | ------------------------------------------------ |
 | `hc_version`                             | ✓ V3.1.0.0                                       |
+| `hc_device_list`                         | ✓ 1 equipo: "Chihuahua" DS-7616NXI-K2/16P/VPro   |
 | `hc_camera_list`                         | ✓ 16 cámaras                                     |
 | `hc_preview_urls`                        | ✓ rtsp / websocket / hls / rtmp                 |
 | `hc_preset_list`                         | ✓ `total: 0` (sin presets configurados)          |

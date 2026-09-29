@@ -4,9 +4,10 @@ import { TOOL_DEFS, WRITE_TOOL_NAMES, runTool, visibleTools } from '../src/tools
 // Gate: TOOL_DEFS is the single source of truth. Adding a tool without
 // listing it here (with its write flag) fails CI.
 describe('tool gate', () => {
-  it('exposes exactly the 17 Fase A+B tools', () => {
+  it('exposes exactly the 18 Fase A+B tools', () => {
     expect(TOOL_DEFS.map((t) => t.name)).toEqual([
       'hc_version',
+      'hc_device_list',
       'hc_camera_list',
       'hc_preview_urls',
       'hc_preset_list',
@@ -32,6 +33,7 @@ describe('tool gate', () => {
   it('readonly hides write tools, keeps reads', () => {
     expect(visibleTools({ host: 'h', appKey: 'k', appSecret: 's', readOnly: true })).toEqual([
       'hc_version',
+      'hc_device_list',
       'hc_camera_list',
       'hc_preview_urls',
       'hc_preset_list',
@@ -43,7 +45,7 @@ describe('tool gate', () => {
       'hc_video_playback_urls',
       'hc_video_download_status',
     ]);
-    expect(visibleTools({ host: 'h', appKey: 'k', appSecret: 's' })).toHaveLength(17);
+    expect(visibleTools({ host: 'h', appKey: 'k', appSecret: 's' })).toHaveLength(18);
   });
   it('runTool refuses writes in readonly without touching the network', async () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch');

@@ -3,7 +3,7 @@
 Monorepo pnpm: 2 servidores MCP independientes (`servers/hikcentral-mcp/`, `servers/hikpartnerpro-mcp/`) + `packages/shared/` (auth, audit, paging). No unificar: auth, red y blast-radius son distintos (on-prem vs cloud).
 
 ## Comandos (verificados 2026-09-29, Node >=22.12, pnpm 10.34.6)
-- Gates raíz (orden): `pnpm lint` → `pnpm typecheck` → `pnpm test` (135 tests: shared 71, central 42, hpp 22).
+- Gates raíz (orden): `pnpm lint` → `pnpm typecheck` → `pnpm test` (136 tests: shared 71, central 43, hpp 22). Central expone **18 tools** (12 read + 6 write).
 - Foco por paquete: `pnpm --filter @hikmcp/shared exec vitest run test/<file>.test.ts` (igual para `@hikmcp/hikcentral-mcp`, `@hikmcp/hikpartnerpro-mcp`).
 - Build server: `pnpm --filter @hikmcp/hikpartnerpro-mcp build` (emite `dist/index.js`, el `bin`).
 - `pnpm lint` = solo `scripts/check-no-secrets.mjs` (bloquea `.env`, `config.local.json`, `.pem`, `.key` trackeados). No hay eslint/prettier. CI: `.github/workflows/ci.yml` (build → lint → typecheck → test).
@@ -31,6 +31,7 @@ Monorepo pnpm: 2 servidores MCP independientes (`servers/hikcentral-mcp/`, `serv
 - **Fechas**: `playbackURLs`/`download` sólo aceptan `yyyy-MM-ddTHH:mm:ss±HH:MM` (offset numérico, **sin milisegundos**, `Z` rechazada). `packages/shared/src/hikTime.ts:normalizeGatewayTime` convierte las formas laxas; nunca construyas la fecha a mano.
 - **Video = URLs**: el MCP jamás hace streaming. `previewURLs` acepta `rtsp|websocket|hls|rtmp` (`ws` NO); `hls`→`http://…:83`, `websocket`→`ws://…:559`, `rtmp`→`rtmp://…:1935`. El cliente necesita reproductor externo; sin ffmpeg/VLC no hay visionado local.
 - `recordType: "0"`=principal funciona; `"1"`=auxiliar da `code 140` si no está configurado. `hc_snapshot` devuelve `code 0` con `data: null` si no hay recurso de snapshot.
+- Equipos: `hc_device_list` (`/api/resource/v1/encodeDevice/encodeDeviceList`) trae nombre/IP/puerto/modelo/serial/estado. `encodeDeviceInfo` da `code 8` en V3.1.0.0 y `advance/encodeDeviceList` duplica el normal → no hay tool de detalle.
 - Descarga en 2 pasos: `downloadID` válido **10 min** y **ventana máx. 1 min por llamada** (`code 2 "beginTime and endTime"` para 2 min+, el mismo mensaje que fecha inválida → se valida en cliente). Eventos: `eventDest` debe ser un endpoint REST **del host que corre el MCP**; el MCP no incluye receptor.
 - Limitantes completos con evidencia: `servers/hikcentral-mcp/LIMITACIONES.md`.
 

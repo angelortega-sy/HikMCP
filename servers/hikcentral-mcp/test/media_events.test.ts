@@ -7,6 +7,16 @@ import { hcPost, hcPostPaged } from '@hikmcp/shared';
 
 const dummyCfg: HcConfig = { host: 'dummy', appKey: 'k', appSecret: 's' };
 
+describe('device inventory', () => {
+  it('hc_device_list hits the encodeDevice endpoint (physical NVRs, not cameras)', async () => {
+    vi.mocked(hcPostPaged).mockResolvedValueOnce([]);
+    await runTool('hc_device_list', { pageNo: 1, pageSize: 100 }, dummyCfg);
+    const calls = vi.mocked(hcPostPaged).mock.calls;
+    expect(calls[0][1]).toBe('/api/resource/v1/encodeDevice/encodeDeviceList');
+    expect(calls[0][2]).toEqual({ pageNo: 1, pageSize: 100 });
+  });
+});
+
 describe('person/vehicle search', () => {
   it('hc_person_search pages /api/resource/v1/person/personList', async () => {
     vi.mocked(hcPostPaged).mockResolvedValueOnce([]);
