@@ -1,6 +1,6 @@
 import { ACCEPT, CONTENT_TYPE, signRequest } from './signer.js';
 
-export interface HcConfig { host: string; appKey: string; appSecret: string; userId?: string; timeoutMs?: number; }
+export interface HcConfig { host: string; appKey: string; appSecret: string; userId?: string; timeoutMs?: number; readOnly?: boolean; caFile?: string; }
 export class HcError extends Error { constructor(public code: string, message: string) { super(message); this.name = 'HcError'; } }
 
 export const ARTEMIS_PREFIX = '/artemis';
@@ -13,7 +13,7 @@ export function readConfig(env: NodeJS.ProcessEnv): HcConfig {
   const missing = ['HIKCENTRAL_HOST', 'HIKCENTRAL_APPKEY', 'HIKCENTRAL_APPSECRET']
     .filter(k => !env[k]);
   if (missing.length) throw new HcError('CONFIG', `Missing env (values hidden): ${missing.join(', ')}`);
-  return { host: normalizeHost(env.HIKCENTRAL_HOST!), appKey: env.HIKCENTRAL_APPKEY!, appSecret: env.HIKCENTRAL_APPSECRET!, userId: env.HIKCENTRAL_USERID, timeoutMs: Number(env.HIKCENTRAL_TIMEOUT_MS ?? 10_000) || 10_000 };
+  return { host: normalizeHost(env.HIKCENTRAL_HOST!), appKey: env.HIKCENTRAL_APPKEY!, appSecret: env.HIKCENTRAL_APPSECRET!, userId: env.HIKCENTRAL_USERID, timeoutMs: Number(env.HIKCENTRAL_TIMEOUT_MS ?? 10_000) || 10_000, readOnly: /^(1|true|yes)$/i.test(env.HIKCENTRAL_READONLY ?? ''), caFile: env.HIKCENTRAL_CA_FILE || undefined };
 }
 
 const SECRET_KEYS = ['appkey', 'secret', 'password', 'passwd'];

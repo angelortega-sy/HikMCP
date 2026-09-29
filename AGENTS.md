@@ -6,7 +6,7 @@ Monorepo pnpm: 2 servidores MCP independientes (`servers/hikcentral-mcp/`, `serv
 - Gates raíz (orden): `pnpm lint` → `pnpm typecheck` → `pnpm test` (75 tests: shared 41, central 12, hpp 22).
 - Foco por paquete: `pnpm --filter @hikmcp/shared exec vitest run test/<file>.test.ts` (igual para `@hikmcp/hikcentral-mcp`, `@hikmcp/hikpartnerpro-mcp`).
 - Build server: `pnpm --filter @hikmcp/hikpartnerpro-mcp build` (emite `dist/index.js`, el `bin`).
-- `pnpm lint` = solo `scripts/check-no-secrets.mjs` (bloquea `.env`, `config.local.json`, `.pem`, `.key` trackeados). No hay eslint/prettier/CI.
+- `pnpm lint` = solo `scripts/check-no-secrets.mjs` (bloquea `.env`, `config.local.json`, `.pem`, `.key` trackeados). No hay eslint/prettier. CI: `.github/workflows/ci.yml` (lint → typecheck → test → build).
 - `tsconfig.build.json` separado es obligatorio: sin él `outDir: dist` se resuelve desde `tsconfig.base.json` y rompe el `bin`.
 - Live verify HPP (manual, con credenciales reales, nunca en CI): `node servers/hikpartnerpro-mcp/scripts/live-verify.mjs`.
 - Live verify Central (igual, manual): script en `servers/hikcentral-mcp/scripts/live-verify.mjs`, carga el `.env` raíz. Gateway local verificado 2026-09-29: HikCentral Professional V3.1.0.0, 16 cámaras, ptz dry_run OK. Peculiaridades: cert autofirmado → `NODE_TLS_REJECT_UNAUTHORIZED=0` solo para esa run; gateway lento (>10s) → `HIKCENTRAL_TIMEOUT_MS` (default 10000 en cliente, el script pone 60000 si no está seteado).
@@ -34,8 +34,9 @@ Monorepo pnpm: 2 servidores MCP independientes (`servers/hikcentral-mcp/`, `serv
 - Specs: `docs/superpowers/specs/`, planes: `docs/superpowers/plans/`.
 
 ## Seguridad (videovigilancia — obligatoria)
-- Solo lectura por defecto. Escritura/acción (`ptz`, `door/doControl`, `download`, `triggerAlarm`) = confirmación explícita + `dry_run`.
-- Secretos solo env (`HIKCENTRAL_*`, `HPP_*`); errores listan NOMBRES de vars, nunca valores. Nada en prompts/logs/snapshots. Redactar caras, matrículas, PII.
+- Solo lectura por defecto. Escritura/acción (`ptz`, `door/doControl`, `download`, `triggerAlarm`) = confirmación explícita + `dry_run`. `HIKCENTRAL_READONLY=1` las desregistra (enforcement); `runTool` las rechaza aunque se llamen directo. Patrón extendido en Fase B a cada write nueva.
+- Secretos solo env (`HIKCENTRAL_*`, `HPP_*`); errores listan NOMBRES de vars, nunca valores. Nada en prompts/logs/snapshots. Redactar caras, matrículas, PII. Audit a archivo con `HIKCENTRAL_AUDIT_FILE` (append, redactado).
+- TLS: `HIKCENTRAL_CA_FILE` + `NODE_EXTRA_CA_CERTS` al mismo PEM (Node lo lee solo al arrancar; el server hace fail-fast si falta el wiring). `NODE_TLS_REJECT_UNAUTHORIZED=0` prohibido fuera de laboratorio.
 - Video = solo URLs (RTSP/WebSocket); el MCP nunca hace streaming binario. Eventos = callback REST (`eventDest`).
 - `packages/shared`: `signer.ts` ya exporta `CONTENT_TYPE` → la de HPP se llama `HPP_CONTENT_TYPE` (si no, TS2308 por `export *`).
 

@@ -2,6 +2,27 @@ import { z } from 'zod';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { auditLog, hcPost, hcPostPaged, type HcConfig } from '@hikmcp/shared';
 
+// Single source of truth for what this server exposes. `write:true` tools move
+// physical state (PTZ, doors, alarms...) and require confirmed:true + dry_run
+// support; with HIKCENTRAL_READONLY=1 they are not registered at all.
+export const TOOL_DEFS = [
+  { name: 'hc_version', write: false },
+  { name: 'hc_camera_list', write: false },
+  { name: 'hc_preview_urls', write: false },
+  { name: 'hc_preset_list', write: false },
+  { name: 'hc_snapshot', write: false },
+  { name: 'hc_ptz_control', write: true },
+] as const;
+
+export type ToolName = (typeof TOOL_DEFS)[number]['name'];
+
+export const WRITE_TOOL_NAMES = TOOL_DEFS.filter((t) => t.write).map((t) => t.name);
+
+export function visibleTools(cfg: HcConfig): ToolName[] {
+  const names = TOOL_DEFS.map((t) => t.name);
+  return ((cfg.readOnly ? names.filter((n) => !(WRITE_TOOL_NAMES as readonly string[]).includes(n)) : names)) as ToolName[];
+}
+
 export const previewUrlsBody = z.object({ cameraIds: z.array(z.string()).min(1).max(500) });
 
 const DIRECTIONS = ['up', 'down', 'left', 'right', 'zoomIn', 'zoomOut'] as const;
@@ -31,6 +52,9 @@ export function formatSnapshot(data: unknown): CallToolResult {
 export async function runTool(name: string, args: Record<string, unknown>, cfg: HcConfig): Promise<unknown> {
   const start = Date.now();
   try {
+    if (cfg.readOnly && (WRITE_TOOL_NAMES as readonly string[]).includes(name)) {
+      throw new Error(`Refused: server runs with HIKCENTRAL_READONLY=1, write tool '${name}' is disabled.`);
+    }
     const data = await runInner(name, args, cfg);
     auditLog({ tool: name, ok: true, ms: Date.now() - start, args });
     return data;

@@ -13,6 +13,13 @@ describe('hcClient', () => {
     expect(normalizeHost('hcp.demo.local')).toBe('hcp.demo.local');
     expect(normalizeHost('https://hcp.demo.local/base')).toBe('hcp.demo.local');
   });
+  it('readConfig parses hardening env (defaults off)', () => {
+    const base = { HIKCENTRAL_HOST: 'h', HIKCENTRAL_APPKEY: 'k', HIKCENTRAL_APPSECRET: 's' };
+    expect(readConfig(base)).toMatchObject({ readOnly: false, caFile: undefined, timeoutMs: 10_000 });
+    expect(readConfig({ ...base, HIKCENTRAL_READONLY: '1', HIKCENTRAL_CA_FILE: '/x/ca.pem', HIKCENTRAL_TIMEOUT_MS: '45000' }))
+      .toMatchObject({ readOnly: true, caFile: '/x/ca.pem', timeoutMs: 45_000 });
+    expect(readConfig({ ...base, HIKCENTRAL_READONLY: 'true' }).readOnly).toBe(true);
+  });
   it('posts with signed headers and unwraps data', async () => {
     const fetchFn = vi.fn(async () => okJson({ version: 'V3.1.1' }));
     const data = await hcPost(cfg, '/api/common/v1/version', {}, fetchFn as never);

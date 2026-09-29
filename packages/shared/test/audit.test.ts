@@ -1,4 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { auditLog } from '../src/audit.js';
 
 describe('auditLog', () => {
@@ -21,5 +24,20 @@ describe('auditLog', () => {
     const entry = JSON.parse(String(write.mock.calls[0][0]));
     expect(entry.ok).toBe(false);
     expect(entry.error).toBe('HTTP_502');
+  });
+  it('appends to HIKCENTRAL_AUDIT_FILE when set (redacted)', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'audit-'));
+    const file = join(dir, 'audit.log');
+    process.env.HIKCENTRAL_AUDIT_FILE = file;
+    try {
+      vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+      auditLog({ tool: 'hc_ptz_control', ok: true, ms: 5, args: { appSecret: 's3cr3t' } });
+      const lines = readFileSync(file, 'utf8').trim().split('\n');
+      expect(lines).toHaveLength(1);
+      expect(JSON.parse(lines[0])).toMatchObject({ tool: 'hc_ptz_control', args: { appSecret: '***' } });
+    } finally {
+      delete process.env.HIKCENTRAL_AUDIT_FILE;
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
