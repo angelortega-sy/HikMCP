@@ -26,6 +26,10 @@ export const TOOL_DEFS = [
   { name: 'hc_video_playback_urls', write: false },
   { name: 'hc_video_download_status', write: false },
   { name: 'hc_video_download', write: true },
+  { name: 'hc_region_list', write: false },
+  { name: 'hc_region_cameras', write: false },
+  { name: 'hc_site_list', write: false },
+  { name: 'hc_record_server_list', write: false },
   { name: 'hc_event_search', write: false },
   { name: 'hc_event_subscribe', write: true },
   { name: 'hc_event_unsubscribe', write: true },
@@ -161,6 +165,24 @@ export const playbackUrlsBody = z.object({
 //   * subSrcType/subSrcIndexs are ONLY for ANPR blacklist/whitelist lookups.
 //   * 24h and 30d windows both return total:0, i.e. the endpoint answers
 //     correctly on a box that simply has no events recorded.
+// /api/resource/v1/regions (minVersion V1.5.0). Live: returns 7 top-level
+// regions (parentIndexCode "-1") with LOWERCASE keys (indexCode/name), while the
+// YAML resDemo shows "IndexCode"/"Name". siteIndexCode is marked required:true in
+// the YAML but the gateway answers fine without it, so it stays optional here.
+export const regionListBody = z.object({
+  pageNo: z.number().int().min(1).default(1),
+  pageSize: z.number().int().min(1).max(500).default(100),
+  siteIndexCode: z.string().optional(),
+});
+
+export const regionCamerasBody = z.object({
+  regionId: z.string().min(1),
+  pageNo: z.number().int().min(1).default(1),
+  pageSize: z.number().int().min(1).max(500).default(100),
+  siteIndexCode: z.string().optional(),
+  deviceType: z.enum(['encodeDevice', 'camera', 'acsDevice', 'door']).optional(),
+});
+
 export const eventSearchBody = z.object({
   eventTypes: z.string().min(1, 'CSV of event type ids, e.g. "131329"'),
   srcType: z.enum(['region', 'acsDevice', 'door', 'encodeDevice', 'camera']),
@@ -391,6 +413,26 @@ async function runInner(name: string, args: Record<string, unknown>, cfg: HcConf
     case 'hc_video_download_status': {
       const { downloadID } = z.object({ downloadID: z.union([z.string(), z.number()]) }).parse(args);
       return hcPost(cfg, '/api/video/v1/downloadURL', { downloadID });
+    }
+    case 'hc_region_list': {
+      const p = regionListBody.parse(args);
+      return hcPostPaged(cfg, '/api/resource/v1/regions', { pageNo: p.pageNo, pageSize: p.pageSize, ...(p.siteIndexCode ? { siteIndexCode: p.siteIndexCode } : {}) });
+    }
+    case 'hc_region_cameras': {
+      const p = regionCamerasBody.parse(args);
+      return hcPostPaged(cfg, '/api/resource/v1/regions/regionIndexCode/cameras', {
+        pageNo: p.pageNo, pageSize: p.pageSize, regionIndexCode: p.regionId,
+        ...(p.siteIndexCode ? { siteIndexCode: p.siteIndexCode } : {}),
+        ...(p.deviceType ? { deviceType: p.deviceType } : {}),
+      });
+    }
+    case 'hc_site_list': {
+      const { pageNo = 1, pageSize = 100 } = args as { pageNo?: number; pageSize?: number };
+      return hcPostPaged(cfg, '/api/resource/v1/site/siteList', { pageNo, pageSize });
+    }
+    case 'hc_record_server_list': {
+      const { pageNo = 1, pageSize = 100 } = args as { pageNo?: number; pageSize?: number };
+      return hcPostPaged(cfg, '/api/resource/v1/recordServer/recordServerList', { pageNo, pageSize });
     }
     case 'hc_event_search': {
       const p = eventSearchBody.parse(args);

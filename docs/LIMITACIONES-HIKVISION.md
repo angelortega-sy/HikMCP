@@ -34,6 +34,8 @@ documentación.
 | **Control PTZ** | ejecutado de verdad: giro izquierda, speed 30, `code 0` |
 | Puertas, alarmas, ANPR | endpoints validados (`code 0`), sin equipos configurados |
 | Consulta de eventos | `eventRecords/page` → `code 0`, 24 h y 30 días, 0 eventos |
+| Zonas y sitios | 7 regiones + 1 sitio, `code 0` |
+| Cámaras por zona | región 3 "Chihuahua" → las 16 cámaras |
 | Auditoría y modo sólo-lectura | functioning, secretos redactados |
 
 ---
@@ -179,15 +181,21 @@ accionable, pero el diagnóstico del lado de Hikvision sería mejor.
 
 ## 6. Lo que está en nuestro lado
 
-- 20 herramientas, 157 tests automatizados, modo sólo-lectura y auditoría por
+- 24 herramientas, 164 tests automatizados, modo sólo-lectura y auditoría por
   archivo (requisito de sistemas de videovigilancia).
 - Descarga de video y PTZ probadas contra hardware real, no en `dry_run`.
 - Multi-gateway: perfiles nombrados, selector por llamada.
 - Consulta de eventos (`hc_event_search`) verificada contra el gateway.
 
-**Compactamos 20 de 234 endpoints.** No es cobertura completa y no pretende
-serlo: priorizamos lo que un integrador usa a diario. La información de zonas y
-almacenamiento es lo siguiente que vamos a cubrir.
+**Compactamos 24 de 234 endpoints.** No es cobertura completa y no pretende
+serlo: priorizamos lo que un integrador usa a diario.
+
+**El espacio en disco de un NVR no se puede consultar por OpenAPI.** El único
+endpoint de almacenamiento (`recordServer/recordServerList`) lista *servidores de
+grabación centralizados*; un NVR con disco local no se registra ahí, y el
+detalle de discos (`hddList`) sólo existe en `recordServerInfo` de esos
+servidores. Para un integrador esto significa que no puede alertar por "NVR al
+90% de capacidad" sin salir de la API.
 
 ---
 
