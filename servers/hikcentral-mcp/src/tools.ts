@@ -16,6 +16,7 @@ export const TOOL_DEFS = [
   { name: 'hc_door_control', write: true },
   { name: 'hc_alarm_trigger', write: true },
   { name: 'hc_person_search', write: false },
+  { name: 'hc_vehicle_group_list', write: false },
   { name: 'hc_vehicle_search', write: false },
   { name: 'hc_video_playback_urls', write: false },
   { name: 'hc_video_download_status', write: false },
@@ -79,12 +80,13 @@ export const personBody = z.object({
   pageSize: z.number().int().min(1).max(500).default(100),
 });
 
-// YAML /api/resource/v1/vehicle/vehicleList. vehicleGroupIndexCode scopes the
-// search; omit for platform-wide (gateway may require it — error surfaces).
+// YAML /api/resource/v1/vehicle/vehicleList. vehicleGroupIndexCode is
+// REQUIRED by the gateway (verified live: code 2 without it). Discover it
+// via vehicleGroupList first.
 export const vehicleBody = z.object({
   pageNo: z.number().int().min(1).default(1),
   pageSize: z.number().int().min(1).max(500).default(100),
-  vehicleGroupIndexCode: z.string().optional(),
+  vehicleGroupIndexCode: z.string(),
 });
 
 // YAML /api/video/v1/cameras/playbackURLs. Returns {url, authentication} per
@@ -214,16 +216,21 @@ async function runInner(name: string, args: Record<string, unknown>, cfg: HcConf
     case 'hc_vehicle_search': {
       const p = vehicleBody.parse(args);
       return hcPostPaged(cfg, '/api/resource/v1/vehicle/vehicleList', {
-        pageNo: p.pageNo, pageSize: p.pageSize,
-        ...(p.vehicleGroupIndexCode ? { vehicleGroupIndexCode: p.vehicleGroupIndexCode } : {}),
+        pageNo: p.pageNo, pageSize: p.pageSize, vehicleGroupIndexCode: p.vehicleGroupIndexCode,
       });
+    }
+    case 'hc_vehicle_group_list': {
+      const { pageNo = 1, pageSize = 100 } = args as { pageNo?: number; pageSize?: number };
+      return hcPostPaged(cfg, '/api/resource/v1/vehicleGroup/vehicleGroupList', { pageNo, pageSize });
     }
     case 'hc_video_playback_urls': {
       const p = playbackUrlsBody.parse(args);
       return hcPost(cfg, '/api/video/v1/cameras/playbackURLs', {
         cameraIndexCode: p.cameraIndexCode, beginTime: p.beginTime, endTime: p.endTime,
         recordType: p.recordType, protocol: p.protocol, transmode: p.transmode,
-        ...(p.uuid ? { uuid: p.uuid } : { uuid: 'null' }),
+        // uuid pages segments: omit on first search (gateway rejects uuid:'null',
+        // verified live), pass the returned uuid for the next page.
+        ...(p.uuid ? { uuid: p.uuid } : {}),
       });
     }
     case 'hc_video_download': {

@@ -15,13 +15,17 @@ describe('person/vehicle search', () => {
     expect(calls[0][1]).toBe('/api/resource/v1/person/personList');
     expect(calls[0][2]).toEqual({ pageNo: 1, pageSize: 5 });
   });
-  it('hc_vehicle_search omits group filter unless given', async () => {
-    vi.mocked(hcPostPaged).mockResolvedValueOnce([]);
-    await runTool('hc_vehicle_search', { pageNo: 1, pageSize: 10 }, dummyCfg);
-    expect(vi.mocked(hcPostPaged).mock.calls[0][2]).toEqual({ pageNo: 1, pageSize: 10 });
+  it('hc_vehicle_search requires the group code (gateway rejects without it)', async () => {
+    await expect(runTool('hc_vehicle_search', { pageNo: 1, pageSize: 10 }, dummyCfg)).rejects.toThrow();
     vi.mocked(hcPostPaged).mockResolvedValueOnce([]);
     await runTool('hc_vehicle_search', { pageNo: 1, pageSize: 10, vehicleGroupIndexCode: 'g1' }, dummyCfg);
-    expect(vi.mocked(hcPostPaged).mock.calls[1][2]).toEqual({ pageNo: 1, pageSize: 10, vehicleGroupIndexCode: 'g1' });
+    expect(vi.mocked(hcPostPaged).mock.calls[0][1]).toBe('/api/resource/v1/vehicle/vehicleList');
+    expect(vi.mocked(hcPostPaged).mock.calls[0][2]).toEqual({ pageNo: 1, pageSize: 10, vehicleGroupIndexCode: 'g1' });
+  });
+  it('hc_vehicle_group_list pages /api/resource/v1/vehicleGroup/vehicleGroupList', async () => {
+    vi.mocked(hcPostPaged).mockResolvedValueOnce([]);
+    await runTool('hc_vehicle_group_list', { pageNo: 1, pageSize: 10 }, dummyCfg);
+    expect(vi.mocked(hcPostPaged).mock.calls[0][1]).toBe('/api/resource/v1/vehicleGroup/vehicleGroupList');
   });
   it('search rejects pageSize over 500', async () => {
     await expect(runTool('hc_person_search', { pageSize: 501 }, dummyCfg)).rejects.toThrow();
@@ -30,12 +34,13 @@ describe('person/vehicle search', () => {
 
 describe('video download', () => {
   const dl = { url: 'rtsp://x', authentication: 'a', beginTime: '2026-01-01T00:00:00+08:00', endTime: '2026-01-01T00:01:00+08:00', confirmed: true, dry_run: true };
-  it('hc_video_playback_urls posts defaults (rtsp/tcp, uuid null)', async () => {
+  it('hc_video_playback_urls posts defaults and omits uuid on first search', async () => {
     vi.mocked(hcPost).mockResolvedValueOnce({ url: 'rtsp://x' });
     await runTool('hc_video_playback_urls', { cameraIndexCode: 'c1', beginTime: 'b', endTime: 'e' }, dummyCfg);
     const calls = vi.mocked(hcPost).mock.calls;
     expect(calls[0][1]).toBe('/api/video/v1/cameras/playbackURLs');
-    expect(calls[0][2]).toMatchObject({ cameraIndexCode: 'c1', recordType: '0', protocol: 'rtsp', transmode: '1', uuid: 'null' });
+    expect(calls[0][2]).toMatchObject({ cameraIndexCode: 'c1', recordType: '0', protocol: 'rtsp', transmode: '1' });
+    expect(calls[0][2]).not.toHaveProperty('uuid');
   });
   it('hc_video_download dry_run returns path+body with zero traffic', async () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch');

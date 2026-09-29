@@ -4,7 +4,7 @@ import { TOOL_DEFS, WRITE_TOOL_NAMES, runTool, visibleTools } from '../src/tools
 // Gate: TOOL_DEFS is the single source of truth. Adding a tool without
 // listing it here (with its write flag) fails CI.
 describe('tool gate', () => {
-  it('exposes exactly the 16 Fase A+B tools', () => {
+  it('exposes exactly the 17 Fase A+B tools', () => {
     expect(TOOL_DEFS.map((t) => t.name)).toEqual([
       'hc_version',
       'hc_camera_list',
@@ -16,6 +16,7 @@ describe('tool gate', () => {
       'hc_door_control',
       'hc_alarm_trigger',
       'hc_person_search',
+      'hc_vehicle_group_list',
       'hc_vehicle_search',
       'hc_video_playback_urls',
       'hc_video_download_status',
@@ -37,11 +38,12 @@ describe('tool gate', () => {
       'hc_snapshot',
       'hc_door_list',
       'hc_person_search',
+      'hc_vehicle_group_list',
       'hc_vehicle_search',
       'hc_video_playback_urls',
       'hc_video_download_status',
     ]);
-    expect(visibleTools({ host: 'h', appKey: 'k', appSecret: 's' })).toHaveLength(16);
+    expect(visibleTools({ host: 'h', appKey: 'k', appSecret: 's' })).toHaveLength(17);
   });
   it('runTool refuses writes in readonly without touching the network', async () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch');

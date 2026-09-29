@@ -54,4 +54,45 @@ if (firstDoor) {
 }
 await step('alarm dry_run (no traffic)', () =>
   runTool('hc_alarm_trigger', { ruleIndexCodes: '1', description: 'live-verify dry run', alarmPriority: 3, triggerPopupWindows: 0, confirmed: true, dry_run: true }, cfg));
+
+// Person/vehicle: counts only, never records (PII).
+await step('resource/persons pageSize 5', async () => {
+  const rows = await runTool('hc_person_search', { pageNo: 1, pageSize: 5 }, cfg);
+  return { count: rows?.length ?? 0 };
+});
+await step('resource/vehicleGroups pageSize 5', async () => {
+  const rows = await runTool('hc_vehicle_group_list', { pageNo: 1, pageSize: 5 }, cfg);
+  return { count: rows?.length ?? 0, first: mask(rows?.[0]?.vehicleGroupIndexCode ?? null) };
+});
+await step('resource/vehicles pageSize 5', async () => {
+  const groups = await runTool('hc_vehicle_group_list', { pageNo: 1, pageSize: 5 }, cfg);
+  const g = groups?.[0]?.vehicleGroupIndexCode ?? null;
+  if (!g) return { skipped: 'no vehicle groups configured' };
+  const rows = await runTool('hc_vehicle_search', { pageNo: 1, pageSize: 5, vehicleGroupIndexCode: g }, cfg);
+  return { count: rows?.length ?? 0 };
+});
+
+if (firstId) {
+  // Playback URLs for a small window ending now. Returns URLs only.
+  const end = new Date();
+  const begin = new Date(end.getTime() - 5 * 60 * 1000);
+  const iso = (d) => {
+    const off = -d.getTimezoneOffset();
+    const sign = off >= 0 ? '+' : '-';
+    const pad = (n) => String(Math.abs(n)).padStart(2, '0');
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}${sign}${pad(off / 60)}:${pad(off % 60)}`;
+  };
+  await step('video/playbackURLs (URLs only)', () =>
+    runTool('hc_video_playback_urls', { cameraIndexCode: firstId, beginTime: iso(begin), endTime: iso(end) }, cfg));
+  await step('video download dry_run (no traffic)', () =>
+    runTool('hc_video_download', { url: 'rtsp://live-verify.invalid/x', authentication: 'dry-run', beginTime: iso(begin), endTime: iso(end), confirmed: true, dry_run: true }, cfg));
+} else {
+  console.log('SKIP  playback/download: no cameras returned');
+}
+
+// Subscriptions: dry_run only (never registers a real callback).
+await step('event subscribe dry_run (no traffic)', () =>
+  runTool('hc_event_subscribe', { eventTypes: [131331], eventDest: 'https://live-verify.invalid/eventRcv', token: 'dry-run', confirmed: true, dry_run: true }, cfg));
+await step('event unsubscribe dry_run (no traffic)', () =>
+  runTool('hc_event_unsubscribe', { eventTypes: [131331], confirmed: true, dry_run: true }, cfg));
 console.log('done');
