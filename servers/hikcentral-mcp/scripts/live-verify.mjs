@@ -2,12 +2,15 @@
 // Run: node servers/hikcentral-mcp/scripts/live-verify.mjs
 // Requires HIKCENTRAL_HOST, HIKCENTRAL_APPKEY, HIKCENTRAL_APPSECRET (+ optional HIKCENTRAL_USERID)
 // in the environment (or a root .env loaded by the caller).
+// Local gateways with self-signed certs need NODE_TLS_REJECT_UNAUTHORIZED=0 for this run only.
+// HIKCENTRAL_TIMEOUT_MS defaults to 60000 here: some on-prem gateways answer slowly (>10s).
 // NEVER prints secrets or full PII. PTZ runs as dry_run: zero traffic for the control call.
 import { hcPost, hcPostPaged, readConfig, redact } from '@hikmcp/shared';
 import { runTool } from '../dist/tools.js';
 
 const mask = (s) => (typeof s === 'string' && s.length > 6 ? `${s.slice(0, 3)}***${s.slice(-2)}` : '***');
 
+process.env.HIKCENTRAL_TIMEOUT_MS ??= '60000';
 const cfg = readConfig(process.env);
 
 const step = async (name, fn) => {
