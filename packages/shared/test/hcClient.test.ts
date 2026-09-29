@@ -11,6 +11,7 @@ describe('hcClient', () => {
   it('normalizes host with scheme and trailing slash', () => {
     expect(normalizeHost('https://hcp.demo.local:443/')).toBe('hcp.demo.local:443');
     expect(normalizeHost('hcp.demo.local')).toBe('hcp.demo.local');
+    expect(normalizeHost('https://hcp.demo.local/base')).toBe('hcp.demo.local');
   });
   it('posts with signed headers and unwraps data', async () => {
     const fetchFn = vi.fn(async () => okJson({ version: 'V3.1.1' }));

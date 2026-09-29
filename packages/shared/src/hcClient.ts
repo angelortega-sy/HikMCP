@@ -6,7 +6,7 @@ export class HcError extends Error { constructor(public code: string, message: s
 export const ARTEMIS_PREFIX = '/artemis';
 
 export function normalizeHost(host: string): string {
-  return host.trim().replace(/^https?:\/\//i, '').replace(/\/+$/, '');
+  return host.trim().replace(/^https?:\/\//i, '').split('/')[0].replace(/\/+$/, '');
 }
 
 export function readConfig(env: NodeJS.ProcessEnv): HcConfig {

@@ -28,8 +28,7 @@ export function formatSnapshot(data: unknown): CallToolResult {
   return { content: [{ type: 'text', text: JSON.stringify(data) }] };
 }
 
-export async function runTool(name: string, args: Record<string, unknown>, _cfg: HcConfig | '*'): Promise<unknown> {
-  const cfg = _cfg as HcConfig; // '*' only used in tests with mocked client
+export async function runTool(name: string, args: Record<string, unknown>, cfg: HcConfig): Promise<unknown> {
   const start = Date.now();
   try {
     const data = await runInner(name, args, cfg);
