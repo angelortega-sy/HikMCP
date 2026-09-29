@@ -1,5 +1,6 @@
 export * from './signer.js';
 export * from './hikTime.js';
+export * from './playerHtml.js';
 export * from './envFile.js';
 export * from './hcClient.js';
 export * from './audit.js';

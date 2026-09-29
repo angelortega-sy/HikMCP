@@ -1,6 +1,9 @@
+import { mkdirSync, readdirSync, unlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { z } from 'zod';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
-import { auditLog, hcPost, hcPostPaged, isOrderedWindow, normalizeGatewayTime, resolveProfile, type HcConfig, type HcProfile } from '@hikmcp/shared';
+import { auditLog, hcPost, hcPostPaged, isOrderedWindow, normalizeGatewayTime, renderPlayerHtml, resolveProfile, type HcConfig, type HcProfile } from '@hikmcp/shared';
 
 // Single source of truth for what this server exposes. `write:true` tools move
 // physical state (PTZ, doors, alarms...) and require confirmed:true + dry_run
@@ -10,6 +13,7 @@ export const TOOL_DEFS = [
   { name: 'hc_device_list', write: false },
   { name: 'hc_camera_list', write: false },
   { name: 'hc_preview_urls', write: false },
+  { name: 'hc_view_camera', write: false },
   { name: 'hc_preset_list', write: false },
   { name: 'hc_snapshot', write: false },
   { name: 'hc_door_list', write: false },
@@ -94,6 +98,39 @@ export const vehicleBody = z.object({
 // are all accepted; "ws" is NOT (code 2 [protocol parameter error]).
 // hls returns http:// and websocket returns ws://, which is what browsers can
 // play; rtsp needs an external player (ffmpeg/VLC) on the client machine.
+// Renders a local, self-contained player page for one camera so a human (or an
+// agent driving a browser) can actually watch it instead of copying an RTSP URL.
+// The page is written to a temp dir and the live stream token inside it expires
+// on its own, so we clear stale players on every call. `open` spawns the OS
+// browser, which is a local side effect, so it needs confirmed:true.
+export const viewCameraBody = z.object({
+  cameraId: z.string().min(1),
+  protocol: z.enum(['rtsp', 'websocket', 'hls', 'rtmp']).default('hls'),
+  streamType: z.union([z.literal(0), z.literal(1)]).default(0),
+  transmode: z.union([z.literal(0), z.literal(1)]).default(1),
+  open: z.boolean().default(false),
+  confirmed: z.boolean().default(false),
+});
+
+// Players hold a short-lived stream token: keep only the newest few around.
+const PLAYER_DIR = process.env.HIKCENTRAL_PLAYER_DIR || join(tmpdir(), 'hikmcp-players');
+const PLAYER_KEEP = 5;
+const SAFE_ID = /[^a-zA-Z0-9_-]/g;
+
+function writePlayer(html: string, cameraId: string): string {
+  mkdirSync(PLAYER_DIR, { recursive: true });
+  // Drop older players so tokens don't pile up on disk.
+  const stale = readdirSync(PLAYER_DIR)
+    .filter((f) => f.startsWith('cam-') && f.endsWith('.html'))
+    .sort();
+  for (const f of stale.slice(0, Math.max(0, stale.length - PLAYER_KEEP + 1))) {
+    try { unlinkSync(join(PLAYER_DIR, f)); } catch { /* best effort */ }
+  }
+  const file = join(PLAYER_DIR, `cam-${cameraId.replace(SAFE_ID, '_')}-${Date.now()}.html`);
+  writeFileSync(file, html, 'utf8');
+  return file;
+}
+
 export const previewUrlsBody = z.object({
   cameraIds: z.array(z.string()).min(1).max(500),
   protocol: z.enum(['rtsp', 'websocket', 'hls', 'rtmp']).default('rtsp'),
@@ -204,6 +241,43 @@ async function runInner(name: string, args: Record<string, unknown>, cfg: HcConf
         }));
       }
       return out;
+    }
+    case 'hc_view_camera': {
+      const p = viewCameraBody.parse(args);
+      const data = await hcPost(cfg, '/api/video/v1/cameras/previewURLs', {
+        cameraIndexCode: p.cameraId, streamType: p.streamType, protocol: p.protocol, transmode: p.transmode,
+      }) as { url?: string } | null;
+      if (!data?.url) throw new Error('Gateway returned no stream URL for this camera.');
+      // Best effort: a friendlier title, but never fail the whole call on it.
+      let name: string | undefined;
+      try {
+        const cams = await hcPostPaged(cfg, '/api/resource/v1/cameras', { pageNo: 1, pageSize: 100 });
+        const hit = (cams as { cameraIndexCode?: string; cameraName?: string }[] | undefined)
+          ?.find((c) => c.cameraIndexCode === p.cameraId);
+        if (hit?.cameraName) name = hit.cameraName;
+      } catch { /* name is cosmetic */ }
+      const playerFile = writePlayer(
+        renderPlayerHtml({ cameraId: p.cameraId, cameraName: name, url: data.url, protocol: p.protocol, live: true }),
+        p.cameraId,
+      );
+      let opened = false;
+      if (p.open) {
+        if (!p.confirmed) {
+          return { playerFile, opened: false, note: 'Set confirmed:true to open the browser window.' };
+        }
+        const { spawn } = await import('node:child_process');
+        const cmd = process.platform === 'win32' ? 'cmd' : process.platform === 'darwin' ? 'open' : 'xdg-open';
+        const argv = process.platform === 'win32' ? ['/c', 'start', '', playerFile] : [playerFile];
+        spawn(cmd, argv, { detached: true, stdio: 'ignore' }).unref();
+        opened = true;
+      }
+      return {
+        cameraId: p.cameraId, cameraName: name ?? null, protocol: p.protocol,
+        playerFile, opened,
+        hint: p.protocol === 'hls'
+          ? 'Abre playerFile en un navegador para ver la camara en vivo.'
+          : `${p.protocol} no se reproduce en el navegador: el player incluye el comando ffmpeg/VLC.`,
+      };
     }
     case 'hc_preset_list': return hcPost(cfg, '/api/video/v1/presets/searches', { cameraIndexCode: args.cameraId });
     case 'hc_snapshot': return hcPost(cfg, '/api/video/v1/camera/capture', { cameraIndexCode: args.cameraId });
