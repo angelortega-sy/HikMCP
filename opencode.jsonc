@@ -1,0 +1,25 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    // Gateway on-prem lento (>10s por respuesta): margen de arranque.
+    "timeout": { "startup": 60000 },
+    "servers": {
+      "hikcentral": {
+        "type": "local",
+        "command": ["node", "servers/hikcentral-mcp/dist/index.js"],
+        "cwd": ".",
+        "environment": {
+          // Credenciales por referencia: expórtalas desde tu .env antes de
+          // arrancar opencode (ver README). Nunca van en este archivo.
+          "HIKCENTRAL_HOST": "{env:HIKCENTRAL_HOST}",
+          "HIKCENTRAL_APPKEY": "{env:HIKCENTRAL_APPKEY}",
+          "HIKCENTRAL_APPSECRET": "{env:HIKCENTRAL_APPSECRET}",
+          "HIKCENTRAL_USERID": "{env:HIKCENTRAL_USERID}",
+          "HIKCENTRAL_TIMEOUT_MS": "60000",
+          // Laboratorio: gateway local con cert autofirmado.
+          "NODE_TLS_REJECT_UNAUTHORIZED": "0",
+        },
+      },
+    },
+  },
+}
