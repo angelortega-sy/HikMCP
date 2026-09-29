@@ -17,6 +17,9 @@ export const TOOL_DEFS = [
   { name: 'hd_input_channels', write: false },
   { name: 'hd_channel_status', write: false },
   { name: 'hd_network_interfaces', write: false },
+  { name: 'hd_storage_mounts', write: false },
+  { name: 'hd_record_tracks', write: false },
+  { name: 'hd_smart_test', write: true },
   { name: 'hd_reboot', write: true },
 ] as const;
 
@@ -35,6 +38,18 @@ export const infoBody = z.object({});
 export const rebootBody = z.object({
   confirmed: z.boolean(),
   dry_run: z.boolean().default(false),
+});
+
+export const hddBody = z.object({ hddId: z.coerce.number().int().min(0) });
+
+// ISAPI chapter 11: /ContentMgmt/Storage/hdd/<ID>/SMARTTest/{start,status}.
+// Starting a self-test spins a disk up hard, so it is a write with the same
+// double gate as reboot.
+export const smartBody = z.object({
+  hddId: z.coerce.number().int().min(0),
+  action: z.enum(['status', 'start']).default('status'),
+  confirmed: z.boolean().default(false),
+  dry_run: z.boolean().default(true),
 });
 
 /**
@@ -85,24 +100,42 @@ async function runInner(name: string, args: Record<string, unknown>, cfg: Device
         return { _fallback: 'SystemInfo is 403 on this firmware; composed from other endpoints.', deviceInfo: info, ...(time ? { time } : {}) };
       }
     }
-    // The reason this server exists. /ISAPI/Storage/checks reports per-disk
-    // capacity, free space and health, which the OpenAPI gateway cannot do for
-    // a locally-attached NVR disk (recordServerList only covers centralised
-    // record servers). Integrators can finally alert on "NVR at 90% full".
+    // The reason this server exists. Chapter 11 of the official ISAPI guide
+    // ("Intelligent Security API (General Application) Developer Guide") puts
+    // per-disk capacity, free space and health under /ContentMgmt/Storage/*.
+    // The gateway's OpenAPI cannot do this for a locally-attached NVR disk
+    // (recordServerList only covers centralised record servers), so integrators
+    // could not alert on "NVR at 90% full". Verified live on V4.90.310.
+    //
+    // Careful: /ISAPI/Storage/checks (no ContentMgmt) is NOT the documented
+    // path and answers 403 for an admin account on this firmware. Do not
+    // "fix" this back to that URL.
     case 'hd_storage_checks': {
-      // Disk space lives here, but the endpoint is permission-gated: on the
-      // operator's V4.90.310 it answers 403 for an admin account. Say so
-      // explicitly instead of letting the agent think there are no disks.
       infoBody.parse(args);
-      try {
-        return await isapiGet(cfg, '/Storage/checks');
-      } catch (e) {
-        if ((e as HcError).code !== 'FORBIDDEN') throw e;
-        throw new HcError(
-          'FORBIDDEN',
-          'This device returns HTTP 403 for /ISAPI/Storage/checks, so local disk space is NOT readable with these credentials. Known workaround: HikCentral does not expose it either. Documented as limitation 3.4.',
-        );
+      // capacity/freeSpace arrive in MB. Keep them as reported but also expose
+      // the derived GB so the agent does not have to guess the unit.
+      const disks = (await isapiGet(cfg, '/ContentMgmt/Storage/hdd')) as
+        { hdd?: Record<string, unknown> | Record<string, unknown>[] } | null;
+      const list = disks?.hdd == null ? [] : Array.isArray(disks.hdd) ? disks.hdd : [disks.hdd];
+      if (!list.length) {
+        throw new HcError('BAD_BODY', 'Device reported no HDD entries. Confirm the unit actually has a disk installed and is not diskless/RAID-only.');
       }
+      return {
+        disks: list.map((d) => {
+          const mb = (k: string): number | undefined => (typeof d[k] === 'number' ? (d[k] as number) : undefined);
+          const cap = mb('capacity');
+          const free = mb('freeSpace');
+          return {
+            ...d,
+            ...(cap !== undefined ? { capacityMB: cap, capacityGB: Math.round(cap / 1024) } : {}),
+            ...(free !== undefined ? { freeMB: free, freeGB: Math.round(free / 1024) } : {}),
+            ...(cap !== undefined && free !== undefined
+              ? { usedPercent: Math.round(((cap - free) / cap) * 100) }
+              : {}),
+          };
+        }),
+        total: list.length,
+      };
     }
     // The device's own view of its cameras: channel id, online status, and the
     // protocol in use. Complements hc_camera_list (platform view) rather than
@@ -123,6 +156,29 @@ async function runInner(name: string, args: Record<string, unknown>, cfg: Device
     case 'hd_network_interfaces': {
       infoBody.parse(args);
       return isapiGet(cfg, '/System/Network/interfaces');
+    }
+    // Where recordings live: storage mounts and record paths. This is the piece
+    // that answers "is the NVR actually writing video, and where".
+    case 'hd_storage_mounts': {
+      infoBody.parse(args);
+      return isapiGet(cfg, '/ContentMgmt/record/storageMounts');
+    }
+    // Record tracks (chunks/paths used for continuous + event recording).
+    case 'hd_record_tracks': {
+      infoBody.parse(args);
+      return isapiGet(cfg, '/ContentMgmt/record/tracks?format=json');
+    }
+    // ISAPI chapter 11 disk health. `start` is a write (destructive to
+    // performance) so it needs the double gate, same as reboot.
+    case 'hd_smart_test': {
+      const p = smartBody.parse(args);
+      const path = `/ContentMgmt/Storage/hdd/${p.hddId}/SMARTTest/${p.action}`;
+      if (p.action === 'start') {
+        if (!p.confirmed) throw new Error('Refused: retry with confirmed:true after explicit user approval. Starting a SMART self-test spins the disk at full speed and degrades recording on that disk while it runs.');
+        if (p.dry_run) return { dry_run: true, path, method: 'PUT' };
+        return isapiPut(cfg, path, {});
+      }
+      return isapiGet(cfg, path);
     }
     // Destructive enough to interrupt a site: gated twice (readonly flag +
     // confirmed), and dry_run prints exactly what would be sent.

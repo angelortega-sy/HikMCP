@@ -12,13 +12,18 @@ teoría: cada punto tiene la petición y la respuesta real del gateway.
 ## 1. Resumen
 
 Hicimos un servidor MCP que expone la API de HikCentral a cualquier cliente
-(Claude, OpenCode, Cursor). Funciona: 18 herramientas, 136 tests, y **probadas
+(Claude, OpenCode, Cursor). Funciona: 34 herramientas, 248 tests, y **probadas
 contra el equipo real** — incluyendo PTZ ejecutado de verdad y una descarga de
 video real.
 
+Descubrimos además que los equipos tienen una **segunda API** (ISAPI nativa,
+puerto 80, autenticación Digest) que da datos que el gateway no expone — el
+inventario real de cada cámara, por ejemplo. Le montamos su propio servidor.
+
 El objetivo no es pedir endpoints nuevos. **Ya usamos la API completa y
-responde.** Los tres puntos de este documento son de red, de cliente y de
-documentación.
+responde.** De los cinco puntos de este documento, cuatro son de documentación o
+de permisos; uno solo (el espacio en disco) es una pregunta sobre por qué está
+así.
 
 ---
 
@@ -36,11 +41,14 @@ documentación.
 | Consulta de eventos | `eventRecords/page` → `code 0`, 24 h y 30 días, 0 eventos |
 | Zonas y sitios | 7 regiones + 1 sitio, `code 0` |
 | Cámaras por zona | región 3 "Chihuahua" → las 16 cámaras |
-| Auditoría y modo sólo-lectura | functioning, secretos redactados |
+| **ISAPI nativa del equipo** | Digest MD5 en puerto 80; funciona aunque la plataforma de gestión esté caída |
+| **Inventario real por cámara** | IP, puerto, modelo, serial y firmware de las 16 cámaras — el gateway **no** lo da |
+| **Estado real por canal** | 1 de 16 online (`192.168.1.83`); coincide con la cámara 193 del gateway |
+| Auditoría y modo sólo-lectura | funcionando, secretos redactados |
 
 ---
 
-## 3. Los 3 puntos que necesitamos de Hikvision
+## 3. Los 5 puntos que necesitamos de Hikvision
 
 ### 3.1 Un player o SDK documentado para HLS / WebSocket
 
@@ -94,24 +102,115 @@ debe funcionar en la versión actual. Además
 `advance/encodeDeviceList` devuelve **exactamente lo mismo** que el normal: o
 se documenta la diferencia, o sobra.
 
-### 3.3 Un canal oficial para eventos push
+### 3.3 Eventos: hay dos modelos, no uno
 
-Hoy la suscripción es: el cliente declara `eventDest` y **HikCentral hace POST
-a una URL que el cliente tiene que exponer**. Nosotros no podemos RECEPCIONAR
-eso desde un servicio en la nube: la IP pública del integrador no existe, o no
-es estable, o cambia.
+Este punto también lo formulamos mal al principio. La suscripción por OpenAPI es:
+el cliente declara `eventDest` y **HikCentral hace POST a una URL que el cliente
+tiene que exponer**. Para un integrador en LAN con la gateway de por medio, eso
+obliga a exponer un endpoint.
 
-**Pedimos:** un canal de eventos con firma del servidor (webhook) que permita
-registrar el endpoint con la Gateway de por medio, o eventos push a una cola
-que el integrador pueda consumir desde su red. Sin esto, la función de
-suscripción a eventos no es utilizable fuera de la LAN.
+Leyendo el capítulo 12 de la guía oficial de ISAPI encontramos que el equipo
+tiene **dos modelos de evento**, y el que nos importa resuelve el problema:
+
+| | **Arming Mode** | **Listening Mode** |
+|---|---|---|
+| Quién pide | el cliente pide el stream al equipo | el equipo sube solo |
+| Transporte | `GET /ISAPI/Event/notification/alertStream`, `/ISAPI/Event/notification/subscribeEvent` | POST a un host HTTP configurado en `/ISAPI/Event/notification/httpHosts` |
+| ¿Necesita IP pública? | **No** — es polling desde la LAN | **Sí** — el equipo tiene que alcanzar nuestro host |
+| Sirve para integrador LAN | **Sí** | No |
+
+O sea: **para un integrador en LAN ya existe vía oficial y no exige exponer nada**
+— es polling, no push. El push sigue siendo lo que falta para consumo en nube.
+
+**Lo que pedimos:** documentar en el YAML de HikCentral el equivalente de *Arming
+Mode* (consulta de eventos contra el equipo), porque hoy quien consulta eventos
+tiene que ir por el endpoint de `eventRecords/page` de la gateway y no contra
+el equipo. Y confirmar si el "Listening Mode" de ISAPI soporta firma del servidor
+(webhook con HMAC), porque sin firma no es utilizable frente a internet.
+
+### 3.4 Espacio en disco: **resuelto** — pedimos disculpas por este punto
+
+Este punto apareció en una versión anterior de este documento como
+"no hay ninguna vía". **Era un error nuestro**, y lo corregimos gracias a la
+guía oficial de ISAPI. Lo documentamos porque el error es instructivo: la
+documentación de ISAPI está separada del OpenAPI de HikCentral, y buscar por
+intuición en vez de por el manual de la API nos llevó a un endpoint equivocado.
+
+**Vía OpenAPI (gateway):** el único endpoint de almacenamiento,
+`recordServer/recordServerList`, lista *servidores de grabación centralizados*.
+Un NVR con disco local no se registra ahí, y el detalle de discos
+(`hddList` con `capacity` / `freeSpaceNum` / `totalSpaceNum`) sólo existe dentro
+de `recordServerInfo` de esos servidores centralizados. En nuestro equipo
+devuelve `{"total":0}` sin clave `list`. **Esto sigue siendo cierto.**
+
+**Vía ISAPI (nativa del equipo, puerto 80, Digest):** primero probamos
+`/ISAPI/Storage/checks`, que nos devuelve `403` con la cuenta de administrador, y
+concluimos que el dato no era accesible. **Nos equivocamos de ruta.** El capítulo
+11 (Storage Management) de la guía oficial usa otro prefijo:
+
+```
+GET /ISAPI/ContentMgmt/Storage/hdd   -> 200
+{
+  "hdd": {
+    "id": 2, "hddName": "hdd2", "hddType": "SATA", "status": "ok",
+    "capacity": 3815447,        <- MB
+    "freeSpace": 1399808,       <- MB
+    "property": "RW"
+  }
+}
+```
+
+Traducido por nuestro cliente: **3.6 TB de capacidad, 1.4 TB libres (63% usado)**,
+más los puntos de montaje (`/ContentMgmt/record/storageMounts`, 3 montajes) y los
+tracks de grabación (`/ContentMgmt/record/tracks`, donde está configurado el
+video). Con eso un integrador **sí puede** alertar por "NVR al 90% de capacidad".
+
+**Lo que sí sigue inaccesible con credenciales de administrador:**
+
+```
+GET /ISAPI/ContentMgmt/Storage/quota  -> 403 Forbidden   (cuotas por disco)
+GET /ISAPI/Storage/capabilities      -> 403 Forbidden
+GET /ISAPI/System/SystemInfo         -> 403 Forbidden
+```
+
+Verificamos también que no es culpa del cliente: `/ISAPI/System/deviceInfo/../`
+→ 403, y la guía de ISAPI explica los permisos en su capítulo 3.2 (User
+Permission).
+
+**Lo único que pedimos acá:** indicar si las cuotas por disco
+(`/ContentMgmt/Storage/quota`) están disponibles para un usuario administrador en
+V4.90.310, o si requieren un permiso/rol que no está documentado. Sin eso no se
+puede automatizar la reparto de espacio entre cámaras.
+
+### 3.5 ISAPI devuelve XML ignorando `Accept: application/json`
+
+Descubrimos que los equipos hablan ISAPI nativa, con su propio esquema de
+respuesta. Un detalle que nos costó trabajo:
+
+```
+Petición:  GET /ISAPI/System/deviceInfo
+           Accept: application/json
+Respuesta: content-type: application/xml; charset="UTF-8"
+```
+
+El header `Accept` **no** es el interruptor en este firmware. El mismo equipo
+responde JSON en unos casos y XML en otros según el endpoint.
+
+Esto importa para integradores: un cliente HTTP bien escrito tiene que detectar
+el tipo por la respuesta real, no asumir JSON porque lo pidió. Nosotros
+implementamos un parser XML propio (`packages/shared/src/isapi.ts`) con soporte
+de CDATA, entidades, hermanos repetidos y rechazo de documentos truncados o mal
+cerrados, y tests para cada caso.
+
+**Pedimos:** documentar qué endpoints de ISAPI responden XML y cuáles JSON, y
+confirmar si en versiones posteriores `Accept: application/json` es respetado.
 
 ---
 
 ## 4. El límite de red (contexto, no queja)
 
 Nuestro servidor corre en la red del cliente, por diseño: es un sistema de
-videovigilancia, el traffic no sale de la LAN.
+videovigilancia, el tráfico no sale de la LAN.
 
 ```
 Gateway         127.0.0.1     loopback
@@ -176,33 +275,41 @@ accionable, pero el diagnóstico del lado de Hikvision sería mejor.
 | `recordType: "1"` (auxiliar) | `code 140` si no está configurado |
 | `pageSize` en listados | se respeta, pero nuestro helper agrega páginas |
 | `advance/encodeDeviceList` | duplica el endpoint normal |
+| ISAPI `Accept: application/json` | ignorado; el firmware responde XML (punto 3.5) |
+| ISAPI `online` por canal | no está en `/channels`, sólo en `/channels/status` |
 
 ---
 
 ## 6. Lo que está en nuestro lado
 
-- 24 herramientas, 164 tests automatizados, modo sólo-lectura y auditoría por
-  archivo (requisito de sistemas de videovigilancia).
+- **3 servidores MCP independientes** (`hc_*` gateway, `hd_*` equipo, `hpp_*` cloud),
+  **34 herramientas**, **248 tests automatizados**, modo sólo-lectura y auditoría
+  por archivo (requisito de sistemas de videovigilancia).
 - Descarga de video y PTZ probadas contra hardware real, no en `dry_run`.
-- Multi-gateway: perfiles nombrados, selector por llamada.
+- Multi-gateway y multi-equipo: perfiles nombrados, selector por llamada, un
+  archivo de credenciales por equipo.
 - Consulta de eventos (`hc_event_search`) verificada contra el gateway.
+- Inventario real por cámara vía ISAPI (IP, modelo, serial, firmware y estado de
+  las 16 cámaras), que la API del gateway no expone.
+- Salud de disco vía ISAPI: capacidad, espacio libre, porcentaje usado, montajes,
+  pistas de grabación y estado SMART del disco (`hd_storage_checks`,
+  `hd_storage_mounts`, `hd_record_tracks`, `hd_smart_test`).
 
-**Compactamos 24 de 234 endpoints.** No es cobertura completa y no pretende
-serlo: priorizamos lo que un integrador usa a diario.
+**Compactamos 24 de 234 endpoints del gateway, más 10 de ISAPI.** No es cobertura
+completa y no pretende serlo: priorizamos lo que un integrador usa a diario.
 
-**El espacio en disco de un NVR no se puede consultar por OpenAPI.** El único
-endpoint de almacenamiento (`recordServer/recordServerList`) lista *servidores de
-grabación centralizados*; un NVR con disco local no se registra ahí, y el
-detalle de discos (`hddList`) sólo existe en `recordServerInfo` de esos
-servidores. Para un integrador esto significa que no puede alertar por "NVR al
-90% de capacidad" sin salir de la API.
+Las dos APIs cubren cosas que cada una oculta: el gateway no ve el espacio en
+disco local ni el inventario real por cámara, e ISAPI no ve zonas, puertas ni
+ANPR. Un integrador que use sólo una de las dos está trabajando a ciegas.
 
 ---
 
 ## 7. Resumen para la diapositiva
 
-> No pedimos endpoints nuevos. Pedimos que la documentación refleje lo que el
-> gateway **ya** acepta (`hls`, `websocket`), que `encodeDeviceInfo` funcione
-> en V3.x, y que haya un canal de eventos que no obligue al integrador a exponer
-> un endpoint público. El streaming y la ejecución remota son decisiones de red
-> del cliente, no de la API.
+> No pedimos endpoints nuevos: usamos las dos APIs (gateway e ISAPI) y ambas
+> responden. Lo que pedimos son aclaraciones de documentación o de permisos:
+> `hls`/`websocket` en el YAML, `encodeDeviceInfo` en V3.x, el equivalente
+> *Arming Mode* de eventos documentado en el YAML, si las cuotas de disco
+> (`/ContentMgmt/Storage/quota`) están disponibles para un administrador, y qué
+> endpoints de ISAPI responden XML. El streaming y la ejecución remota son
+> decisiones de red del cliente, no de la API.

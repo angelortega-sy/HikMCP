@@ -3,7 +3,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
 import { createDeviceProfileLoader, loadEnvFile, redact } from '@hikmcp/shared';
-import { TOOL_DEFS, rebootBody, runTool, visibleTools } from './tools.js';
+import { TOOL_DEFS, rebootBody, runTool, smartBody, visibleTools } from './tools.js';
 
 // MCP clients spawn us with their own environment, which usually lacks operator
 // secrets. Fall back to a .env file; real process env always wins.
@@ -35,6 +35,9 @@ if (visible.has('hd_storage_checks')) wrap('hd_storage_checks', { ...dev });
 if (visible.has('hd_input_channels')) wrap('hd_input_channels', { ...dev });
 if (visible.has('hd_channel_status')) wrap('hd_channel_status', { ...dev });
 if (visible.has('hd_network_interfaces')) wrap('hd_network_interfaces', { ...dev });
+if (visible.has('hd_storage_mounts')) wrap('hd_storage_mounts', { ...dev });
+if (visible.has('hd_record_tracks')) wrap('hd_record_tracks', { ...dev });
+if (visible.has('hd_smart_test')) wrap('hd_smart_test', { ...smartBody.shape, ...dev });
 if (visible.has('hd_reboot')) wrap('hd_reboot', { ...rebootBody.shape, ...dev });
 
 if (profiles[0].readOnly) console.error(`hikdevice-mcp in READONLY mode: ${TOOL_DEFS.filter((t) => t.write).map((t) => t.name).join(', ')} disabled.`);

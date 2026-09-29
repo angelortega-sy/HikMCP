@@ -21,14 +21,15 @@ afterEach(() => {
 });
 
 describe('TOOL_DEFS gate', () => {
-  it('exposes exactly the 7 hd_* tools', () => {
-    expect(TOOL_DEFS.map((t) => t.name)).toHaveLength(7);
+  it('exposes exactly the 10 hd_* tools', () => {
+    expect(TOOL_DEFS.map((t) => t.name)).toHaveLength(10);
   });
 
   it('lists the same tool names an integrator would expect', () => {
     expect(TOOL_DEFS.map((t) => t.name)).toEqual([
       'hd_device_info', 'hd_system_info', 'hd_storage_checks',
-      'hd_input_channels', 'hd_channel_status', 'hd_network_interfaces', 'hd_reboot',
+      'hd_input_channels', 'hd_channel_status', 'hd_network_interfaces',
+      'hd_storage_mounts', 'hd_record_tracks', 'hd_smart_test', 'hd_reboot',
     ]);
   });
 
@@ -36,14 +37,14 @@ describe('TOOL_DEFS gate', () => {
     for (const t of TOOL_DEFS) expect(t.name.startsWith('hd_')).toBe(true);
   });
 
-  it('marks only hd_reboot as a write, and the name says so', () => {
+  it('marks only the state-changing tools as writes', () => {
     // Cross-check: anything that looks destructive must be declared a write.
     for (const t of TOOL_DEFS) {
-      if (/(reboot|delete|remove|restore|shutdown|format|config)/i.test(t.name)) {
+      if (/(reboot|delete|remove|restore|shutdown|format|config|start)/i.test(t.name)) {
         expect(t.write, `${t.name} looks destructive but is not marked write`).toBe(true);
       }
     }
-    expect(TOOL_DEFS.filter((t) => t.write).map((t) => t.name)).toEqual(['hd_reboot']);
+    expect(TOOL_DEFS.filter((t) => t.write).map((t) => t.name)).toEqual(['hd_smart_test', 'hd_reboot']);
   });
 });
 
@@ -52,11 +53,12 @@ describe('readonly enforcement', () => {
     expect(visibleTools({ ...cfg, readOnly: true })).toEqual([
       'hd_device_info', 'hd_system_info', 'hd_storage_checks',
       'hd_input_channels', 'hd_channel_status', 'hd_network_interfaces',
+      'hd_storage_mounts', 'hd_record_tracks',
     ]);
   });
 
-  it('shows hd_reboot when not readonly', () => {
-    expect(visibleTools(cfg)).toHaveLength(7);
+  it('shows every tool when not readonly', () => {
+    expect(visibleTools(cfg)).toHaveLength(10);
   });
 
   it('refuses to run hd_reboot in readonly mode even if called directly', async () => {
@@ -74,9 +76,10 @@ describe('read tools hit the right ISAPI path', () => {
     expect(call[1]).toBe('/System/deviceInfo');
   });
 
-  it('hd_storage_checks -> /Storage/checks', async () => {
+  it('hd_storage_checks -> /ContentMgmt/Storage/hdd', async () => {
+    vi.mocked(isapiGet).mockResolvedValue({ hdd: { id: 1, capacity: 100, freeSpace: 50 } });
     await runTool('hd_storage_checks', {}, cfg);
-    expect(lastGet()![1]).toBe('/Storage/checks');
+    expect(lastGet()![1]).toBe('/ContentMgmt/Storage/hdd');
   });
 
   it('hd_input_channels -> /ContentMgmt/InputProxy/channels', async () => {
@@ -101,24 +104,95 @@ describe('read tools hit the right ISAPI path', () => {
   });
 });
 
-// Verified live on the operator's NVR (V4.90.310, admin account): both paths
-// answer 403, which broke the tools. Documented as limitation 3.4.
-describe('permission-gated endpoints', () => {
+// Verified live on the operator's NVR (V4.90.310, admin account): the OLD path
+// /ISAPI/Storage/checks answers 403, but the documented one
+// /ISAPI/ContentMgmt/Storage/hdd (ISAPI guide, ch. 11) returns 200 with real
+// disk data. The 403 case here is a device that really denies it.
+describe('storage', () => {
   const forbidden = () => Object.assign(new Error('Device denied this operation (HTTP 403).'), { code: 'FORBIDDEN' });
 
-  it('hd_storage_checks explains that disk space is not readable', async () => {
+  it('uses the documented ContentMgmt path, not the 403 one', async () => {
+    vi.mocked(isapiGet).mockResolvedValue({ hdd: { id: 1, capacity: 3815447, freeSpace: 1400832 } });
+    await runTool('hd_storage_checks', {}, cfg);
+    const last = vi.mocked(isapiGet).mock.calls.at(-1) as unknown as [unknown, string, unknown?];
+    expect(last[1]).toBe('/ContentMgmt/Storage/hdd');
+  });
+
+  it('derives GB and used percent from the MB figures the device reports', async () => {
+    vi.mocked(isapiGet).mockResolvedValue({ hdd: { id: 1, hddName: 'hdd2', status: 'ok', capacity: 3815447, freeSpace: 1400832 } });
+    const out = await runTool('hd_storage_checks', {}, cfg) as { disks: Record<string, unknown>[]; total: number };
+    expect(out.total).toBe(1);
+    expect(out.disks[0].capacityMB).toBe(3815447);
+    expect(out.disks[0].capacityGB).toBe(3726);
+    expect(out.disks[0].freeGB).toBe(1368);
+    expect(out.disks[0].usedPercent).toBe(63);
+  });
+
+  it('handles several disks reported as a repeated tag', async () => {
+    vi.mocked(isapiGet).mockResolvedValue({ hdd: [{ id: 1, capacity: 100, freeSpace: 50 }, { id: 2, capacity: 200, freeSpace: 200 }] });
+    const out = await runTool('hd_storage_checks', {}, cfg) as { total: number };
+    expect(out.total).toBe(2);
+  });
+
+  it('says so plainly when the device reports no disk at all', async () => {
+    vi.mocked(isapiGet).mockResolvedValue({});
+    const err = await runTool('hd_storage_checks', {}, cfg).catch((e) => e as Error);
+    expect((err as Error).message).toContain('no HDD');
+  });
+
+  it('rethrows a 403 instead of reporting zero disks', async () => {
     vi.mocked(isapiGet).mockRejectedValue(forbidden());
     const err = await runTool('hd_storage_checks', {}, cfg).catch((e) => e as Error);
     expect((err as Error).message).toContain('403');
-    // Must not silently look like "there are no disks".
-    expect((err as Error).message).toContain('NOT readable');
+  });
+});
+
+describe('record locations', () => {
+  it('hd_storage_mounts reads where recordings are written', async () => {
+    vi.mocked(isapiGet).mockResolvedValue({ Mount: [] });
+    await runTool('hd_storage_mounts', {}, cfg);
+    const last = vi.mocked(isapiGet).mock.calls.at(-1) as unknown as [unknown, string, unknown?];
+    expect(last[1]).toBe('/ContentMgmt/record/storageMounts');
   });
 
-  it('hd_storage_checks rethrows non-permission errors untouched', async () => {
-    vi.mocked(isapiGet).mockRejectedValue(Object.assign(new Error('boom'), { code: 'NETWORK' }));
-    const err = await runTool('hd_storage_checks', {}, cfg).catch((e) => e as Error);
-    expect((err as Error).message).toBe('boom');
+  it('hd_record_tracks asks for the JSON flavour the firmware honours', async () => {
+    vi.mocked(isapiGet).mockResolvedValue({ Track: [] });
+    await runTool('hd_record_tracks', {}, cfg);
+    const last = vi.mocked(isapiGet).mock.calls.at(-1) as unknown as [unknown, string, unknown?];
+    expect(last[1]).toBe('/ContentMgmt/record/tracks?format=json');
   });
+});
+
+describe('hd_smart_test is gated per action', () => {
+  it('reads status without needing confirmation', async () => {
+    vi.mocked(isapiGet).mockResolvedValue({ progress: 10 });
+    await runTool('hd_smart_test', { hddId: 2, action: 'status' }, cfg);
+    const last = vi.mocked(isapiGet).mock.calls.at(-1) as unknown as [unknown, string, unknown?];
+    expect(last[1]).toBe('/ContentMgmt/Storage/hdd/2/SMARTTest/status');
+  });
+
+  it('refuses to start a self-test without confirmed', async () => {
+    await expect(runTool('hd_smart_test', { hddId: 2, action: 'start' }, cfg)).rejects.toThrow(/Refused/);
+    expect(isapiPut).not.toHaveBeenCalled();
+  });
+
+  it('start is a dry run by default, even with confirmed', async () => {
+    const out = await runTool('hd_smart_test', { hddId: 2, action: 'start', confirmed: true }, cfg) as { dry_run: boolean; path: string; method: string };
+    expect(out.dry_run).toBe(true);
+    expect(out.path).toBe('/ContentMgmt/Storage/hdd/2/SMARTTest/start');
+    expect(out.method).toBe('PUT');
+    expect(isapiPut).not.toHaveBeenCalled();
+  });
+
+  it('really starts the test when confirmed and dry_run are both off', async () => {
+    vi.mocked(isapiPut).mockResolvedValue(null);
+    await runTool('hd_smart_test', { hddId: 2, action: 'start', confirmed: true, dry_run: false }, cfg);
+    expect(isapiPut).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('permission-gated endpoints', () => {
+  const forbidden = () => Object.assign(new Error('Device denied this operation (HTTP 403).'), { code: 'FORBIDDEN' });
 
   it('hd_system_info falls back to other endpoints when SystemInfo is 403', async () => {
     vi.mocked(isapiGet).mockImplementation(async (_c: DeviceConfig, path: string) => {
