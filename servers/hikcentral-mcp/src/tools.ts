@@ -1,18 +1,47 @@
 import { z } from 'zod';
-import { hcPost, hcPostPaged, redact, type HcConfig } from '@hikmcp/shared';
+import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
+import { auditLog, hcPost, hcPostPaged, type HcConfig } from '@hikmcp/shared';
 
 export const previewUrlsBody = z.object({ cameraIds: z.array(z.string()).min(1).max(500) });
 
+const DIRECTIONS = ['up', 'down', 'left', 'right', 'zoomIn', 'zoomOut'] as const;
+const COMMANDS: Record<(typeof DIRECTIONS)[number], string> = {
+  up: 'UP', down: 'DOWN', left: 'LEFT', right: 'RIGHT', zoomIn: 'ZOOM_IN', zoomOut: 'ZOOM_OUT',
+};
+
 export const ptzBody = z.object({
   cameraId: z.string(),
-  action: z.enum(['up', 'down', 'left', 'right', 'zoomIn', 'zoomOut', 'stop']),
-  speed: z.number().int().min(1).max(100).default(50),
+  direction: z.enum(DIRECTIONS),
+  stop: z.boolean().default(false),
+  speed: z.number().int().min(20).max(60).default(40),
   confirmed: z.boolean(),
   dry_run: z.boolean().default(false),
 });
 
+// Snapshot captures come back as data-uri JPEGs (YAML resDemo). Return them
+// as MCP image blocks instead of JSON text so they don't blow up the context.
+export function formatSnapshot(data: unknown): CallToolResult {
+  if (typeof data === 'string') {
+    const m = /^data:image\/(jpeg|png);base64,(.+)$/.exec(data.trim());
+    if (m) return { content: [{ type: 'image', data: m[2], mimeType: `image/${m[1]}` }] };
+  }
+  return { content: [{ type: 'text', text: JSON.stringify(data) }] };
+}
+
 export async function runTool(name: string, args: Record<string, unknown>, _cfg: HcConfig | '*'): Promise<unknown> {
   const cfg = _cfg as HcConfig; // '*' only used in tests with mocked client
+  const start = Date.now();
+  try {
+    const data = await runInner(name, args, cfg);
+    auditLog({ tool: name, ok: true, ms: Date.now() - start, args });
+    return data;
+  } catch (e) {
+    auditLog({ tool: name, ok: false, ms: Date.now() - start, args, error: (e as Error).message });
+    throw e;
+  }
+}
+
+async function runInner(name: string, args: Record<string, unknown>, cfg: HcConfig): Promise<unknown> {
   switch (name) {
     case 'hc_version': return hcPost(cfg, '/api/common/v1/version', {});
     case 'hc_camera_list': {
@@ -20,20 +49,20 @@ export async function runTool(name: string, args: Record<string, unknown>, _cfg:
       return hcPostPaged(cfg, '/api/resource/v1/cameras', { pageNo, pageSize });
     }
     case 'hc_preview_urls': {
+      // YAML contract is single-camera per request: fan out client-side.
       const { cameraIds } = previewUrlsBody.parse(args);
       const out: unknown[] = [];
-      for (let i = 0; i < cameraIds.length; i += 50) {
-        const data = await hcPost(cfg, '/api/video/v1/cameras/previewURLs', { cameraList: cameraIds.slice(i, i + 50) });
-        out.push(data);
+      for (const cameraIndexCode of cameraIds) {
+        out.push(await hcPost(cfg, '/api/video/v1/cameras/previewURLs', { cameraIndexCode, streamType: 0, protocol: 'rtsp', transmode: 1 }));
       }
-      return redact(out);
+      return out;
     }
-    case 'hc_preset_list': return hcPost(cfg, '/api/video/v1/presets/searches', { cameraId: args.cameraId });
-    case 'hc_snapshot': return redact(await hcPost(cfg, '/api/video/v1/camera/capture', { cameraId: args.cameraId }));
+    case 'hc_preset_list': return hcPost(cfg, '/api/video/v1/presets/searches', { cameraIndexCode: args.cameraId });
+    case 'hc_snapshot': return hcPost(cfg, '/api/video/v1/camera/capture', { cameraIndexCode: args.cameraId });
     case 'hc_ptz_control': {
       const p = ptzBody.parse(args);
       if (!p.confirmed) throw new Error('Refused: retry with confirmed:true after explicit user approval.');
-      const body = { cameraId: p.cameraId, action: p.action, speed: p.speed };
+      const body = { cameraIndexCode: p.cameraId, command: COMMANDS[p.direction], action: p.stop ? 1 : 0, speed: p.speed };
       if (p.dry_run) return { dry_run: true, path: '/api/video/v1/ptzs/controlling', body };
       return hcPost(cfg, '/api/video/v1/ptzs/controlling', body);
     }

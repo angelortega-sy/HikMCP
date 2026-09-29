@@ -50,13 +50,39 @@ describe('hcClient', () => {
     expect(list).toEqual([1, 2, 3]);
     expect(fetchFn).toHaveBeenCalledTimes(2);
   });
+  it('treats null data as an empty page', async () => {
+    const fetchFn = vi.fn(async () => okJson(null));
+    const list = await hcPostPaged(cfg, '/api/resource/v1/cameras', { pageNo: 1, pageSize: 100 }, fetchFn as never);
+    expect(list).toEqual([]);
+    expect(fetchFn).toHaveBeenCalledTimes(1);
+  });
+  it('stops after MAX_PAGES on inflated totals', async () => {
+    const fetchFn = vi.fn(async (url: string, opts: RequestInit) => {
+      const body = JSON.parse(opts.body as string);
+      return okJson({ total: 99999, pageNo: body.pageNo, pageSize: body.pageSize, list: [body.pageNo] });
+    });
+    const list = await hcPostPaged(cfg, '/api/resource/v1/cameras', { pageNo: 1, pageSize: 1 }, fetchFn as never);
+    expect(fetchFn).toHaveBeenCalledTimes(50);
+    expect(list).toHaveLength(50);
+  });
   it('readConfig lists missing vars without values', () => {
     expect(() => readConfig({})).toThrow(/HIKCENTRAL_HOST.*HIKCENTRAL_APPKEY/s);
   });
   it('redacts secret keys and caps depth', () => {
-    expect(redact({ appSecret: 's3cr3t', nested: { token: 't', ok: 1 } }))
-      .toEqual({ appSecret: '***', nested: { token: '***', ok: 1 } });
+    expect(redact({ appSecret: 's3cr3t', nested: { secretKey: 'k', ok: 1 } }))
+      .toEqual({ appSecret: '***', nested: { secretKey: '***', ok: 1 } });
     expect(redact({ list: [{ password: 'p' }] })).toEqual({ list: [{ password: '***' }] });
     expect(redact('plain')).toBe('plain');
+  });
+  it('lets stream credentials through to the caller', () => {
+    expect(redact({ url: 'rtsp://x', authentication: 'qeweqweq' }))
+      .toEqual({ url: 'rtsp://x', authentication: 'qeweqweq' });
+  });
+  it('caps depth with a placeholder instead of leaking raw values', () => {
+    const deep: Record<string, unknown> = { appSecret: 's' };
+    let cur = deep;
+    for (let i = 0; i < 8; i++) { const next: Record<string, unknown> = {}; cur.n = next; cur = next; }
+    cur.appSecret = 'deep-secret';
+    expect(JSON.stringify(redact(deep))).not.toContain('deep-secret');
   });
 });

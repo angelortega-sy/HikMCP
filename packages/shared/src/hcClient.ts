@@ -14,12 +14,16 @@ export function readConfig(env: NodeJS.ProcessEnv): HcConfig {
   return { host: normalizeHost(env.HIKCENTRAL_HOST!), appKey: env.HIKCENTRAL_APPKEY!, appSecret: env.HIKCENTRAL_APPSECRET!, userId: env.HIKCENTRAL_USERID! };
 }
 
-const SECRET_KEYS = ['appsecret', 'appkey', 'password', 'token', 'authentication'];
+const SECRET_KEYS = ['appkey', 'secret', 'password', 'passwd'];
 export function redact(value: unknown, depth = 0): unknown {
-  if (depth > 6 || value === null || typeof value !== 'object') return value;
+  if (value === null || typeof value !== 'object') return value;
+  if (depth > 6) return '[max-depth]';
   if (Array.isArray(value)) return value.map(v => redact(v, depth + 1));
   return Object.fromEntries(Object.entries(value as Record<string, unknown>)
-    .map(([k, v]) => [k, SECRET_KEYS.includes(k.toLowerCase()) ? '***' : redact(v, depth + 1)]));
+    .map(([k, v]) => {
+      const low = k.toLowerCase();
+      return [k, SECRET_KEYS.some(s => low.includes(s)) ? '***' : redact(v, depth + 1)];
+    }));
 }
 
 type FetchFn = (url: string, init: RequestInit) => Promise<Response>;
@@ -47,12 +51,14 @@ export async function hcPost(cfg: HcConfig, path: string, body: unknown, fetchFn
   return json.data;
 }
 
+const MAX_PAGES = 50;
 export async function hcPostPaged(cfg: HcConfig, path: string, body: Record<string, unknown>, fetchFn?: FetchFn): Promise<unknown[]> {
   const pageSize = Number(body.pageSize ?? 100);
   let pageNo = Number(body.pageNo ?? 1);
   const out: unknown[] = [];
-  for (;;) {
-    const data = await hcPost(cfg, path, { ...body, pageNo, pageSize }, fetchFn) as { total: number; list: unknown[] };
+  for (let pages = 0; pages < MAX_PAGES; pages++) {
+    const data = await hcPost(cfg, path, { ...body, pageNo, pageSize }, fetchFn) as { total?: number; list?: unknown[] } | null;
+    if (!data) return out;
     out.push(...(data.list ?? []));
     if (out.length >= (data.total ?? out.length) || !(data.list ?? []).length) break;
     pageNo += 1;

@@ -14,19 +14,36 @@ describe('read tools', () => {
     vi.mocked(hcPostPaged).mockResolvedValueOnce([{ id: 1 }]);
     expect(await runTool('hc_camera_list', { pageNo: 1, pageSize: 10 }, '*')).toEqual([{ id: 1 }]);
   });
-  it('hc_preview_urls rejects empty list and chunks at 50', async () => {
+  it('hc_preview_urls posts one single-camera body per id (YAML contract)', async () => {
     await expect(runTool('hc_preview_urls', { cameraIds: [] }, '*')).rejects.toThrow(/cameraIds/i);
-    vi.mocked(hcPost).mockResolvedValue({ url: 'rtsp://x', authentication: '***' });
-    const ids = Array.from({ length: 55 }, (_, i) => `cam${i}`);
-    await runTool('hc_preview_urls', { cameraIds: ids }, '*');
-    expect(vi.mocked(hcPost)).toHaveBeenCalledTimes(2);
+    vi.mocked(hcPost).mockResolvedValue({ url: 'rtsp://x', authentication: 'qeweqweq' });
+    const out = await runTool('hc_preview_urls', { cameraIds: ['c1', 'c2', 'c3'] }, '*') as unknown[];
+    expect(vi.mocked(hcPost)).toHaveBeenCalledTimes(3);
+    const bodies = vi.mocked(hcPost).mock.calls.map(c => c[2]);
+    expect(bodies).toEqual([
+      { cameraIndexCode: 'c1', streamType: 0, protocol: 'rtsp', transmode: 1 },
+      { cameraIndexCode: 'c2', streamType: 0, protocol: 'rtsp', transmode: 1 },
+      { cameraIndexCode: 'c3', streamType: 0, protocol: 'rtsp', transmode: 1 },
+    ]);
+    expect(out).toHaveLength(3);
   });
-  it('hc_preset_list and hc_snapshot hit verified YAML paths', async () => {
+  it('hc_preset_list and hc_snapshot send cameraIndexCode (YAML contract)', async () => {
     vi.mocked(hcPost).mockResolvedValue({});
     await runTool('hc_preset_list', { cameraId: 'c1' }, '*');
     await runTool('hc_snapshot', { cameraId: 'c1' }, '*');
-    const paths = vi.mocked(hcPost).mock.calls.map(c => c[1]);
-    expect(paths).toContain('/api/video/v1/presets/searches');
-    expect(paths).toContain('/api/video/v1/camera/capture');
+    const calls = vi.mocked(hcPost).mock.calls;
+    expect(calls[0][1]).toBe('/api/video/v1/presets/searches');
+    expect(calls[0][2]).toEqual({ cameraIndexCode: 'c1' });
+    expect(calls[1][1]).toBe('/api/video/v1/camera/capture');
+    expect(calls[1][2]).toEqual({ cameraIndexCode: 'c1' });
+  });
+  it('runTool audits every call to stderr', async () => {
+    const write = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    vi.mocked(hcPost).mockResolvedValueOnce({ version: 'V9' });
+    await runTool('hc_version', {}, '*');
+    const entry = JSON.parse(String(write.mock.calls[0][0]));
+    expect(entry.tool).toBe('hc_version');
+    expect(entry.ok).toBe(true);
+    write.mockRestore();
   });
 });
