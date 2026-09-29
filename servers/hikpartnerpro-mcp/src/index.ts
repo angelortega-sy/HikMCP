@@ -1,0 +1,32 @@
+#!/usr/bin/env node
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+import { z } from 'zod';
+import { createHppClient, readHppConfig, redact, type HppClient } from '@hikmcp/shared';
+import { runTool } from './tools.js';
+import { TOOL_NAMES } from './toolNames.js';
+
+const cfg = readHppConfig(process.env);
+const client: HppClient = createHppClient(cfg);
+const server = new McpServer({ name: 'hikpartnerpro-mcp', version: '0.1.0' });
+
+const wrap = (name: string, shape: Record<string, z.ZodTypeAny>, description: string) =>
+  server.tool(name, description, shape, async (args) => ({
+    content: [{ type: 'text', text: JSON.stringify(redact(await runTool(name, args, { client })), null, 2) }],
+  }));
+
+const paging = { pageNo: z.number().int().min(1).default(1), pageSize: z.number().int().min(1).max(500).default(50) };
+const deviceSerial = { deviceSerial: z.string().min(1) };
+
+wrap('hpp_whoami', {}, 'hpp_whoami (HikPartner Pro) — areaDomain del token, dias de validez restantes y cuenta. No toca datos de sitios.');
+wrap('hpp_site_list', { ...paging }, 'hpp_site_list (HikPartner Pro) — lista de sitios (instalaciones) del partner. Devuelve { total, returned, has_more, rows }.');
+wrap('hpp_device_list', { ...paging, siteID: z.string().optional(), onlineOnly: z.boolean().default(false) }, 'hpp_device_list (HikPartner Pro) — equipos del partner, con filtro opcional por sitio y por estado online.');
+wrap('hpp_camera_list', { ...deviceSerial, pageNo: z.number().int().min(1).default(1), pageSize: z.number().int().min(1).max(500).default(50) }, 'hpp_camera_list (HikPartner Pro) — canales (camaras) de un grabador por deviceSerial. El endpoint devuelve solo los canales suscritos, no todos los del equipo.');
+wrap('hpp_device_info', deviceSerial, 'hpp_device_info (HikPartner Pro) — firmware, categoria, modelo y fecha de alta de un equipo.');
+wrap('hpp_upgrade_state', deviceSerial, 'hpp_upgrade_state (HikPartner Pro) — estado y progreso de actualizacion de firmware de un equipo.');
+wrap('hpp_events_poll', {}, 'hpp_events_poll (HikPartner Pro) — drena la cola de eventos de alarma (subscribe -> messages -> offset) y devuelve hasta 100 eventos. duplicate_risk=true significa que el ACK fallo y el lote puede repetirse.');
+wrap('hpp_alarm_picture', { deviceSerial: z.string().min(1), channelNo: z.number().int().min(1) }, 'hpp_alarm_picture (HikPartner Pro) — URL de la foto de evidencia de una alarma. La imagen puede venir cifrada (isEncrypt); devuelve la URL, no la imagen.');
+
+export { TOOL_NAMES };
+
+await server.connect(new StdioServerTransport());

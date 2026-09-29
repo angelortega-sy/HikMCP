@@ -1,20 +1,44 @@
 # AGENTS.md — HikMCP
 
-Monorepo previsto: 1 repo, 2 servidores MCP independientes (`servers/hikcentral-mcp/`, `servers/hikpartnerpro-mcp/`) + `packages/shared/` (auth, audit, approval). No unificar en un solo servidor: auth, red y blast-radius son distintos (on-prem vs cloud).
+Monorepo pnpm: 2 servidores MCP independientes (`servers/hikcentral-mcp/`, `servers/hikpartnerpro-mcp/`) + `packages/shared/` (auth, audit, paging). No unificar: auth, red y blast-radius son distintos (on-prem vs cloud).
+
+## Comandos (verificados 2026-09-29, Node >=22.12, pnpm 10.34.6)
+- Gates raíz (orden): `pnpm lint` → `pnpm typecheck` → `pnpm test` (75 tests: shared 41, central 12, hpp 22).
+- Foco por paquete: `pnpm --filter @hikmcp/shared exec vitest run test/<file>.test.ts` (igual para `@hikmcp/hikcentral-mcp`, `@hikmcp/hikpartnerpro-mcp`).
+- Build server: `pnpm --filter @hikmcp/hikpartnerpro-mcp build` (emite `dist/index.js`, el `bin`).
+- `pnpm lint` = solo `scripts/check-no-secrets.mjs` (bloquea `.env`, `config.local.json`, `.pem`, `.key` trackeados). No hay eslint/prettier/CI.
+- `tsconfig.build.json` separado es obligatorio: sin él `outDir: dist` se resuelve desde `tsconfig.base.json` y rompe el `bin`.
+- Live verify HPP (manual, con credenciales reales, nunca en CI): `node servers/hikpartnerpro-mcp/scripts/live-verify.mjs`.
+
+## Estado ramas
+- `feat/hikpartnerpro-mcp`: COMPLETA y verificada (6 commits, +1042 solo aditivo; único cambio a código existente: 2 líneas de export en `packages/shared/src/index.ts`). Gates y build en verde. Lista para merge a `main` (único pendiente: decidir squash vs merge).
+- `main` solo tiene plan+spec HPP; el branch añade toda la implementación.
+
+## Modelos / tokens (incidente 2026-09-29)
+- Plugin `superpowers` ELIMINADO de `~/.config/opencode/opencode.jsonc` (era el que ordenaba el final review "on the most capable model" y disparó Grok 4.7: 6m25s, ~mitad de la cuota mensual). Modelo default fijado a `opencode-go/deepseek-v4-flash` top-level.
+- REGLA QUE MANDA: NUNCA cambiar de modelo ni despachar subagents fuera de `opencode-go/deepseek-v4-*` sin preguntar antes con la tool `question` (grok/gpt/luna prohibidos salvo petición explícita). Si algo pide otro modelo: no hacerlo y avisar ("oye, esto pide X, ¿lo autorizas?").
+- El final review de `feat/hikpartnerpro-mcp` ya se hizo inline sin subagents: no re-lanzarlo.
+
+## Contrato HPP verificado en vivo (el código manda, la doc de terceros miente)
+- Auth: `Authorization: Bearer {token}` (no `Token:`); token host fijo `https://api.hik-partner.com`, resto de hosts desde `areaDomain` (nunca hardcodeados); `Content-Type: application/json;charset=UTF-8`; timeout 10s.
+- Lista paginada: `data.rows` + `data.total`; pero `device/camera/list` devuelve **array plano** y pide `deviceSerial` en el body (no `serialNo`); serial del equipo = `deviceSerial`.
+- `errorCode` es **string** (`"0"` éxito). `mq/subscribe` exige `subType` + `subMode`; se cierra con `mq/subscribe` + `subType: 0` (NO existe `/v1/mq/unsubscribe` — el plan Task 5 dice `unsubscribe`, el test `events.test.ts:45-51` es la verdad).
+- Paginación: `pageSize` default 50 / max 500 / tope 50 páginas; envelope `{ total, returned, has_more }`. `hpp_events_poll`: tope 100 eventos, ACK garantizado, `duplicate_risk` si el ACK falla.
 
 ## Fuentes de verdad (leer antes de codificar)
-- `doc/Hikcentral/openapi-api.yaml` — 234 endpoints, NO es OpenAPI estándar (claves `group:` + `api:`). Todo `POST` + `HTTPS` + `authenticationMode: "1"`. No trae `servers` ni auth; no usar generadores OAS.
-- `doc/HikPartnerPro/include/HPNetSDK.h` — API C nativa Windows `__stdcall`, AK/SK 64 chars, preview/playback/download/voicetalk por callbacks a `HWND`. Solo Windows x64.
-- Guías PDF en `doc/` usan fuentes CID sin ToUnicode: no extraer con regex/zlib, usar `pymupdf` (`pip install pymupdf`) o `pdftotext`.
-- Auth real no está en el YAML: HikCentral = OpenAPI Gateway + `appKey/appSecret` + `X-CA-Signature` HMAC-SHA256+base64 (ver TPP/branch Hikvision). HPP OpenAPI = `appKey/secretKey` → `accessToken` válido 7 días.
+- `doc/Hikcentral/openapi-api.yaml` — 234 endpoints, NO OpenAPI estándar (claves `group:` + `api:`). Todo `POST` + `authenticationMode: "1"`. Sin `servers` ni auth; no usar generadores OAS.
+- `doc/HikPartnerPro/include/HPNetSDK.h` — API C Windows `__stdcall` fuera de v1; si se aborda, bridge Windows separado, nunca en el MCP.
+- PDFs en `doc/` usan fuentes CID sin ToUnicode: extraer con `pymupdf` o `pdftotext`, no regex/zlib.
+- Auth real no está en el YAML: Central = `appKey/appSecret` + `X-CA-Signature` HMAC-SHA256+base64; HPP = `appKey/secretKey` → `accessToken` 7 días.
+- Specs: `docs/superpowers/specs/`, planes: `docs/superpowers/plans/`.
 
-## Reglas de seguridad (videovigilancia — obligatorias)
-- Solo lectura por defecto. Toda tool de escritura/acción (`ptz`, `door/doControl`, `download`, `eventSubscription*`, `triggerAlarm`) debe pedir confirmación explícita del usuario antes de ejecutarse y soportar `dry_run`.
-- Secretos solo por env/secret-store (`HIKCENTRAL_*`, `HPP_*`). Nunca en prompts, logs ni snapshots. Redactar caras, matrículas y PII en logs.
-- HTTPS con verificación de cert, timeout corto, paginación manual (`pageNo/pageSize`), audit-log de cada acción.
-- Video = solo URLs: los tools devuelven `url + authentication` (RTSP/WebSocket); el MCP nunca hace streaming binario ni renderiza. Eventos = callback REST (`eventDest`); el host debe exponer el endpoint.
+## Seguridad (videovigilancia — obligatoria)
+- Solo lectura por defecto. Escritura/acción (`ptz`, `door/doControl`, `download`, `triggerAlarm`) = confirmación explícita + `dry_run`.
+- Secretos solo env (`HIKCENTRAL_*`, `HPP_*`); errores listan NOMBRES de vars, nunca valores. Nada en prompts/logs/snapshots. Redactar caras, matrículas, PII.
+- Video = solo URLs (RTSP/WebSocket); el MCP nunca hace streaming binario. Eventos = callback REST (`eventDest`).
+- `packages/shared`: `signer.ts` ya exporta `CONTENT_TYPE` → la de HPP se llama `HPP_CONTENT_TYPE` (si no, TS2308 por `export *`).
 
 ## Convenciones MCP
-- Servidores JSON-RPC por stdio (local) y Streamable HTTP (remoto). Mismo servidor vale para OpenCode, Claude Desktop/Code, Cursor: solo cambia el cliente.
-- Prefijos de tools: `hc_*` (Central), `hpp_*` (PartnerPro). Fase 1 = solo OpenAPI REST. HPNetSDK (DLL/`HWND`) queda fuera de v1; si se aborda, vía proceso bridge Windows separado, nunca dentro del servidor MCP.
-- Ollama local no habla MCP nativo: usarlo vía bridge (OpenCode/LibreChat/mcp-client) para privacidad total (HikCentral on-prem + MCP stdio + LLM local). HPP OpenAPI siempre requiere internet.
+- stdio (local) y Streamable HTTP (remoto); mismo server para OpenCode/Claude/Cursor, solo cambia el cliente. Prefijos `hc_*` / `hpp_*`.
+- `TOOL_NAMES` en cada server es la puerta: el test falla si se registra una tool no listada (y si su nombre implica write).
+- Fase 1 = solo OpenAPI REST. Ollama local vía bridge (OpenCode/LibreChat/mcp-client); HPP siempre requiere internet.

@@ -1,0 +1,174 @@
+import { describe, expect, it, vi } from 'vitest';
+import { createHppClient, HppError, readHppConfig, HPP_REFRESH_MARGIN_MS } from '../src/hppClient.js';
+
+const TOKEN_URL = 'https://api.hik-partner.com/api/hpcgw/v1/token/get';
+
+const ok = (data: unknown) => new Response(JSON.stringify({ errorCode: '0', message: 'OK', data }), {
+  status: 200, headers: { 'content-type': 'application/json' },
+});
+const err = (errorCode: string, message: string) => new Response(
+  JSON.stringify({ errorCode, message, data: null }), { status: 200, headers: { 'content-type': 'application/json' } });
+
+const cfg = { appKey: 'ak', secretKey: 'sk' };
+// Base time: 2026-01-01T00:00:00Z
+const BASE = Date.parse('2026-01-01T00:00:00Z');
+
+describe('readHppConfig', () => {
+  it('throws listing missing env NAMES only, never values', () => {
+    const env = { HPP_APP_KEY: 'ak' } as NodeJS.ProcessEnv;
+    let caught: unknown;
+    try { readHppConfig(env); } catch (e) { caught = e; }
+    expect(caught).toBeInstanceOf(HppError);
+    expect((caught as HppError).code).toBe('AUTH');
+    expect((caught as Error).message).toContain('HPP_APP_SECRET');
+    expect((caught as Error).message).not.toContain('ak');
+  });
+  it('returns config when both present', () => {
+    expect(readHppConfig({ HPP_APP_KEY: 'ak', HPP_APP_SECRET: 'sk' } as NodeJS.ProcessEnv)).toEqual(cfg);
+  });
+});
+
+describe('createHppClient auth', () => {
+  it('fetches token from the fixed token host and uses areaDomain for data', async () => {
+    const fetchFn = vi.fn()
+      .mockResolvedValueOnce(ok({ accessToken: 'tok', expireTime: BASE + 7 * 86400_000, areaDomain: 'https://apiius.hik-partner.com' }))
+      .mockResolvedValueOnce(ok({ rows: [] }));
+    const c = createHppClient(cfg, fetchFn, () => BASE);
+
+    await c.hppPost('/v1/site/search', { pageNo: 1, pageSize: 10 });
+
+    expect(fetchFn.mock.calls[0][0]).toBe(TOKEN_URL);
+    expect(JSON.parse(String(fetchFn.mock.calls[0][1].body))).toEqual({ appKey: 'ak', secretKey: 'sk' });
+    // Data call MUST go to the areaDomain from the token response, not the token host.
+    expect(fetchFn.mock.calls[1][0]).toBe('https://apiius.hik-partner.com/api/hpcgw/v1/site/search');
+    expect((fetchFn.mock.calls[1][1].headers as Record<string, string>).Authorization).toBe('Bearer tok');
+  });
+
+  it('caches the token across calls', async () => {
+    // Fresh Response per call: a Response body is single-use, so a shared
+    // instance would throw BAD_JSON on the second read.
+    const fetchFn = vi.fn().mockImplementation(async () =>
+      ok({ accessToken: 'tok', expireTime: BASE + 7 * 86400_000, areaDomain: 'https://d.hik-partner.com' }));
+    const c = createHppClient(cfg, fetchFn, () => BASE);
+    await c.hppPost('/v1/a');
+    await c.hppPost('/v1/b');
+    const tokenCalls = fetchFn.mock.calls.filter((x) => x[0] === TOKEN_URL);
+    expect(tokenCalls).toHaveLength(1);
+  });
+
+  it('refreshes when less than 24h remain, and NOT before that', async () => {
+    const soon = BASE + HPP_REFRESH_MARGIN_MS + 1000; // 24h + 1s left: still fresh
+    const fetchFn = vi.fn().mockImplementation(async () =>
+      ok({ accessToken: 't', expireTime: soon, areaDomain: 'https://d.hik-partner.com' }));
+    const c = createHppClient(cfg, fetchFn, () => BASE);
+    await c.hppPost('/v1/a');
+    await c.hppPost('/v1/b');
+    expect(fetchFn.mock.calls.filter((x) => x[0] === TOKEN_URL)).toHaveLength(1);
+
+    const late = BASE + HPP_REFRESH_MARGIN_MS - 1000; // 24h - 1s left: refresh
+    const f2 = vi.fn().mockImplementation(async () =>
+      ok({ accessToken: 't2', expireTime: late, areaDomain: 'https://d.hik-partner.com' }));
+    const c2 = createHppClient(cfg, f2, () => BASE);
+    await c2.hppPost('/v1/a');
+    await c2.hppPost('/v1/b');
+    expect(f2.mock.calls.filter((x) => x[0] === TOKEN_URL)).toHaveLength(2);
+  });
+
+  it('single-flight: 5 concurrent calls on an expired token produce ONE token request', async () => {
+    // The seeded token is ALREADY stale (expireTime in the past), so every one
+    // of the 5 concurrent callers needs a fresh token. A naive implementation
+    // that just re-fetches on each miss issues 5 POSTs to token/get, burning
+    // the user's API quota and tripping rate limits.
+    let tokenCalls = 0;
+    const fetchFn = vi.fn().mockImplementation(async (url: string) => {
+      if (url === TOKEN_URL) {
+        tokenCalls += 1;
+        return ok({ accessToken: `tok${tokenCalls}`, expireTime: BASE + 7 * 86400_000, areaDomain: 'https://d.hik-partner.com' });
+      }
+      return ok({ rows: [] });
+    });
+    const c = createHppClient(cfg, fetchFn, () => BASE);
+    await Promise.all(Array.from({ length: 5 }, () => c.hppPost('/v1/site/search')));
+    expect(tokenCalls).toBe(1);
+  });
+
+  it('throws the gateway errorCode when the credentials are rejected', async () => {
+    const fetchFn = vi.fn().mockResolvedValue(err('LAP400001', 'invalid appKey'));
+    const c = createHppClient(cfg, fetchFn, () => BASE);
+    await expect(c.hppPost('/v1/site/search')).rejects.toMatchObject({ code: 'LAP400001' });
+  });
+
+  it('never leaks the secretKey or a bearer token into the error message', async () => {
+    const fetchFn = vi.fn().mockResolvedValue(err('LAP500002', 'Token is Empty'));
+    const c = createHppClient(cfg, fetchFn, () => BASE);
+    let caught: Error | undefined;
+    try { await c.hppPost('/v1/site/search'); } catch (e) { caught = e as Error; }
+    expect(caught?.message).not.toContain('sk');
+    expect(caught?.message).not.toMatch(/Bearer\s+\S/);
+  });
+});
+
+describe('hppPost error mapping', () => {
+  it('maps non-2xx to HTTP_<status>', async () => {
+    const fetchFn = vi.fn()
+      .mockResolvedValueOnce(ok({ accessToken: 't', expireTime: BASE + 7 * 86400_000, areaDomain: 'https://d.hik-partner.com' }))
+      .mockResolvedValueOnce(new Response('nope', { status: 502 }));
+    const c = createHppClient(cfg, fetchFn, () => BASE);
+    await expect(c.hppPost('/v1/a')).rejects.toMatchObject({ code: 'HTTP_502' });
+  });
+
+  it('maps unparseable body to BAD_JSON', async () => {
+    const fetchFn = vi.fn()
+      .mockResolvedValueOnce(ok({ accessToken: 't', expireTime: BASE + 7 * 86400_000, areaDomain: 'https://d.hik-partner.com' }))
+      .mockResolvedValueOnce(new Response('<html>', { status: 200 }));
+    const c = createHppClient(cfg, fetchFn, () => BASE);
+    await expect(c.hppPost('/v1/a')).rejects.toMatchObject({ code: 'BAD_JSON' });
+  });
+
+  it('maps a thrown fetch to NETWORK', async () => {
+    const fetchFn = vi.fn()
+      .mockResolvedValueOnce(ok({ accessToken: 't', expireTime: BASE + 7 * 86400_000, areaDomain: 'https://d.hik-partner.com' }))
+      .mockRejectedValueOnce(new Error('ECONNREFUSED'));
+    const c = createHppClient(cfg, fetchFn, () => BASE);
+    await expect(c.hppPost('/v1/a')).rejects.toMatchObject({ code: 'NETWORK' });
+  });
+
+  it('treats LAP500002 as a token problem worth one refresh, then retry', async () => {
+    const fetchFn = vi.fn()
+      .mockResolvedValueOnce(ok({ accessToken: 'stale', expireTime: BASE + 7 * 86400_000, areaDomain: 'https://d.hik-partner.com' }))
+      .mockResolvedValueOnce(err('LAP500002', 'Token is Empty'))
+      .mockResolvedValueOnce(ok({ accessToken: 'fresh', expireTime: BASE + 7 * 86400_000, areaDomain: 'https://d.hik-partner.com' }))
+      .mockResolvedValueOnce(ok({ rows: [] }));
+    const c = createHppClient(cfg, fetchFn, () => BASE);
+    expect(await c.hppPost('/v1/a')).toEqual({ rows: [] });
+    expect(fetchFn.mock.calls.filter((x) => x[0] === TOKEN_URL)).toHaveLength(2);
+  });
+});
+
+describe('hppPostPaged', () => {
+  it('walks data.rows until total is reached', async () => {
+    const fetchFn = vi.fn()
+      .mockResolvedValueOnce(ok({ accessToken: 't', expireTime: BASE + 7 * 86400_000, areaDomain: 'https://d.hik-partner.com' }))
+      .mockResolvedValueOnce(ok({ rows: [{ id: 1 }, { id: 2 }], total: 3 }))
+      .mockResolvedValueOnce(ok({ rows: [{ id: 3 }], total: 3 }));
+    const c = createHppClient(cfg, fetchFn, () => BASE);
+    expect(await c.hppPostPaged('/v1/site/search', { pageSize: 2 })).toEqual([{ id: 1 }, { id: 2 }, { id: 3 }]);
+  });
+
+  it('stops at 50 pages when total is inflated, never looping forever', async () => {
+    const fetchFn = vi.fn()
+      .mockResolvedValueOnce(ok({ accessToken: 't', expireTime: BASE + 7 * 86400_000, areaDomain: 'https://d.hik-partner.com' }))
+      .mockImplementation(async () => ok({ rows: [{ id: 1 }], total: 999_999 }));
+    const c = createHppClient(cfg, fetchFn, () => BASE);
+    const rows = await c.hppPostPaged('/v1/site/search', { pageSize: 1 });
+    expect(rows).toHaveLength(50);
+  });
+
+  it('returns what it has when data is null', async () => {
+    const fetchFn = vi.fn()
+      .mockResolvedValueOnce(ok({ accessToken: 't', expireTime: BASE + 7 * 86400_000, areaDomain: 'https://d.hik-partner.com' }))
+      .mockResolvedValueOnce(ok(null));
+    const c = createHppClient(cfg, fetchFn, () => BASE);
+    expect(await c.hppPostPaged('/v1/site/search', {})).toEqual([]);
+  });
+});

@@ -1,0 +1,76 @@
+import { z } from 'zod';
+import { auditLog, HppError, fetchPage, type HppClient } from '@hikmcp/shared';
+import { pollEvents } from './events.js';
+
+export interface RunToolDeps { client: HppClient; }
+
+export const cameraListBody = z.object({ deviceSerial: z.string().min(1) });
+export const deviceBody = z.object({ deviceSerial: z.string().min(1) });
+
+export async function runTool(name: string, args: Record<string, unknown>, deps: RunToolDeps): Promise<unknown> {
+  const start = Date.now();
+  try {
+    const data = await runInner(name, args, deps.client);
+    auditLog({ tool: name, ok: true, ms: Date.now() - start, args });
+    return data;
+  } catch (e) {
+    auditLog({ tool: name, ok: false, ms: Date.now() - start, args, error: (e as Error).message });
+    throw e;
+  }
+}
+
+async function runInner(name: string, args: Record<string, unknown>, client: HppClient): Promise<unknown> {
+  switch (name) {
+    case 'hpp_whoami': {
+      const a = client.currentAuth();
+      return { areaDomain: a.areaDomain, token_valid_ms: Math.max(0, a.expireTime - Date.now()) };
+    }
+    case 'hpp_site_list':
+      return fetchPage(client, '/v1/site/search', { pageNo: args.pageNo ?? 1, pageSize: args.pageSize });
+    case 'hpp_device_list':
+      return fetchPage(client, '/v1/device/list', {
+        pageNo: args.pageNo ?? 1,
+        pageSize: args.pageSize,
+        ...(args.siteID ? { siteID: args.siteID } : {}),
+        ...(args.onlineOnly ? { onlineOnly: true } : {}),
+      });
+    case 'hpp_camera_list': {
+      const { deviceSerial } = cameraListBody.parse(args);
+      const data = await client.hppPost('/v1/device/camera/list', { deviceSerial, pageNo: args.pageNo ?? 1, pageSize: args.pageSize ?? 50 });
+      // Live contract: this endpoint returns a FLAT ARRAY, not { rows, total }.
+      if (!Array.isArray(data)) {
+        throw new HppError('BAD_SHAPE', 'HPP device/camera/list did not return an array; the endpoint contract may have changed.');
+      }
+      return { total_channels: data.length, subscribed: data.length, cameras: data };
+    }
+    case 'hpp_device_info': {
+      const { deviceSerial } = deviceBody.parse(args);
+      return client.hppPost('/v1/device/info', { deviceSerial });
+    }
+    case 'hpp_upgrade_state': {
+      const { deviceSerial } = deviceBody.parse(args);
+      const info = await client.hppPost('/v1/device/upgrade/state', { deviceSerial }) as Record<string, unknown> | null;
+      return {
+        deviceSerial,
+        upgradeState: info?.upgradeState ?? 'unknown',
+        upgradeProgress: info?.upgradeProgress ?? 0,
+        latestVersion: info?.latestVersion ?? null,
+      };
+    }
+    case 'hpp_events_poll':
+      return pollEvents(client);
+    case 'hpp_alarm_picture': {
+      const { deviceSerial, channelNo } = z.object({ deviceSerial: z.string().min(1), channelNo: z.number().int().min(1) }).parse(args);
+      const data = await client.hppPost('/v1/alarm/pictureurl', { deviceSerial, channelNo }) as Record<string, unknown> | null;
+      return {
+        deviceSerial,
+        channelNo,
+        picture_url: data?.url ?? data?.pictureUrl ?? null,
+        // Live truth: subscribed devices on this account encrypt alarm stills.
+        is_encrypted: data?.isEncrypt === 1 || data?.isEncrypted === true,
+        note: 'Las fotos de alarma pueden venir cifradas (isEncrypt). Esta tool devuelve la URL, no una imagen.',
+      };
+    }
+    default: throw new Error(`Unknown tool: ${name}`);
+  }
+}
