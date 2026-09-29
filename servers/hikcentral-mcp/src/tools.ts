@@ -117,6 +117,13 @@ export const playbackUrlsBody = z.object({
 // YAML /api/video/v1/download + /downloadURL (minVersion V2.4). Two-step:
 // hc_video_download starts the task (returns downloadID, valid 10 min),
 // hc_video_download_status polls {percent, url}. Start is the action.
+//
+// The gateway rejects windows longer than 1 minute with the SAME code 2 /
+// "beginTime and endTime parameter error" it uses for malformed dates
+// (verified live 2026-09-29: 30s and 1min OK, 2min+ rejected). Guarding the
+// span here turns an opaque gateway error into an actionable message.
+export const DOWNLOAD_MAX_WINDOW_MS = 60_000;
+
 export const downloadBody = z.object({
   url: z.string(),
   authentication: z.string(),
@@ -263,6 +270,17 @@ async function runInner(name: string, args: Record<string, unknown>, cfg: HcConf
         beginTime: normalizeGatewayTime(p.beginTime), endTime: normalizeGatewayTime(p.endTime),
         videoType: p.videoType,
       };
+      if (!isOrderedWindow(body.beginTime, body.endTime)) {
+        throw new Error(`Invalid window: beginTime (${body.beginTime}) is after endTime (${body.endTime}).`);
+      }
+      const span = new Date(body.endTime).getTime() - new Date(body.beginTime).getTime();
+      if (span > DOWNLOAD_MAX_WINDOW_MS) {
+        throw new Error(
+          `Window too long: /api/video/v1/download accepts at most ${DOWNLOAD_MAX_WINDOW_MS / 60_000} minute `
+          + `per call (requested ${Math.round(span / 1000)}s). Split the range into consecutive <=60s `
+          + `downloads, or use hc_video_playback_urls (no such limit) for streaming.`,
+        );
+      }
       if (p.dry_run) return { dry_run: true, path: '/api/video/v1/download', body };
       return hcPost(cfg, '/api/video/v1/download', body);
     }

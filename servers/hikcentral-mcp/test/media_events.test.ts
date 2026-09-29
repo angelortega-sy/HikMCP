@@ -93,6 +93,33 @@ describe('video download', () => {
   it('hc_video_download refuses without confirmed', async () => {
     await expect(runTool('hc_video_download', { ...dl, confirmed: false }, dummyCfg)).rejects.toThrow(/confirmed/);
   });
+
+  it('hc_video_download refuses a window longer than 1 minute, without traffic', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+    await expect(runTool('hc_video_download', {
+      ...dl, beginTime: '2026-09-29T14:00:00', endTime: '2026-09-29T14:05:00', confirmed: true, dry_run: false,
+    }, dummyCfg)).rejects.toThrow(/at most 1 minute/);
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(vi.mocked(hcPost)).not.toHaveBeenCalled();
+    fetchSpy.mockRestore();
+  });
+
+  it('hc_video_download rejects an inverted window, without traffic', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+    await expect(runTool('hc_video_download', {
+      ...dl, beginTime: '2026-09-29T14:05:00', endTime: '2026-09-29T14:00:00', confirmed: true, dry_run: false,
+    }, dummyCfg)).rejects.toThrow(/after endTime/);
+    expect(fetchSpy).not.toHaveBeenCalled();
+    fetchSpy.mockRestore();
+  });
+
+  it('hc_video_download dry_run reports the normalized window for a 1 minute request', async () => {
+    const out = await runTool('hc_video_download', {
+      ...dl, beginTime: '2026-09-29T14:00:00', endTime: '2026-09-29T14:01:00', confirmed: true, dry_run: true,
+    }, dummyCfg) as { dry_run: boolean; body: { beginTime: string; endTime: string } };
+    expect(out.dry_run).toBe(true);
+    expect(out.body.beginTime).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[+-]\d{2}:\d{2}$/);
+  });
   it('hc_video_download_status polls /api/video/v1/downloadURL', async () => {
     vi.mocked(hcPost).mockResolvedValueOnce({ percent: '100', url: 'http://x/f.avi' });
     await runTool('hc_video_download_status', { downloadID: '7' }, dummyCfg);

@@ -103,13 +103,34 @@ Sólo hay inventario a nivel **cámara** (`hc_camera_list`). El YAML expone
 Por eso la única forma de saber qué grabadores hay hoy es leer
 `encodeDevIndexCode` de las cámaras. Limitante conocido, pendiente Fase B/C.
 
-## 9. Descarga de video es de 2 pasos y con caducidad
+## 9. Descarga de video: 2 pasos, caducidad y **ventana máx. de 1 minuto**
 
 `hc_video_download` (write, `confirmed`) → devuelve `downloadID` **válido 10
 minutos**. Después `hc_video_download_status` (read) consulta
 `{ percent, url }`. La URL de descarga también caduca. Hay que orchestrarla:
 iniciar → esperar `percent=100` → descargar. `videoType: 0`=AVI, `1`=MP4
 (defecto 1).
+
+**El limitante duro: la ventana no puede pasar de 1 minuto.** Verificado:
+
+| Ventana | Resultado                                        |
+| ------- | ------------------------------------------------ |
+| 1 s     | ✓ `downloadID`                                   |
+| 30 s    | ✓ `downloadID`                                   |
+| 30 s–1 min | ✓ `downloadID`                                 |
+| 2 min   | ✗ `code 2 [beginTime and endTime parameter error]`|
+| 5 min / 10 min / 1 h | ✗ el mismo error                    |
+
+El mismo `code 2` con el mensaje **"beginTime and endTime"** aparece tanto si
+el formato de fecha es inválido como si la ventana excede 1 minuto — es el
+mismo mensaje para dos causas distintas. `beginTime == endTime` (punto) también
+falla. Ojo: este límite **no** aplica a `playbackURLs`, que sí acepta horas
+(una URL de playback cubre toda la ventana; el recorte a 1 min es sólo del
+download).
+
+Descarga verificada completa el 2026-09-29: `downloadID` → `percent=0` →
+`percent=100` → URL → `HTTP 206`, `video/mp4` (se leyeron los primeros 1024
+bytes reales del archivo).
 
 ## 10. Eventos: la suscripción necesita un endpoint propio
 
@@ -121,7 +142,29 @@ callbacks: es responsabilidad del integrador.
 Cerrar la suscripción es `hc_event_unsubscribe` con los mismos `eventTypes`
 (llamar a subscribe con la lista vacía no vale).
 
-## 11. Gates de seguridad que limitan la prueba
+## 11. Ejercitadas de verdad contra el gateway (2026-09-29)
+
+Todas las 17 tools se invocaron contra el equipo real. Resultado:
+
+| Tool                                     | Resultado                                        |
+| ---------------------------------------- | ------------------------------------------------ |
+| `hc_version`                             | ✓ V3.1.0.0                                       |
+| `hc_camera_list`                         | ✓ 16 cámaras                                     |
+| `hc_preview_urls`                        | ✓ rtsp / websocket / hls / rtmp                 |
+| `hc_preset_list`                         | ✓ `total: 0` (sin presets configurados)          |
+| `hc_snapshot`                            | ⚠ `code 0` con `data: null` (ver §2)             |
+| `hc_video_playback_urls`                 | ✓ `rtsp://` histórico, ventana de 30 min         |
+| `hc_video_download` + `_status`          | ✓ MP4 real descargado (§9)                       |
+| `hc_ptz_control`                         | ✓ **ejecutado de verdad** (giro izq., speed 30)   |
+| `hc_door_control` / `hc_alarm_trigger`   | ⚠ `dry_run` correcto; no hay ACS/alarmas (§1)    |
+| `hc_door_list` / `hc_person_search`      | ✓ `[]` — 0 elementos, ACS/ANPR sin configurar     |
+| `hc_vehicle_group_list` / `_search`       | ✓ `[]` — 0 grupos de vehículos                    |
+| `hc_event_subscribe` / `_unsubscribe`     | ⚠ `dry_run` correcto; falta receptor (§10)       |
+
+El `token` de `hc_event_subscribe` aparece como `***` en la auditoría: la
+redacción de secretos funciona.
+
+## 12. Gates de seguridad que limitan la prueba
 
 - Las 6 tools de escritura exigen `confirmed:true` y `runTool` las rechaza en
   `HIKCENTRAL_READONLY=1`. Para probarlas de verdad hay que hacerlas con
@@ -139,7 +182,8 @@ Cerrar la suscripción es `hc_event_unsubscribe` con los mismos `eventTypes`
 
 ## Resumen de lo que sigue pendiente (por acumulación de esfuerzo)
 
-- 🔲 `hc_device_list` (inventario de equipos, no cámaras).
-- 🔲 Reproductor/visor de video integrado o documentado para clientes sin ffmpeg.
-- 🔲 Receptor de eventos (callback REST) de ejemplo, para probar suscripciones.
-- 🔲 Ejercitar descarga y suscripción contra un equipo con video real + ACS.
+- 🔲 `hc_device_list` (inventario de equipos, no cámaras) — **es el hueco más visible**: hoy no hay forma de listar grabadores.
+- 🔲 Receptor de eventos (callback REST) de ejemplo, para probar suscripciones de punta a punta.
+- 🔲 Guía de visionado para clientes sin ffmpeg/VLC (usar `protocol: hls`).
+- 🔲 `hc_door_control` / `hc_alarm_trigger` contra un equipo con ACS y alarmas reales.
+- 🔲 Verificación en un segundo gateway (perfiles multi-gateway hay que probarlos con 2 equipos).
