@@ -1,17 +1,19 @@
-import { signRequest } from './signer.js';
+import { ACCEPT, CONTENT_TYPE, signRequest } from './signer.js';
 
-export interface HcConfig { host: string; appKey: string; appSecret: string; userId: string; }
+export interface HcConfig { host: string; appKey: string; appSecret: string; userId?: string; }
 export class HcError extends Error { constructor(public code: string, message: string) { super(message); this.name = 'HcError'; } }
+
+export const ARTEMIS_PREFIX = '/artemis';
 
 export function normalizeHost(host: string): string {
   return host.trim().replace(/^https?:\/\//i, '').replace(/\/+$/, '');
 }
 
 export function readConfig(env: NodeJS.ProcessEnv): HcConfig {
-  const missing = ['HIKCENTRAL_HOST', 'HIKCENTRAL_APPKEY', 'HIKCENTRAL_APPSECRET', 'HIKCENTRAL_USERID']
+  const missing = ['HIKCENTRAL_HOST', 'HIKCENTRAL_APPKEY', 'HIKCENTRAL_APPSECRET']
     .filter(k => !env[k]);
   if (missing.length) throw new HcError('CONFIG', `Missing env (values hidden): ${missing.join(', ')}`);
-  return { host: normalizeHost(env.HIKCENTRAL_HOST!), appKey: env.HIKCENTRAL_APPKEY!, appSecret: env.HIKCENTRAL_APPSECRET!, userId: env.HIKCENTRAL_USERID! };
+  return { host: normalizeHost(env.HIKCENTRAL_HOST!), appKey: env.HIKCENTRAL_APPKEY!, appSecret: env.HIKCENTRAL_APPSECRET!, userId: env.HIKCENTRAL_USERID };
 }
 
 const SECRET_KEYS = ['appkey', 'secret', 'password', 'passwd'];
@@ -29,12 +31,13 @@ export function redact(value: unknown, depth = 0): unknown {
 type FetchFn = (url: string, init: RequestInit) => Promise<Response>;
 
 export async function hcPost(cfg: HcConfig, path: string, body: unknown, fetchFn: FetchFn = fetch): Promise<unknown> {
-  const { timestamp, signature } = signRequest({ method: 'POST', path, appKey: cfg.appKey, appSecret: cfg.appSecret });
+  const fullPath = `${ARTEMIS_PREFIX}${path}`;
+  const { timestamp, nonce, signature } = signRequest({ method: 'POST', path: fullPath, appKey: cfg.appKey, appSecret: cfg.appSecret });
   let res: Response;
   try {
-    res = await fetchFn(`https://${cfg.host}${path}`, {
+    res = await fetchFn(`https://${cfg.host}${fullPath}`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-CA-Key': cfg.appKey, 'X-CA-Timestamp': timestamp, 'X-CA-Signature': signature, userId: cfg.userId },
+      headers: { 'Content-Type': CONTENT_TYPE, Accept: ACCEPT, 'x-ca-key': cfg.appKey, 'x-ca-nonce': nonce, 'x-ca-timestamp': timestamp, 'x-ca-signature-headers': 'x-ca-key,x-ca-nonce,x-ca-timestamp', 'x-ca-signature': signature },
       body: JSON.stringify(body ?? {}),
       signal: AbortSignal.timeout(10_000),
     });

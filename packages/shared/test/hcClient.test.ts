@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { HcError, hcPost, hcPostPaged, normalizeHost, readConfig, redact } from '../src/hcClient.js';
 
-const cfg = { host: 'hcp.demo.local:443', appKey: 'k', appSecret: 's', userId: 'u1' };
+const cfg = { host: 'hcp.demo.local:443', appKey: 'k', appSecret: 's' };
 
 function okJson(data: unknown) {
   return new Response(JSON.stringify({ code: '0', msg: 'success', data }), { status: 200 });
@@ -19,10 +19,12 @@ describe('hcClient', () => {
     const calls = fetchFn.mock.calls as unknown as Array<[string, RequestInit]>;
     const [, opts] = calls[0];
     const h = opts.headers as Record<string, string>;
-    expect(h['X-CA-Key']).toBe('k');
-    expect(h['userId']).toBe('u1');
-    expect(typeof h['X-CA-Signature']).toBe('string');
-    expect(calls[0][0]).toBe('https://hcp.demo.local:443/api/common/v1/version');
+    expect(h['x-ca-key']).toBe('k');
+    expect(h['x-ca-nonce']).toMatch(/^[0-9a-f-]{36}$/);
+    expect(h['x-ca-signature-headers']).toBe('x-ca-key,x-ca-nonce,x-ca-timestamp');
+    expect(typeof h['x-ca-signature']).toBe('string');
+    expect(h).not.toHaveProperty('userId');
+    expect(calls[0][0]).toBe('https://hcp.demo.local:443/artemis/api/common/v1/version');
   });
   it('throws HcError with hora hint on auth failures', async () => {
     const errFetch = async () => new Response(JSON.stringify({ code: '1001', msg: 'signature invalid' }), { status: 200 });
@@ -65,8 +67,11 @@ describe('hcClient', () => {
     expect(fetchFn).toHaveBeenCalledTimes(50);
     expect(list).toHaveLength(50);
   });
-  it('readConfig lists missing vars without values', () => {
+  it('readConfig lists missing vars without values and works without USERID', () => {
     expect(() => readConfig({})).toThrow(/HIKCENTRAL_HOST.*HIKCENTRAL_APPKEY/s);
+    expect(() => readConfig({})).not.toThrow(/HIKCENTRAL_USERID/);
+    expect(readConfig({ HIKCENTRAL_HOST: 'h', HIKCENTRAL_APPKEY: 'k', HIKCENTRAL_APPSECRET: 's' }))
+      .toMatchObject({ host: 'h', appKey: 'k' });
   });
   it('redacts secret keys and caps depth', () => {
     expect(redact({ appSecret: 's3cr3t', nested: { secretKey: 'k', ok: 1 } }))
