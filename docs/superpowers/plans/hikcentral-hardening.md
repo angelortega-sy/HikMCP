@@ -20,11 +20,11 @@
 6. CI mínimo (GitHub Actions: lint → typecheck → test) + README raíz.
 - Aceptación: gates en CI verde; `READONLY=1` expone 0 tools write (test lo afirma); audit file con 100% de writes registradas.
 
-## Fase B — Multi-gateway + control total
-1. Perfiles nombrados: `HIKCENTRAL_PROFILES_FILE` (hosts + referencias a secrets por env, nunca valores) o `HIKCENTRAL_PROFILE_<N>_HOST/APPKEY/APPSECRET`. Parámetro `gateway` (alias) en cada llamada; default = perfil `default`.
-2. Aislamiento: un perfil no ve credenciales ni recursos de otro; errores listan alias, nunca hosts/keys.
-3. Nuevas tools (todas write-gated): `hc_door_control`, `hc_alarm_trigger`, `hc_download` (devuelve URL, no binario), `hc_event_subscribe/unsubscribe`, `hc_person_search`, `hc_vehicle_search` (según YAML `doc/Hikcentral/openapi-api.yaml`).
-4. Live-verify extendido: cada tool nueva se prueba contra gateway real (lecturas) y `dry_run` (escrituras).
+## Fase B — Multi-gateway + control total (EN CURSO 2026-09-29: B1+B2+B3-parcial hechos, commit pendiente)
+1. [x] Perfiles nombrados: `HIKCENTRAL_PROFILES="alias,..."` + `HIKCENTRAL_PROFILE_<ALIAS>_HOST/_APPKEY/_APPSECRET` (`shared/src/profiles.ts`: `readProfiles`/`resolveProfile`; implementado con sufijos nombrados, no `<N>`, porque el alias en el nombre de la var es más legible para operadores). Parámetro `gateway` (alias) en cada llamada; default = perfil `default`.
+2. [x] Aislamiento: un perfil no ve credenciales ni recursos de otro; errores listan alias, nunca hosts/keys (test lo afirma).
+3. Nuevas tools (todas write-gated): [x] `hc_door_list` (read) + `hc_door_control`, [x] `hc_alarm_trigger` (minVersion V2.0.0; gateway local V3.1.0.0 OK), [ ] `hc_download` (devuelve URL, no binario), [ ] `hc_event_subscribe/unsubscribe`, [ ] `hc_person_search`, [ ] `hc_vehicle_search` (según YAML `doc/Hikcentral/openapi-api.yaml`).
+4. [x-parcial] Live-verify extendido: puertas (gateway local sin ACS: lista vacía, code 0 — endpoint verificado, dry_run de control pendiente de gateway con puertas), alarm dry_run OK. Falta: 2 perfiles simultáneos en live sin cruzar credenciales (requiere 2.º gateway o credenciales; test unitario lo cubre).
 - Aceptación: 2 perfiles simultáneos en live sin cruzar credenciales; cada write nueva con test + dry_run verificado.
 
 ## Fase C — Remoto centralizado (Syscom hospeda)

@@ -3,10 +3,11 @@ import { existsSync } from 'node:fs';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
-import { readConfig, redact } from '@hikmcp/shared';
+import { readProfiles, redact } from '@hikmcp/shared';
 import { TOOL_DEFS, formatSnapshot, runTool, visibleTools } from './tools.js';
 
-const cfg = readConfig(process.env);
+const profiles = readProfiles(process.env);
+const cfg = profiles[0];
 
 // Private-CA gateways: the CA bundle must be visible to Node at process boot,
 // so it travels via NODE_EXTRA_CA_CERTS (set in the MCP client env). Fail fast
@@ -23,22 +24,29 @@ if (cfg.caFile) {
 }
 
 const server = new McpServer({ name: 'hikcentral-mcp', version: '0.1.0' });
+// `gateway` selects a named profile from HIKCENTRAL_PROFILES (alias only, never
+// credentials). With a single gateway it is accepted and ignored (default).
+const gw = { gateway: z.string().optional() };
 const wrap = (name: string, shape: Record<string, z.ZodTypeAny>) =>
   server.tool(name, `${name} (HikCentral)`, shape, async (args) => ({
-    content: [{ type: 'text', text: JSON.stringify(redact(await runTool(name, args, cfg)), null, 2) }],
+    content: [{ type: 'text', text: JSON.stringify(redact(await runTool(name, args, profiles)), null, 2) }],
   }));
 
 const visible = new Set(visibleTools(cfg));
-if (visible.has('hc_version')) wrap('hc_version', {});
-if (visible.has('hc_camera_list')) wrap('hc_camera_list', { pageNo: z.number().int().min(1).default(1), pageSize: z.number().int().min(1).max(500).default(100) });
-if (visible.has('hc_preview_urls')) wrap('hc_preview_urls', { cameraIds: z.array(z.string()).min(1).max(500) });
-if (visible.has('hc_preset_list')) wrap('hc_preset_list', { cameraId: z.string() });
+if (visible.has('hc_version')) wrap('hc_version', { ...gw });
+if (visible.has('hc_camera_list')) wrap('hc_camera_list', { pageNo: z.number().int().min(1).default(1), pageSize: z.number().int().min(1).max(500).default(100), ...gw });
+if (visible.has('hc_preview_urls')) wrap('hc_preview_urls', { cameraIds: z.array(z.string()).min(1).max(500), ...gw });
+if (visible.has('hc_preset_list')) wrap('hc_preset_list', { cameraId: z.string(), ...gw });
 if (visible.has('hc_snapshot')) {
-  server.tool('hc_snapshot', 'hc_snapshot (HikCentral)', { cameraId: z.string() }, async (args) =>
-    formatSnapshot(await runTool('hc_snapshot', args, cfg)));
+  server.tool('hc_snapshot', 'hc_snapshot (HikCentral)', { cameraId: z.string(), ...gw }, async (args) =>
+    formatSnapshot(await runTool('hc_snapshot', args, profiles)));
 }
-if (visible.has('hc_ptz_control')) wrap('hc_ptz_control', { cameraId: z.string(), direction: z.enum(['up', 'down', 'left', 'right', 'zoomIn', 'zoomOut']), stop: z.boolean().default(false), speed: z.number().int().min(20).max(60).default(40), confirmed: z.boolean(), dry_run: z.boolean().default(false) });
+if (visible.has('hc_door_list')) wrap('hc_door_list', { pageNo: z.number().int().min(1).default(1), pageSize: z.number().int().min(1).max(500).default(100), ...gw });
+if (visible.has('hc_ptz_control')) wrap('hc_ptz_control', { cameraId: z.string(), direction: z.enum(['up', 'down', 'left', 'right', 'zoomIn', 'zoomOut']), stop: z.boolean().default(false), speed: z.number().int().min(20).max(60).default(40), confirmed: z.boolean(), dry_run: z.boolean().default(false), ...gw });
+if (visible.has('hc_door_control')) wrap('hc_door_control', { doorIndexCodes: z.array(z.string()).min(1).max(10), controlType: z.number().int().min(0).max(3), controlDirection: z.number().int().min(0).max(1).default(0), confirmed: z.boolean(), dry_run: z.boolean().default(false), ...gw });
+if (visible.has('hc_alarm_trigger')) wrap('hc_alarm_trigger', { ruleIndexCodes: z.string().min(1).max(32), description: z.string().min(1).max(128), alarmPriority: z.number().int().min(1).max(3), triggerPopupWindows: z.number().int().min(0).max(1).default(0), linkCameraList: z.array(z.object({ cameraIndexCode: z.string(), recordType: z.number().int().optional() })).default([]), confirmed: z.boolean(), dry_run: z.boolean().default(false), ...gw });
 
+if (profiles.length > 1) console.error(`hikcentral-mcp gateways: ${profiles.map((p) => p.name).join(', ')}`);
 if (cfg.readOnly) console.error(`hikcentral-mcp in READONLY mode: ${TOOL_DEFS.filter((t) => t.write).map((t) => t.name).join(', ')} disabled.`);
 
 export { TOOL_DEFS };

@@ -38,4 +38,20 @@ if (firstId) {
 } else {
   console.log('SKIP  ptz dry_run: no cameras returned');
 }
+
+let firstDoor = null;
+await step('resource/doors pageSize 5', async () => {
+  const rows = await runTool('hc_door_list', { pageNo: 1, pageSize: 5 }, cfg);
+  firstDoor = rows?.[0]?.doorIndexCode ?? null;
+  return { count: rows?.length ?? 0 };
+});
+
+if (firstDoor) {
+  await step('door dry_run (no traffic)', () =>
+    runTool('hc_door_control', { doorIndexCodes: [firstDoor], controlType: 2, controlDirection: 0, confirmed: true, dry_run: true }, cfg));
+} else {
+  console.log('SKIP  door dry_run: no doors returned');
+}
+await step('alarm dry_run (no traffic)', () =>
+  runTool('hc_alarm_trigger', { ruleIndexCodes: '1', description: 'live-verify dry run', alarmPriority: 3, triggerPopupWindows: 0, confirmed: true, dry_run: true }, cfg));
 console.log('done');

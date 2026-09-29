@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
-import { auditLog, hcPost, hcPostPaged, type HcConfig } from '@hikmcp/shared';
+import { auditLog, hcPost, hcPostPaged, resolveProfile, type HcConfig, type HcProfile } from '@hikmcp/shared';
 
 // Single source of truth for what this server exposes. `write:true` tools move
 // physical state (PTZ, doors, alarms...) and require confirmed:true + dry_run
@@ -11,7 +11,10 @@ export const TOOL_DEFS = [
   { name: 'hc_preview_urls', write: false },
   { name: 'hc_preset_list', write: false },
   { name: 'hc_snapshot', write: false },
+  { name: 'hc_door_list', write: false },
   { name: 'hc_ptz_control', write: true },
+  { name: 'hc_door_control', write: true },
+  { name: 'hc_alarm_trigger', write: true },
 ] as const;
 
 export type ToolName = (typeof TOOL_DEFS)[number]['name'];
@@ -39,6 +42,29 @@ export const ptzBody = z.object({
   dry_run: z.boolean().default(false),
 });
 
+// YAML /api/acs/v1/door/doControl: up to 10 doors per call.
+// controlType: 0-remain open, 1-close, 2-open, 3-remain closed.
+// controlDirection: 0-entry, 1-exit (regular doors: 0 only).
+export const doorBody = z.object({
+  doorIndexCodes: z.array(z.string()).min(1).max(10),
+  controlType: z.number().int().min(0).max(3),
+  controlDirection: z.number().int().min(0).max(1).default(0),
+  confirmed: z.boolean(),
+  dry_run: z.boolean().default(false),
+});
+
+// YAML /api/eventService/v1/generalEventRule/triggerAlarm (minVersion V2.0.0).
+// Fires a configured generic event rule: use for tests/drills, never silently.
+export const alarmBody = z.object({
+  ruleIndexCodes: z.string().min(1).max(32),
+  description: z.string().min(1).max(128),
+  alarmPriority: z.number().int().min(1).max(3),
+  triggerPopupWindows: z.number().int().min(0).max(1).default(0),
+  linkCameraList: z.array(z.object({ cameraIndexCode: z.string(), recordType: z.number().int().optional() })).default([]),
+  confirmed: z.boolean(),
+  dry_run: z.boolean().default(false),
+});
+
 // Snapshot captures come back as data-uri JPEGs (YAML resDemo). Return them
 // as MCP image blocks instead of JSON text so they don't blow up the context.
 export function formatSnapshot(data: unknown): CallToolResult {
@@ -49,13 +75,14 @@ export function formatSnapshot(data: unknown): CallToolResult {
   return { content: [{ type: 'text', text: JSON.stringify(data) }] };
 }
 
-export async function runTool(name: string, args: Record<string, unknown>, cfg: HcConfig): Promise<unknown> {
+export async function runTool(name: string, args: Record<string, unknown>, cfg: HcConfig | HcProfile[]): Promise<unknown> {
   const start = Date.now();
   try {
-    if (cfg.readOnly && (WRITE_TOOL_NAMES as readonly string[]).includes(name)) {
+    const target = Array.isArray(cfg) ? resolveProfile(cfg, args.gateway as string | undefined) : { ...cfg, name: 'default' };
+    if (target.readOnly && (WRITE_TOOL_NAMES as readonly string[]).includes(name)) {
       throw new Error(`Refused: server runs with HIKCENTRAL_READONLY=1, write tool '${name}' is disabled.`);
     }
-    const data = await runInner(name, args, cfg);
+    const data = await runInner(name, args, target);
     auditLog({ tool: name, ok: true, ms: Date.now() - start, args });
     return data;
   } catch (e) {
@@ -88,6 +115,30 @@ async function runInner(name: string, args: Record<string, unknown>, cfg: HcConf
       const body = { cameraIndexCode: p.cameraId, command: COMMANDS[p.direction], action: p.stop ? 1 : 0, speed: p.speed };
       if (p.dry_run) return { dry_run: true, path: '/api/video/v1/ptzs/controlling', body };
       return hcPost(cfg, '/api/video/v1/ptzs/controlling', body);
+    }
+    case 'hc_door_list': {
+      const { pageNo = 1, pageSize = 100 } = args as { pageNo?: number; pageSize?: number };
+      return hcPostPaged(cfg, '/api/resource/v1/acsDoor/acsDoorList', { pageNo, pageSize });
+    }
+    case 'hc_door_control': {
+      const p = doorBody.parse(args);
+      if (!p.confirmed) throw new Error('Refused: retry with confirmed:true after explicit user approval.');
+      const body = { doorIndexCodes: p.doorIndexCodes, controlType: p.controlType, controlDirection: p.controlDirection };
+      if (p.dry_run) return { dry_run: true, path: '/api/acs/v1/door/doControl', body };
+      return hcPost(cfg, '/api/acs/v1/door/doControl', body);
+    }
+    case 'hc_alarm_trigger': {
+      const p = alarmBody.parse(args);
+      if (!p.confirmed) throw new Error('Refused: retry with confirmed:true after explicit user approval.');
+      const body = {
+        generalEventRuleIndexCodes: p.ruleIndexCodes,
+        description: p.description,
+        alarmPriority: p.alarmPriority,
+        triggerPopupWindows: p.triggerPopupWindows,
+        ...(p.linkCameraList.length ? { linkCameraList: p.linkCameraList } : {}),
+      };
+      if (p.dry_run) return { dry_run: true, path: '/api/eventService/v1/generalEventRule/triggerAlarm', body };
+      return hcPost(cfg, '/api/eventService/v1/generalEventRule/triggerAlarm', body);
     }
     default: throw new Error(`Unknown tool: ${name}`);
   }
