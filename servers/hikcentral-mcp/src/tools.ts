@@ -15,6 +15,13 @@ export const TOOL_DEFS = [
   { name: 'hc_ptz_control', write: true },
   { name: 'hc_door_control', write: true },
   { name: 'hc_alarm_trigger', write: true },
+  { name: 'hc_person_search', write: false },
+  { name: 'hc_vehicle_search', write: false },
+  { name: 'hc_video_playback_urls', write: false },
+  { name: 'hc_video_download_status', write: false },
+  { name: 'hc_video_download', write: true },
+  { name: 'hc_event_subscribe', write: true },
+  { name: 'hc_event_unsubscribe', write: true },
 ] as const;
 
 export type ToolName = (typeof TOOL_DEFS)[number]['name'];
@@ -61,6 +68,66 @@ export const alarmBody = z.object({
   alarmPriority: z.number().int().min(1).max(3),
   triggerPopupWindows: z.number().int().min(0).max(1).default(0),
   linkCameraList: z.array(z.object({ cameraIndexCode: z.string(), recordType: z.number().int().optional() })).default([]),
+  confirmed: z.boolean(),
+  dry_run: z.boolean().default(false),
+});
+
+// YAML /api/resource/v1/person/personList (pageSize 1-500, PII in results:
+// live-verify and logs must only print counts, never records).
+export const personBody = z.object({
+  pageNo: z.number().int().min(1).default(1),
+  pageSize: z.number().int().min(1).max(500).default(100),
+});
+
+// YAML /api/resource/v1/vehicle/vehicleList. vehicleGroupIndexCode scopes the
+// search; omit for platform-wide (gateway may require it — error surfaces).
+export const vehicleBody = z.object({
+  pageNo: z.number().int().min(1).default(1),
+  pageSize: z.number().int().min(1).max(500).default(100),
+  vehicleGroupIndexCode: z.string().optional(),
+});
+
+// YAML /api/video/v1/cameras/playbackURLs. Returns {url, authentication} per
+// segment — URLs only, the MCP never fetches streams. uuid pages segments.
+export const playbackUrlsBody = z.object({
+  cameraIndexCode: z.string(),
+  beginTime: z.string(),
+  endTime: z.string(),
+  recordType: z.enum(['0', '1']).default('0'),
+  protocol: z.enum(['rtsp', 'websocket']).default('rtsp'),
+  transmode: z.enum(['0', '1']).default('1'),
+  uuid: z.string().optional(),
+});
+
+// YAML /api/video/v1/download + /downloadURL (minVersion V2.4). Two-step:
+// hc_video_download starts the task (returns downloadID, valid 10 min),
+// hc_video_download_status polls {percent, url}. Start is the action.
+export const downloadBody = z.object({
+  url: z.string(),
+  authentication: z.string(),
+  beginTime: z.string(),
+  endTime: z.string(),
+  videoType: z.number().int().min(0).max(1).default(1),
+  confirmed: z.boolean(),
+  dry_run: z.boolean().default(false),
+});
+
+// YAML /api/eventService/v1/eventSubscriptionByEventTypes. The gateway pushes
+// to eventDest (REST callback): the host running this server must expose that
+// URL, otherwise events queue server-side unseen. token travels in args and is
+// redacted from audit logs by shared redact().
+export const subscribeBody = z.object({
+  eventTypes: z.array(z.number().int().min(100000).max(2147483647)).min(1).max(256),
+  eventDest: z.string().url(),
+  token: z.string().min(1),
+  passBack: z.number().int().min(0).max(1).default(0),
+  confirmed: z.boolean(),
+  dry_run: z.boolean().default(false),
+});
+
+// YAML /api/eventService/v1/eventUnSubscriptionByEventTypes.
+export const unsubscribeBody = z.object({
+  eventTypes: z.array(z.number().int().min(100000).max(2147483647)).min(1).max(256),
   confirmed: z.boolean(),
   dry_run: z.boolean().default(false),
 });
@@ -139,6 +206,50 @@ async function runInner(name: string, args: Record<string, unknown>, cfg: HcConf
       };
       if (p.dry_run) return { dry_run: true, path: '/api/eventService/v1/generalEventRule/triggerAlarm', body };
       return hcPost(cfg, '/api/eventService/v1/generalEventRule/triggerAlarm', body);
+    }
+    case 'hc_person_search': {
+      const p = personBody.parse(args);
+      return hcPostPaged(cfg, '/api/resource/v1/person/personList', { pageNo: p.pageNo, pageSize: p.pageSize });
+    }
+    case 'hc_vehicle_search': {
+      const p = vehicleBody.parse(args);
+      return hcPostPaged(cfg, '/api/resource/v1/vehicle/vehicleList', {
+        pageNo: p.pageNo, pageSize: p.pageSize,
+        ...(p.vehicleGroupIndexCode ? { vehicleGroupIndexCode: p.vehicleGroupIndexCode } : {}),
+      });
+    }
+    case 'hc_video_playback_urls': {
+      const p = playbackUrlsBody.parse(args);
+      return hcPost(cfg, '/api/video/v1/cameras/playbackURLs', {
+        cameraIndexCode: p.cameraIndexCode, beginTime: p.beginTime, endTime: p.endTime,
+        recordType: p.recordType, protocol: p.protocol, transmode: p.transmode,
+        ...(p.uuid ? { uuid: p.uuid } : { uuid: 'null' }),
+      });
+    }
+    case 'hc_video_download': {
+      const p = downloadBody.parse(args);
+      if (!p.confirmed) throw new Error('Refused: retry with confirmed:true after explicit user approval.');
+      const body = { url: p.url, authentication: p.authentication, beginTime: p.beginTime, endTime: p.endTime, videoType: p.videoType };
+      if (p.dry_run) return { dry_run: true, path: '/api/video/v1/download', body };
+      return hcPost(cfg, '/api/video/v1/download', body);
+    }
+    case 'hc_video_download_status': {
+      const { downloadID } = z.object({ downloadID: z.union([z.string(), z.number()]) }).parse(args);
+      return hcPost(cfg, '/api/video/v1/downloadURL', { downloadID });
+    }
+    case 'hc_event_subscribe': {
+      const p = subscribeBody.parse(args);
+      if (!p.confirmed) throw new Error('Refused: retry with confirmed:true after explicit user approval.');
+      const body = { eventTypes: p.eventTypes, eventDest: p.eventDest, token: p.token, passBack: p.passBack };
+      if (p.dry_run) return { dry_run: true, path: '/api/eventService/v1/eventSubscriptionByEventTypes', body };
+      return hcPost(cfg, '/api/eventService/v1/eventSubscriptionByEventTypes', body);
+    }
+    case 'hc_event_unsubscribe': {
+      const p = unsubscribeBody.parse(args);
+      if (!p.confirmed) throw new Error('Refused: retry with confirmed:true after explicit user approval.');
+      const body = { eventTypes: p.eventTypes };
+      if (p.dry_run) return { dry_run: true, path: '/api/eventService/v1/eventUnSubscriptionByEventTypes', body };
+      return hcPost(cfg, '/api/eventService/v1/eventUnSubscriptionByEventTypes', body);
     }
     default: throw new Error(`Unknown tool: ${name}`);
   }

@@ -14,7 +14,10 @@ jobs:
           node-version: '22'
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # Build FIRST on fresh checkouts: servers resolve @hikmcp/shared from
+      # dist/, which does not exist until shared is built (typecheck/test
+      # fail otherwise). Local clones hit the same on first run.
+      - run: pnpm -r --if-present build
       - run: pnpm lint
       - run: pnpm typecheck
       - run: pnpm test
-      - run: pnpm -r --if-present build

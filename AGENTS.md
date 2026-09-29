@@ -3,11 +3,12 @@
 Monorepo pnpm: 2 servidores MCP independientes (`servers/hikcentral-mcp/`, `servers/hikpartnerpro-mcp/`) + `packages/shared/` (auth, audit, paging). No unificar: auth, red y blast-radius son distintos (on-prem vs cloud).
 
 ## Comandos (verificados 2026-09-29, Node >=22.12, pnpm 10.34.6)
-- Gates raíz (orden): `pnpm lint` → `pnpm typecheck` → `pnpm test` (97 tests: shared 51, central 24, hpp 22).
+- Gates raíz (orden): `pnpm lint` → `pnpm typecheck` → `pnpm test` (107 tests: shared 51, central 34, hpp 22).
 - Foco por paquete: `pnpm --filter @hikmcp/shared exec vitest run test/<file>.test.ts` (igual para `@hikmcp/hikcentral-mcp`, `@hikmcp/hikpartnerpro-mcp`).
 - Build server: `pnpm --filter @hikmcp/hikpartnerpro-mcp build` (emite `dist/index.js`, el `bin`).
-- `pnpm lint` = solo `scripts/check-no-secrets.mjs` (bloquea `.env`, `config.local.json`, `.pem`, `.key` trackeados). No hay eslint/prettier. CI: `.github/workflows/ci.yml` (lint → typecheck → test → build).
+- `pnpm lint` = solo `scripts/check-no-secrets.mjs` (bloquea `.env`, `config.local.json`, `.pem`, `.key` trackeados). No hay eslint/prettier. CI: `.github/workflows/ci.yml` (build → lint → typecheck → test).
 - `tsconfig.build.json` separado es obligatorio: sin él `outDir: dist` se resuelve desde `tsconfig.base.json` y rompe el `bin`.
+- Los servers resuelven `@hikmcp/shared` desde `dist/`: en clon limpio (y tras tocar `packages/shared`) corre `pnpm -r --if-present build` ANTES de `typecheck`/`test`. El CI ya lo hace en ese orden.
 - Live verify HPP (manual, con credenciales reales, nunca en CI): `node servers/hikpartnerpro-mcp/scripts/live-verify.mjs`.
 - Live verify Central (igual, manual): script en `servers/hikcentral-mcp/scripts/live-verify.mjs`, carga el `.env` raíz. Gateway local verificado 2026-09-29: HikCentral Professional V3.1.0.0, 16 cámaras, ptz dry_run OK. Peculiaridades: cert autofirmado → `NODE_TLS_REJECT_UNAUTHORIZED=0` solo para esa run; gateway lento (>10s) → `HIKCENTRAL_TIMEOUT_MS` (default 10000 en cliente, el script pone 60000 si no está seteado).
 

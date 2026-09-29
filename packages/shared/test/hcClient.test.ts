@@ -85,6 +85,8 @@ describe('hcClient', () => {
     expect(redact({ appSecret: 's3cr3t', nested: { secretKey: 'k', ok: 1 } }))
       .toEqual({ appSecret: '***', nested: { secretKey: '***', ok: 1 } });
     expect(redact({ list: [{ password: 'p' }] })).toEqual({ list: [{ password: '***' }] });
+    expect(redact({ token: 'cb-token', nested: { eventDest: 'https://h/ev', ok: 1 } }))
+      .toEqual({ token: '***', nested: { eventDest: 'https://h/ev', ok: 1 } });
     expect(redact('plain')).toBe('plain');
   });
   it('lets stream credentials through to the caller', () => {
