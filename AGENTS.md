@@ -11,8 +11,8 @@ Monorepo pnpm: 2 servidores MCP independientes (`servers/hikcentral-mcp/`, `serv
 - Live verify HPP (manual, con credenciales reales, nunca en CI): `node servers/hikpartnerpro-mcp/scripts/live-verify.mjs`.
 
 ## Estado ramas
-- `feat/hikpartnerpro-mcp`: COMPLETA y verificada (6 commits, +1042 solo aditivo; único cambio a código existente: 2 líneas de export en `packages/shared/src/index.ts`). Gates y build en verde. Lista para merge a `main` (único pendiente: decidir squash vs merge).
-- `main` solo tiene plan+spec HPP; el branch añade toda la implementación.
+- `feat/hikpartnerpro-mcp`: MERGEADO a `main` el 2026-09-29 vía squash (`d590fb4`, 21 files, +1079). Gates en verde sobre `main`. Falta `git push` a `origin/main`.
+- El branch local aún existe; borrarlo tras el push (`git branch -d feat/hikpartnerpro-mcp`).
 
 ## Modelos / tokens (incidente 2026-09-29)
 - Plugin `superpowers` ELIMINADO de `~/.config/opencode/opencode.jsonc` (era el que ordenaba el final review "on the most capable model" y disparó Grok 4.7: 6m25s, ~mitad de la cuota mensual). Modelo default fijado a `opencode-go/deepseek-v4-flash` top-level.
