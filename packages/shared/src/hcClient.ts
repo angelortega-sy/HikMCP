@@ -16,7 +16,9 @@ export function readConfig(env: NodeJS.ProcessEnv): HcConfig {
   return { host: normalizeHost(env.HIKCENTRAL_HOST!), appKey: env.HIKCENTRAL_APPKEY!, appSecret: env.HIKCENTRAL_APPSECRET!, userId: env.HIKCENTRAL_USERID, timeoutMs: Number(env.HIKCENTRAL_TIMEOUT_MS ?? 10_000) || 10_000, readOnly: /^(1|true|yes)$/i.test(env.HIKCENTRAL_READONLY ?? ''), caFile: env.HIKCENTRAL_CA_FILE || undefined };
 }
 
-const SECRET_KEYS = ['appkey', 'secret', 'password', 'passwd', 'token'];
+// 'authorization' matters for the ISAPI client: a Digest header must never
+// reach an audit line.
+const SECRET_KEYS = ['appkey', 'secret', 'password', 'passwd', 'token', 'authorization'];
 export function redact(value: unknown, depth = 0): unknown {
   if (value === null || typeof value !== 'object') return value;
   if (depth > 6) return '[max-depth]';

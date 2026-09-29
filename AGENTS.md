@@ -1,10 +1,18 @@
 # AGENTS.md — HikMCP
 
-Monorepo pnpm: 2 servidores MCP independientes (`servers/hikcentral-mcp/`, `servers/hikpartnerpro-mcp/`) + `packages/shared/` (auth, audit, paging). No unificar: auth, red y blast-radius son distintos (on-prem vs cloud).
+Monorepo pnpm: **3 servidores MCP independientes** + `packages/shared/` (auth, audit, paging, envFile, isapi).
+
+| server | prefijo | speaks | blast-radius |
+|---|---|---|---|
+| `servers/hikcentral-mcp/` | `hc_*` | gateway Artemis OpenAPI (HMAC) | puertas/PTZ/Alarmas de un sitio |
+| `servers/hikpartnerpro-mcp/` | `hpp_*` | HPP OpenAPI cloud (Bearer) | cuenta de partner cloud |
+| `servers/hikdevice-mcp/` | `hd_*` | ISAPI nativa del equipo (Digest) | disco/firmware: **puede formatear** |
+
+**No unificar**: auth, red y blast-radius son distintos (on-prem vs cloud vs device). Cada server se instala solo si el cliente tiene esa tecnología; no dependen entre sí. Prefijos `hc_*` / `hpp_*` / `hd_*`.
 
 ## Comandos (verificados 2026-09-29, Node >=22.12, pnpm 10.34.6)
-- Gates raíz (orden): `pnpm lint` → `pnpm typecheck` → `pnpm test` (164 tests: shared 80, central 62, hpp 22). Central expone **24 tools** (18 read + 6 write).
-- Foco por paquete: `pnpm --filter @hikmcp/shared exec vitest run test/<file>.test.ts` (igual para `@hikmcp/hikcentral-mcp`, `@hikmcp/hikpartnerpro-mcp`).
+- Gates raíz (orden): `pnpm lint` → `pnpm typecheck` → `pnpm test` (**210 tests**: shared 106, device 20, hpp 22, central 62). Central expone **24 tools** (18 read + 6 write); hikdevice **6 tools** (5 read + `hd_reboot`).
+- Foco por paquete: `pnpm --filter @hikmcp/shared exec vitest run test/<file>.test.ts` (igual para `@hikmcp/hikcentral-mcp`, `@hikmcp/hikpartnerpro-mcp`, `@hikmcp/hikdevice-mcp`).
 - Build server: `pnpm --filter @hikmcp/hikpartnerpro-mcp build` (emite `dist/index.js`, el `bin`).
 - `pnpm lint` = solo `scripts/check-no-secrets.mjs` (bloquea `.env`, `config.local.json`, `.pem`, `.key` trackeados). No hay eslint/prettier. CI: `.github/workflows/ci.yml` (build → lint → typecheck → test).
 - `tsconfig.build.json` separado es obligatorio: sin él `outDir: dist` se resuelve desde `tsconfig.base.json` y rompe el `bin`.
@@ -37,6 +45,15 @@ Monorepo pnpm: 2 servidores MCP independientes (`servers/hikcentral-mcp/`, `serv
 - Eventos: `eventRecords/page` exige TODOS estos campos o `code 2` (`pageSize` sí o sí; `eventTypes` en plural, CSV; `srcType` ∈ `region|acsDevice|door|encodeDevice|camera`). `subSrcType`/`subSrcIndexs` sólo para listas negra/blanca ANPR. `eventRecords/controlling` (ACK) pide `eventIndexCodes` + `controlType` y da `code 128` si ese evento ya no existe.
 - Descarga en 2 pasos: `downloadID` válido **10 min** y **ventana máx. 1 min por llamada** (`code 2 "beginTime and endTime"` para 2 min+, el mismo mensaje que fecha inválida → se valida en cliente). Eventos: `eventDest` debe ser un endpoint REST **del host que corre el MCP**; el MCP no incluye receptor.
 - Limitantes completos con evidencia: `servers/hikcentral-mcp/LIMITACIONES.md`.
+
+## Contrato ISAPI / hikdevice-mcp (verificado 2026-09-29)
+- **Segunda API, distinta del gateway**: ISAPI es la API nativa del equipo. Vive en `http://<host>/ISAPI` (**puerto 80**, HTTP plano, NO https) y el handshake es **HTTP Digest MD5 con `qop=auth`**, no HMAC. Verificado: puerto 80 → `401` con `WWW-Authenticate: Digest realm="…", algorithm=MD5, qop="auth"`; puertos 8000/443/8443/554 → sin respuesta. El NVR del operador es `192.168.10.164`.
+- Funciona **aunque la plataforma de gestión esté caída** — por eso es server aparte y no un tool más de Central.
+- `packages/shared/src/isapi.ts` (`readDeviceConfig`/`isapiRequest`/`isapiGet|Put|Post`/`readDeviceProfiles`/`resolveDeviceProfile`/`parseDigestChallenge`/`digestResponse`): Digest MD5 con `node:crypto`, **cero deps**; handshake de 2 patas (401 → recomputar → reenviar); soporta RFC 2069 (sin qop) y `qop=auth`; **rechaza `qop=auth-int` explícitamente** en vez de mandar un hash malo. Hash contra los vectores del RFC 2617 §3.5 y RFC 2069.
+- `SECRET_KEYS` incluye `authorization` → un header Digest nunca llega al audit.
+- Tools: `hd_device_info`, `hd_system_info`, `hd_storage_checks`, `hd_input_channels`, `hd_network_interfaces` (read) + `hd_reboot` (**única write**, `confirmed` + `dry_run`, doble gate). `HIKDEVICE_READONLY=1` la desregistra. Multi-equipo con `HIKDEVICE_PROFILES=lab,store` + `HIKDEVICE_PROFILE_<ALIAS>_HOST|_USER|_PASS` y selector `device` por llamada (mismo patrón que `hc_* gateway`).
+- `hd_storage_checks` (`/ISAPI/Storage/checks`) es el motivo del server: **el espacio en disco de discos LOCALES, que el OpenAPI no expone** (limitante 3.4 de `docs/LIMITACIONES-HIKVISION.md`).
+- Credenciales van en `HIKDEVICE_*` (ver `.env.example`); nunca en logs ni en el `.env` commiteado.
 
 ## Fuentes de verdad (leer antes de codificar)
 - `doc/Hikcentral/openapi-api.yaml` — 234 endpoints, NO OpenAPI estándar (claves `group:` + `api:`). Todo `POST` + `authenticationMode: "1"`. Sin `servers` ni auth; no usar generadores OAS.
