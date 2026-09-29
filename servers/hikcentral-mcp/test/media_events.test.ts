@@ -7,6 +7,49 @@ import { hcPost, hcPostPaged } from '@hikmcp/shared';
 
 const dummyCfg: HcConfig = { host: 'dummy', appKey: 'k', appSecret: 's' };
 
+// The shared mock accumulates calls across tests in this file, so read the most
+// recent one instead of calls[0].
+function lastCall(): [string, Record<string, unknown>] {
+  const calls = vi.mocked(hcPost).mock.calls;
+  const call = calls[calls.length - 1] as unknown as [unknown, string, Record<string, unknown>];
+  return [call[1], call[2]];
+}
+
+describe('hc_event_search (eventRecords/page)', () => {
+  it('posts the endpoint and normalizes both timestamps to the strict gateway format', async () => {
+    vi.mocked(hcPost).mockResolvedValueOnce({ total: 0, list: [] });
+    await runTool('hc_event_search', { eventTypes: '131329', srcType: 'camera', startTime: '2026-09-28T10:00:00', endTime: '2026-09-29T10:00:00Z' }, dummyCfg);
+    const [path, body] = lastCall();
+    expect(path).toBe('/api/eventService/v1/eventRecords/page');
+    expect(body.eventTypes).toBe('131329');
+    expect(body.srcType).toBe('camera');
+    expect(body.startTime).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[+-]\d{2}:\d{2}$/);
+    expect(body.endTime).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[+-]\d{2}:\d{2}$/);
+    expect(body.sortField).toBe('TriggeringTime');
+    expect(body.orderType).toBe(1);
+  });
+  it('omits optional keys entirely so the gateway does not reject empty strings', async () => {
+    vi.mocked(hcPost).mockResolvedValueOnce({ total: 0, list: [] });
+    await runTool('hc_event_search', { eventTypes: '131329', srcType: 'camera', srcIndexs: '193', startTime: '2026-09-28T10:00:00', endTime: '2026-09-29T10:00:00' }, dummyCfg);
+    const [, body] = lastCall();
+    expect(body.srcIndexs).toBe('193');
+    expect('subSrcType' in body).toBe(false);
+    expect('subSrcIndexs' in body).toBe(false);
+  });
+  it('refuses an inverted window before any gateway traffic', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+    await expect(runTool('hc_event_search', { eventTypes: '131329', srcType: 'camera', startTime: '2026-09-29T10:00:00', endTime: '2026-09-28T10:00:00' }, dummyCfg)).rejects.toThrow(/before endTime/);
+    expect(fetchSpy).not.toHaveBeenCalled();
+    fetchSpy.mockRestore();
+  });
+  it('rejects an unknown srcType (gateway enum is region|acsDevice|door|encodeDevice|camera)', async () => {
+    await expect(runTool('hc_event_search', { eventTypes: '131329', srcType: 'nope', startTime: '2026-09-28T10:00:00', endTime: '2026-09-29T10:00:00' }, dummyCfg)).rejects.toThrow();
+  });
+  it('rejects an impossible date instead of silently rolling over into another month', async () => {
+    await expect(runTool('hc_event_search', { eventTypes: '131329', srcType: 'camera', startTime: '2026-02-31T00:00:00', endTime: '2026-09-29T10:00:00' }, dummyCfg)).rejects.toThrow();
+  });
+});
+
 describe('device inventory', () => {
   it('hc_device_list hits the encodeDevice endpoint (physical NVRs, not cameras)', async () => {
     vi.mocked(hcPostPaged).mockResolvedValueOnce([]);

@@ -33,6 +33,7 @@ documentación.
 | **Descarga de video** | 2 pasos, MP4 real, HTTP 206, `video/mp4` |
 | **Control PTZ** | ejecutado de verdad: giro izquierda, speed 30, `code 0` |
 | Puertas, alarmas, ANPR | endpoints validados (`code 0`), sin equipos configurados |
+| Consulta de eventos | `eventRecords/page` → `code 0`, 24 h y 30 días, 0 eventos |
 | Auditoría y modo sólo-lectura | functioning, secretos redactados |
 
 ---
@@ -178,15 +179,15 @@ accionable, pero el diagnóstico del lado de Hikvision sería mejor.
 
 ## 6. Lo que está en nuestro lado
 
-- 18 herramientas, 136 tests automatizados, modo sólo-lectura y auditoría por
+- 20 herramientas, 157 tests automatizados, modo sólo-lectura y auditoría por
   archivo (requisito de sistemas de videovigilancia).
 - Descarga de video y PTZ probadas contra hardware real, no en `dry_run`.
 - Multi-gateway: perfiles nombrados, selector por llamada.
+- Consulta de eventos (`hc_event_search`) verificada contra el gateway.
 
-**Compactamos 18 de 234 endpoints.** No es cobertura completa y no pretende
-serlo: priorizamos lo que un integrador usa a diario. Las consultas de eventos
-(`eventRecords/search`) y la información de zonas y almacenamiento son lo
-siguiente que vamos a cubrir.
+**Compactamos 20 de 234 endpoints.** No es cobertura completa y no pretende
+serlo: priorizamos lo que un integrador usa a diario. La información de zonas y
+almacenamiento es lo siguiente que vamos a cubrir.
 
 ---
 

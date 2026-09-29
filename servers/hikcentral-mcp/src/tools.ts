@@ -26,6 +26,7 @@ export const TOOL_DEFS = [
   { name: 'hc_video_playback_urls', write: false },
   { name: 'hc_video_download_status', write: false },
   { name: 'hc_video_download', write: true },
+  { name: 'hc_event_search', write: false },
   { name: 'hc_event_subscribe', write: true },
   { name: 'hc_event_unsubscribe', write: true },
 ] as const;
@@ -150,6 +151,28 @@ export const playbackUrlsBody = z.object({
   protocol: z.enum(['rtsp', 'websocket', 'hls', 'rtmp']).default('rtsp'),
   transmode: z.enum(['0', '1']).default('1'),
   uuid: z.string().optional(),
+});
+
+// YAML /api/eventService/v1/eventRecords/page (minVersion V1.5.0).
+// Live-verified 2026-09-29 on V3.1.0.0:
+//   * ALL of eventTypes, srcType, srcIndexs, startTime, endTime, pageNo, pageSize
+//     are mandatory. Omitting pageSize -> code 2 [pageSize parameter error];
+//     eventType (singular) -> code 2 [eventTypes parameter error].
+//   * subSrcType/subSrcIndexs are ONLY for ANPR blacklist/whitelist lookups.
+//   * 24h and 30d windows both return total:0, i.e. the endpoint answers
+//     correctly on a box that simply has no events recorded.
+export const eventSearchBody = z.object({
+  eventTypes: z.string().min(1, 'CSV of event type ids, e.g. "131329"'),
+  srcType: z.enum(['region', 'acsDevice', 'door', 'encodeDevice', 'camera']),
+  srcIndexs: z.string().min(1).optional(),
+  startTime: z.string(),
+  endTime: z.string(),
+  pageNo: z.number().int().min(1).default(1),
+  pageSize: z.number().int().min(1).max(500).default(100),
+  sortField: z.enum(['TriggeringTime']).default('TriggeringTime'),
+  orderType: z.union([z.literal(0), z.literal(1)]).default(1),
+  subSrcType: z.string().optional(),
+  subSrcIndexs: z.string().optional(),
 });
 
 // YAML /api/video/v1/download + /downloadURL (minVersion V2.4). Two-step:
@@ -368,6 +391,18 @@ async function runInner(name: string, args: Record<string, unknown>, cfg: HcConf
     case 'hc_video_download_status': {
       const { downloadID } = z.object({ downloadID: z.union([z.string(), z.number()]) }).parse(args);
       return hcPost(cfg, '/api/video/v1/downloadURL', { downloadID });
+    }
+    case 'hc_event_search': {
+      const p = eventSearchBody.parse(args);
+      const body = {
+        eventTypes: p.eventTypes, srcType: p.srcType, startTime: normalizeGatewayTime(p.startTime), endTime: normalizeGatewayTime(p.endTime),
+        pageNo: p.pageNo, pageSize: p.pageSize, sortField: p.sortField, orderType: p.orderType,
+        ...(p.srcIndexs ? { srcIndexs: p.srcIndexs } : {}),
+        ...(p.subSrcType ? { subSrcType: p.subSrcType } : {}),
+        ...(p.subSrcIndexs ? { subSrcIndexs: p.subSrcIndexs } : {}),
+      };
+      if (!isOrderedWindow(body.startTime, body.endTime)) throw new Error('Refused: startTime must be before endTime.');
+      return hcPost(cfg, '/api/eventService/v1/eventRecords/page', body);
     }
     case 'hc_event_subscribe': {
       const p = subscribeBody.parse(args);
