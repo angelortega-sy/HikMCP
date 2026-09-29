@@ -34,13 +34,52 @@ describe('person/vehicle search', () => {
 
 describe('video download', () => {
   const dl = { url: 'rtsp://x', authentication: 'a', beginTime: '2026-01-01T00:00:00+08:00', endTime: '2026-01-01T00:01:00+08:00', confirmed: true, dry_run: true };
-  it('hc_video_playback_urls posts defaults and omits uuid on first search', async () => {
+  it('hc_video_playback_urls posts defaults, omits uuid on first search, and normalizes times', async () => {
     vi.mocked(hcPost).mockResolvedValueOnce({ url: 'rtsp://x' });
-    await runTool('hc_video_playback_urls', { cameraIndexCode: 'c1', beginTime: 'b', endTime: 'e' }, dummyCfg);
+    await runTool('hc_video_playback_urls', {
+      cameraIndexCode: 'c1', beginTime: '2026-09-29T13:51:20', endTime: '2026-09-29T14:51:20',
+    }, dummyCfg);
     const calls = vi.mocked(hcPost).mock.calls;
     expect(calls[0][1]).toBe('/api/video/v1/cameras/playbackURLs');
     expect(calls[0][2]).toMatchObject({ cameraIndexCode: 'c1', recordType: '0', protocol: 'rtsp', transmode: '1' });
     expect(calls[0][2]).not.toHaveProperty('uuid');
+    // Gateway only accepts yyyy-MM-ddTHH:mm:ss±HH:mm, no milliseconds.
+    const body = calls[0][2] as Record<string, unknown>;
+    expect(body.beginTime).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[+-]\d{2}:\d{2}$/);
+    expect(body.endTime).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[+-]\d{2}:\d{2}$/);
+  });
+
+  it('hc_video_playback_urls rejects an inverted window before hitting the gateway', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+    await expect(runTool('hc_video_playback_urls', {
+      cameraIndexCode: 'c1', beginTime: '2026-09-29T14:00:00', endTime: '2026-09-29T13:00:00',
+    }, dummyCfg)).rejects.toThrow(/after endTime/);
+    expect(fetchSpy).not.toHaveBeenCalled();
+    fetchSpy.mockRestore();
+  });
+
+  it('hc_video_playback_urls accepts a non-rtsp protocol', async () => {
+    vi.mocked(hcPost).mockResolvedValueOnce({ url: 'ws://x' });
+    await runTool('hc_video_playback_urls', {
+      cameraIndexCode: 'c1', beginTime: '2026-09-29T13:00:00', endTime: '2026-09-29T14:00:00', protocol: 'hls',
+    }, dummyCfg);
+    expect(vi.mocked(hcPost).mock.calls[0][2]).toMatchObject({ protocol: 'hls' });
+  });
+
+  it('hc_preview_urls forwards protocol, streamType and transmode per camera', async () => {
+    vi.mocked(hcPost).mockResolvedValue({ url: 'ws://x' });
+    const out = await runTool('hc_preview_urls', { cameraIds: ['c1', 'c2'], protocol: 'websocket', streamType: 1, transmode: 0 }, dummyCfg) as unknown[];
+    expect(out).toHaveLength(2);
+    for (const call of vi.mocked(hcPost).mock.calls) {
+      expect(call[1]).toBe('/api/video/v1/cameras/previewURLs');
+      expect(call[2]).toMatchObject({ protocol: 'websocket', streamType: 1, transmode: 0 });
+    }
+  });
+
+  it('hc_preview_urls defaults to rtsp streamType 0', async () => {
+    vi.mocked(hcPost).mockResolvedValue({ url: 'rtsp://x' });
+    await runTool('hc_preview_urls', { cameraIds: ['c1'] }, dummyCfg);
+    expect(vi.mocked(hcPost).mock.calls[0][2]).toMatchObject({ protocol: 'rtsp', streamType: 0, transmode: 1 });
   });
   it('hc_video_download dry_run returns path+body with zero traffic', async () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch');

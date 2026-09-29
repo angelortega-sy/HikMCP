@@ -3,7 +3,7 @@
 Monorepo pnpm: 2 servidores MCP independientes (`servers/hikcentral-mcp/`, `servers/hikpartnerpro-mcp/`) + `packages/shared/` (auth, audit, paging). No unificar: auth, red y blast-radius son distintos (on-prem vs cloud).
 
 ## Comandos (verificados 2026-09-29, Node >=22.12, pnpm 10.34.6)
-- Gates raíz (orden): `pnpm lint` → `pnpm typecheck` → `pnpm test` (114 tests: shared 57, central 35, hpp 22).
+- Gates raíz (orden): `pnpm lint` → `pnpm typecheck` → `pnpm test` (132 tests: shared 71, central 39, hpp 22).
 - Foco por paquete: `pnpm --filter @hikmcp/shared exec vitest run test/<file>.test.ts` (igual para `@hikmcp/hikcentral-mcp`, `@hikmcp/hikpartnerpro-mcp`).
 - Build server: `pnpm --filter @hikmcp/hikpartnerpro-mcp build` (emite `dist/index.js`, el `bin`).
 - `pnpm lint` = solo `scripts/check-no-secrets.mjs` (bloquea `.env`, `config.local.json`, `.pem`, `.key` trackeados). No hay eslint/prettier. CI: `.github/workflows/ci.yml` (build → lint → typecheck → test).
@@ -26,6 +26,13 @@ Monorepo pnpm: 2 servidores MCP independientes (`servers/hikcentral-mcp/`, `serv
 - Lista paginada: `data.rows` + `data.total`; pero `device/camera/list` devuelve **array plano** y pide `deviceSerial` en el body (no `serialNo`); serial del equipo = `deviceSerial`.
 - `errorCode` es **string** (`"0"` éxito). `mq/subscribe` exige `subType` + `subMode`; se cierra con `mq/subscribe` + `subType: 0` (NO existe `/v1/mq/unsubscribe` — el plan Task 5 dice `unsubscribe`, el test `events.test.ts:45-51` es la verdad).
 - Paginación: `pageSize` default 50 / max 500 / tope 50 páginas; envelope `{ total, returned, has_more }`. `hpp_events_poll`: tope 100 eventos, ACK garantizado, `duplicate_risk` si el ACK falla.
+
+## Contrato HikCentral verificado en vivo (V3.1.0.0, 2026-09-29)
+- **Fechas**: `playbackURLs`/`download` sólo aceptan `yyyy-MM-ddTHH:mm:ss±HH:MM` (offset numérico, **sin milisegundos**, `Z` rechazada). `packages/shared/src/hikTime.ts:normalizeGatewayTime` convierte las formas laxas; nunca construyas la fecha a mano.
+- **Video = URLs**: el MCP jamás hace streaming. `previewURLs` acepta `rtsp|websocket|hls|rtmp` (`ws` NO); `hls`→`http://…:83`, `websocket`→`ws://…:559`, `rtmp`→`rtmp://…:1935`. El cliente necesita reproductor externo; sin ffmpeg/VLC no hay visionado local.
+- `recordType: "0"`=principal funciona; `"1"`=auxiliar da `code 140` si no está configurado. `hc_snapshot` devuelve `code 0` con `data: null` si no hay recurso de snapshot.
+- Descarga en 2 pasos: `downloadID` válido **10 min**. Eventos: `eventDest` debe ser un endpoint REST **del host que corre el MCP**; el MCP no incluye receptor.
+- Limitantes completos con evidencia: `servers/hikcentral-mcp/LIMITACIONES.md`.
 
 ## Fuentes de verdad (leer antes de codificar)
 - `doc/Hikcentral/openapi-api.yaml` — 234 endpoints, NO OpenAPI estándar (claves `group:` + `api:`). Todo `POST` + `authenticationMode: "1"`. Sin `servers` ni auth; no usar generadores OAS.

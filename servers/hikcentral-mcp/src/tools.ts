@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
-import { auditLog, hcPost, hcPostPaged, resolveProfile, type HcConfig, type HcProfile } from '@hikmcp/shared';
+import { auditLog, hcPost, hcPostPaged, isOrderedWindow, normalizeGatewayTime, resolveProfile, type HcConfig, type HcProfile } from '@hikmcp/shared';
 
 // Single source of truth for what this server exposes. `write:true` tools move
 // physical state (PTZ, doors, alarms...) and require confirmed:true + dry_run
@@ -33,8 +33,6 @@ export function visibleTools(cfg: HcConfig): ToolName[] {
   const names = TOOL_DEFS.map((t) => t.name);
   return ((cfg.readOnly ? names.filter((n) => !(WRITE_TOOL_NAMES as readonly string[]).includes(n)) : names)) as ToolName[];
 }
-
-export const previewUrlsBody = z.object({ cameraIds: z.array(z.string()).min(1).max(500) });
 
 const DIRECTIONS = ['up', 'down', 'left', 'right', 'zoomIn', 'zoomOut'] as const;
 const COMMANDS: Record<(typeof DIRECTIONS)[number], string> = {
@@ -89,14 +87,29 @@ export const vehicleBody = z.object({
   vehicleGroupIndexCode: z.string(),
 });
 
+// YAML /api/video/v1/cameras/previewURLs. Live stream URLs only — the MCP
+// never fetches or proxies the stream itself.
+// protocol was verified live against V3.1.0.0: rtsp, websocket, hls and rtmp
+// are all accepted; "ws" is NOT (code 2 [protocol parameter error]).
+// hls returns http:// and websocket returns ws://, which is what browsers can
+// play; rtsp needs an external player (ffmpeg/VLC) on the client machine.
+export const previewUrlsBody = z.object({
+  cameraIds: z.array(z.string()).min(1).max(500),
+  protocol: z.enum(['rtsp', 'websocket', 'hls', 'rtmp']).default('rtsp'),
+  streamType: z.union([z.literal(0), z.literal(1)]).default(0),
+  transmode: z.union([z.literal(0), z.literal(1)]).default(1),
+});
+
 // YAML /api/video/v1/cameras/playbackURLs. Returns {url, authentication} per
 // segment — URLs only, the MCP never fetches streams. uuid pages segments.
+// beginTime/endTime are normalized to the gateway's strict format
+// (see shared/hikTime.ts): callers may pass naive local timestamps.
 export const playbackUrlsBody = z.object({
   cameraIndexCode: z.string(),
   beginTime: z.string(),
   endTime: z.string(),
   recordType: z.enum(['0', '1']).default('0'),
-  protocol: z.enum(['rtsp', 'websocket']).default('rtsp'),
+  protocol: z.enum(['rtsp', 'websocket', 'hls', 'rtmp']).default('rtsp'),
   transmode: z.enum(['0', '1']).default('1'),
   uuid: z.string().optional(),
 });
@@ -169,10 +182,12 @@ async function runInner(name: string, args: Record<string, unknown>, cfg: HcConf
     }
     case 'hc_preview_urls': {
       // YAML contract is single-camera per request: fan out client-side.
-      const { cameraIds } = previewUrlsBody.parse(args);
+      const p = previewUrlsBody.parse(args);
       const out: unknown[] = [];
-      for (const cameraIndexCode of cameraIds) {
-        out.push(await hcPost(cfg, '/api/video/v1/cameras/previewURLs', { cameraIndexCode, streamType: 0, protocol: 'rtsp', transmode: 1 }));
+      for (const cameraIndexCode of p.cameraIds) {
+        out.push(await hcPost(cfg, '/api/video/v1/cameras/previewURLs', {
+          cameraIndexCode, streamType: p.streamType, protocol: p.protocol, transmode: p.transmode,
+        }));
       }
       return out;
     }
@@ -225,8 +240,15 @@ async function runInner(name: string, args: Record<string, unknown>, cfg: HcConf
     }
     case 'hc_video_playback_urls': {
       const p = playbackUrlsBody.parse(args);
+      // The gateway only accepts yyyy-MM-ddTHH:mm:ss±HH:mm (no ms, numeric
+      // offset). Callers pass loose local times, so normalize before signing.
+      const beginTime = normalizeGatewayTime(p.beginTime);
+      const endTime = normalizeGatewayTime(p.endTime);
+      if (!isOrderedWindow(beginTime, endTime)) {
+        throw new Error(`Invalid window: beginTime (${beginTime}) is after endTime (${endTime}).`);
+      }
       return hcPost(cfg, '/api/video/v1/cameras/playbackURLs', {
-        cameraIndexCode: p.cameraIndexCode, beginTime: p.beginTime, endTime: p.endTime,
+        cameraIndexCode: p.cameraIndexCode, beginTime, endTime,
         recordType: p.recordType, protocol: p.protocol, transmode: p.transmode,
         // uuid pages segments: omit on first search (gateway rejects uuid:'null',
         // verified live), pass the returned uuid for the next page.
@@ -236,7 +258,11 @@ async function runInner(name: string, args: Record<string, unknown>, cfg: HcConf
     case 'hc_video_download': {
       const p = downloadBody.parse(args);
       if (!p.confirmed) throw new Error('Refused: retry with confirmed:true after explicit user approval.');
-      const body = { url: p.url, authentication: p.authentication, beginTime: p.beginTime, endTime: p.endTime, videoType: p.videoType };
+      const body = {
+        url: p.url, authentication: p.authentication,
+        beginTime: normalizeGatewayTime(p.beginTime), endTime: normalizeGatewayTime(p.endTime),
+        videoType: p.videoType,
+      };
       if (p.dry_run) return { dry_run: true, path: '/api/video/v1/download', body };
       return hcPost(cfg, '/api/video/v1/download', body);
     }
