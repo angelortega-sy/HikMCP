@@ -2,9 +2,14 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
-import { createHppClient, readHppConfig, redact, type HppClient } from '@hikmcp/shared';
+import { createHppClient, loadEnvFile, readHppConfig, redact, type HppClient } from '@hikmcp/shared';
 import { runTool } from './tools.js';
 import { TOOL_NAMES } from './toolNames.js';
+
+// See hikcentral-mcp: clients spawn us without operator secrets, so a .env
+// file is the fallback. Real process env always wins.
+const envLoad = loadEnvFile(process.env, process.cwd(), process.env.HPP_ENV_FILE);
+if (envLoad.file) console.error(`hikpartnerpro-mcp: config .env loaded from ${envLoad.file} (${envLoad.loaded.length} vars, values hidden)`);
 
 const cfg = readHppConfig(process.env);
 const client: HppClient = createHppClient(cfg);

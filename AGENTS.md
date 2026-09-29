@@ -3,7 +3,7 @@
 Monorepo pnpm: 2 servidores MCP independientes (`servers/hikcentral-mcp/`, `servers/hikpartnerpro-mcp/`) + `packages/shared/` (auth, audit, paging). No unificar: auth, red y blast-radius son distintos (on-prem vs cloud).
 
 ## Comandos (verificados 2026-09-29, Node >=22.12, pnpm 10.34.6)
-- Gates raíz (orden): `pnpm lint` → `pnpm typecheck` → `pnpm test` (108 tests: shared 51, central 35, hpp 22).
+- Gates raíz (orden): `pnpm lint` → `pnpm typecheck` → `pnpm test` (114 tests: shared 57, central 35, hpp 22).
 - Foco por paquete: `pnpm --filter @hikmcp/shared exec vitest run test/<file>.test.ts` (igual para `@hikmcp/hikcentral-mcp`, `@hikmcp/hikpartnerpro-mcp`).
 - Build server: `pnpm --filter @hikmcp/hikpartnerpro-mcp build` (emite `dist/index.js`, el `bin`).
 - `pnpm lint` = solo `scripts/check-no-secrets.mjs` (bloquea `.env`, `config.local.json`, `.pem`, `.key` trackeados). No hay eslint/prettier. CI: `.github/workflows/ci.yml` (build → lint → typecheck → test).
@@ -44,4 +44,6 @@ Monorepo pnpm: 2 servidores MCP independientes (`servers/hikcentral-mcp/`, `serv
 ## Convenciones MCP
 - stdio (local) y Streamable HTTP (remoto); mismo server para OpenCode/Claude/Cursor, solo cambia el cliente. Prefijos `hc_*` / `hpp_*`.
 - `TOOL_NAMES` en cada server es la puerta: el test falla si se registra una tool no listada (y si su nombre implica write).
+- `opencode.jsonc` (raíz, commiteado) cablea `hikcentral` como server local: `node servers/hikcentral-mcp/dist/index.js`, `cwd: "."`, sin secretos. Las referencias `{env:VAR}` de la doc de OpenCode NO sirven aquí: el servicio en background no hereda el shell del usuario (bug real visto 2026-09-29: `Connection closed`).
+- `packages/shared/src/envFile.ts`: por eso ambos servers llaman `loadEnvFile(process.env, cwd, HIKCENTRAL_ENV_FILE|HPP_ENV_FILE)` antes de leer config. Busca `.env` en `cwd`, `..`, `../..`; **el ambiente real siempre gana**; nunca loggea valores (solo nombres, por stderr). Cero dependencias nuevas.
 - Fase 1 = solo OpenAPI REST. Ollama local vía bridge (OpenCode/LibreChat/mcp-client); HPP siempre requiere internet.

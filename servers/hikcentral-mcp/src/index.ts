@@ -3,8 +3,13 @@ import { existsSync } from 'node:fs';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
-import { readProfiles, redact } from '@hikmcp/shared';
+import { loadEnvFile, readProfiles, redact } from '@hikmcp/shared';
 import { TOOL_DEFS, formatSnapshot, runTool, visibleTools } from './tools.js';
+
+// MCP clients spawn us with their own environment, which usually lacks operator
+// secrets. Fall back to a .env file; real process env always wins.
+const envLoad = loadEnvFile(process.env, process.cwd(), process.env.HIKCENTRAL_ENV_FILE);
+if (envLoad.file) console.error(`hikcentral-mcp: config .env loaded from ${envLoad.file} (${envLoad.loaded.length} vars, values hidden)`);
 
 const profiles = readProfiles(process.env);
 const cfg = profiles[0];

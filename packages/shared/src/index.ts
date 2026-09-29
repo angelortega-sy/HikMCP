@@ -1,4 +1,5 @@
 export * from './signer.js';
+export * from './envFile.js';
 export * from './hcClient.js';
 export * from './audit.js';
 export * from './profiles.js';
