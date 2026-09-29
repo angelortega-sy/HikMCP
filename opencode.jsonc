@@ -18,6 +18,16 @@
           "NODE_TLS_REJECT_UNAUTHORIZED": "0",
         },
       },
+      "hikdevice": {
+        "type": "local",
+        "command": ["node", "servers/hikdevice-mcp/dist/index.js"],
+        "cwd": ".",
+        "environment": {
+          // Credenciales: NO van aqui. El server las lee de secrets/<equipo>.env
+          // (git-ignored, un archivo por equipo) y de el .env raiz.
+          "HIKDEVICE_TIMEOUT_MS": "10000",
+        },
+      },
     },
   },
 }

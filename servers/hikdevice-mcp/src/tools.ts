@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { auditLog, isapiGet, isapiPut, resolveDeviceProfile, type DeviceConfig, type DeviceProfile } from '@hikmcp/shared';
+import { auditLog, HcError, isapiGet, isapiPut, resolveDeviceProfile, type DeviceConfig, type DeviceProfile, type DeviceProfileLoader } from '@hikmcp/shared';
 
 // ISAPI (Hikvision's native REST API on the device itself) is a different API
 // from the HikCentral artemis gateway, and it is deliberately a different MCP
@@ -15,6 +15,7 @@ export const TOOL_DEFS = [
   { name: 'hd_system_info', write: false },
   { name: 'hd_storage_checks', write: false },
   { name: 'hd_input_channels', write: false },
+  { name: 'hd_channel_status', write: false },
   { name: 'hd_network_interfaces', write: false },
   { name: 'hd_reboot', write: true },
 ] as const;
@@ -36,10 +37,15 @@ export const rebootBody = z.object({
   dry_run: z.boolean().default(false),
 });
 
-export async function runTool(name: string, args: Record<string, unknown>, cfg: DeviceConfig | DeviceProfile[]): Promise<unknown> {
+/**
+ * Accepts the loader so credentials hot-reload per call: a rotated secret file
+ * is picked up by the next tool call without restarting the MCP client.
+ */
+export async function runTool(name: string, args: Record<string, unknown>, source: DeviceConfig | DeviceProfile[] | DeviceProfileLoader): Promise<unknown> {
   const start = Date.now();
   try {
-    const target = Array.isArray(cfg) ? resolveDeviceProfile(cfg, args.device as string | undefined) : { ...cfg, name: 'default' };
+    const profiles = 'load' in source ? source.load() : source;
+    const target = Array.isArray(profiles) ? resolveDeviceProfile(profiles, args.device as string | undefined) : { ...profiles, name: 'default' };
     if (target.readOnly && (WRITE_TOOL_NAMES as readonly string[]).includes(name)) {
       throw new Error(`Refused: server runs with HIKDEVICE_READONLY=1, write tool '${name}' is disabled.`);
     }
@@ -64,23 +70,55 @@ async function runInner(name: string, args: Record<string, unknown>, cfg: Device
     // Uptime, CPU and memory load: the health numbers HikCentral's OpenAPI
     // does not expose.
     case 'hd_system_info': {
+      // Verified live on V4.90.310: this path answers 403 even for an admin
+      // account, while /System/deviceInfo works. Fall back so the tool returns
+      // the runtime facts instead of failing outright.
       infoBody.parse(args);
-      return isapiGet(cfg, '/System/SystemInfo');
+      try {
+        return await isapiGet(cfg, '/System/SystemInfo');
+      } catch (e) {
+        if ((e as HcError).code !== 'FORBIDDEN') throw e;
+        const [info, time] = await Promise.all([
+          isapiGet(cfg, '/System/deviceInfo'),
+          isapiGet(cfg, '/System/time').catch(() => null),
+        ]);
+        return { _fallback: 'SystemInfo is 403 on this firmware; composed from other endpoints.', deviceInfo: info, ...(time ? { time } : {}) };
+      }
     }
     // The reason this server exists. /ISAPI/Storage/checks reports per-disk
     // capacity, free space and health, which the OpenAPI gateway cannot do for
     // a locally-attached NVR disk (recordServerList only covers centralised
     // record servers). Integrators can finally alert on "NVR at 90% full".
     case 'hd_storage_checks': {
+      // Disk space lives here, but the endpoint is permission-gated: on the
+      // operator's V4.90.310 it answers 403 for an admin account. Say so
+      // explicitly instead of letting the agent think there are no disks.
       infoBody.parse(args);
-      return isapiGet(cfg, '/Storage/checks');
+      try {
+        return await isapiGet(cfg, '/Storage/checks');
+      } catch (e) {
+        if ((e as HcError).code !== 'FORBIDDEN') throw e;
+        throw new HcError(
+          'FORBIDDEN',
+          'This device returns HTTP 403 for /ISAPI/Storage/checks, so local disk space is NOT readable with these credentials. Known workaround: HikCentral does not expose it either. Documented as limitation 3.4.',
+        );
+      }
     }
     // The device's own view of its cameras: channel id, online status, and the
     // protocol in use. Complements hc_camera_list (platform view) rather than
     // replacing it: the two disagree often, and the difference is diagnostic.
     case 'hd_input_channels': {
+      // The real IP, management port, model and serial of every attached camera.
+      // HikCentral's OpenAPI does not expose these: it only reports the logical
+      // camera index, all of them sharing the recorder's own index code.
       infoBody.parse(args);
       return isapiGet(cfg, '/ContentMgmt/InputProxy/channels');
+    }
+    case 'hd_channel_status': {
+      // `online` lives here, not in /channels (verified live). Also carries
+      // chanDetectResult and SecurityStatus.
+      infoBody.parse(args);
+      return isapiGet(cfg, '/ContentMgmt/InputProxy/channels/status');
     }
     case 'hd_network_interfaces': {
       infoBody.parse(args);

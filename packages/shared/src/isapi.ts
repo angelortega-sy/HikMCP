@@ -1,4 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { isAbsolute, join } from 'node:path';
 import { HcError, normalizeHost } from './hcClient.js';
 
 // ISAPI is the native REST API every Hikvision device speaks (NVR, camera, ACS,
@@ -152,11 +154,147 @@ export async function isapiRequest(
   if (!res.ok) throw new HcError(`HTTP_${res.status}`, `Device HTTP ${res.status} on ${method} ${uri}`);
   const text = await res.text();
   if (!text.trim()) return null;
-  try {
-    return JSON.parse(text);
-  } catch {
-    throw new HcError('BAD_JSON', `Non-JSON response from device on ${method} ${uri}`);
+  return parseIsapiBody(text, `${method} ${uri}`);
+}
+
+// ISAPI answers XML even when asked for JSON. Verified live against a
+// DS-7616NXI-K2/16P/VPro, firmware V4.90.310:
+//   Accept: application/json -> content-type: application/xml
+// so the Accept header is not the switch. The device's XML is a flat document
+// of leaf elements, which maps cleanly onto a plain object.
+const NUMERIC = /^-?(?:0|[1-9]\d*)(?:\.\d+)?$/;
+
+/**
+ * Text of a leaf element. Numbers are converted only when unambiguous: a value
+ * like "004123" stays a string so serials and MACs keep their leading zeros.
+ * Everything else is left exactly as the device sent it.
+ */
+function leafValue(raw: string): string | number {
+  const text = raw.trim();
+  return NUMERIC.test(text) ? Number(text) : text;
+}
+
+type XmlNode = Record<string, unknown>;
+
+/** Repeated sibling elements collapse into an array instead of overwriting. */
+function setChild(parent: XmlNode, name: string, value: unknown): void {
+  const existing = parent[name];
+  if (existing === undefined) parent[name] = value;
+  else if (Array.isArray(existing)) existing.push(value);
+  else parent[name] = [existing, value];
+}
+
+/** Text content of a leaf: CDATA already stripped by the scanner, entities decoded. */
+const leafText = (t: string): string => decodeEntities(t).trim();
+
+const ENTITIES: Record<string, string> = {
+  amp: '&', lt: '<', gt: '>', quot: '"', apos: "'",
+};
+
+/** Decode the five predefined XML entities. Devices rarely send more. */
+function decodeEntities(t: string): string {
+  return t.replace(/&(#x?[0-9a-fA-F]+|[a-zA-Z]+);/g, (whole, body: string) => {
+    if (body[0] === '#') {
+      const code = body[1] === 'x' || body[1] === 'X'
+        ? Number.parseInt(body.slice(2), 16)
+        : Number.parseInt(body.slice(1), 10);
+      if (Number.isFinite(code) && code > 0) {
+        try { return String.fromCodePoint(code); } catch { return whole; }
+      }
+      return whole;
+    }
+    const named = ENTITIES[body];
+    return named ?? whole;
+  });
+}
+
+interface Parsed { value: unknown; next: number; }
+
+/** Parse one element starting at `start` (which must point at its '<'). */
+function parseElement(s: string, start: number): Parsed {
+  let i = start + 1;
+  while (i < s.length && !/[\s/>]/.test(s[i])) i++; // element name
+  const self = { name: s.slice(start + 1, i) };
+  while (i < s.length && s[i] !== '>') i++; // attributes (ignored: ISAPI carries no data in them)
+  const selfClosing = s[i - 1] === '/';
+  i++; // consume '>'
+  if (selfClosing) return { value: '', next: i };
+
+  const children: XmlNode = {};
+  let text = '';
+  let closed = false;
+  while (i < s.length) {
+    if (s[i] === '<') {
+      if (s.startsWith('</', i)) {
+        const gt = s.indexOf('>', i);
+        if (gt === -1) throw new HcError('BAD_BODY', 'Device returned XML with an unterminated closing tag.');
+        const closeName = s.slice(i + 2, gt).trim();
+        // A mismatched closing tag means we are not looking at XML any more
+        // (typically an HTML error page), so refuse instead of guessing.
+        if (closeName !== self.name) {
+          throw new HcError('BAD_BODY', `Device returned mismatched XML: expected </${self.name}> but found </${closeName}>.`);
+        }
+        i = gt + 1;
+        closed = true;
+        break;
+      }
+      if (s.startsWith('<![CDATA[', i)) {
+        // CDATA is text, not a comment: its terminator is ]]>, not the first '>'.
+        const end = s.indexOf(']]>', i);
+        if (end === -1) throw new HcError('BAD_BODY', 'Device returned XML with an unterminated CDATA section.');
+        text += s.slice(i + '<![CDATA['.length, end);
+        i = end + ']]>'.length;
+        continue;
+      }
+      if (s.startsWith('<?', i) || s.startsWith('<!', i)) { // declaration, comment, DOCTYPE
+        const gt = s.indexOf('>', i);
+        i = gt === -1 ? s.length : gt + 1;
+        continue;
+      }
+      const nameStart = i + 1;
+      let nameEnd = nameStart;
+      while (nameEnd < s.length && !/[\s/>]/.test(s[nameEnd])) nameEnd++;
+      const child = parseElement(s, i);
+      setChild(children, s.slice(nameStart, nameEnd), child.value);
+      i = child.next;
+      continue;
+    }
+    text += s[i];
+    i++;
   }
+  // Hitting the end of input without a matching close tag means the document is
+  // truncated (typical for an HTML error page such as a 502 body).
+  if (!closed) throw new HcError('BAD_BODY', `Device returned XML with an unterminated <${self.name}> element.`);
+  // ISAPI leaves contain text; parents never mix text and children.
+  return { value: Object.keys(children).length ? children : leafValue(leafText(text)), next: i };
+}
+
+/** Minimal XML -> object for ISAPI payloads. The xmlns is ignored. */
+export function xmlToObject(xml: string): XmlNode {
+  const open = xml.indexOf('<', xml.search(/<(?!\?|!)/));
+  if (open === -1) throw new HcError('BAD_BODY', 'Device returned XML with no element to read.');
+  const root = parseElement(xml, open);
+  const value = root.value;
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    throw new HcError('BAD_BODY', 'Device returned an XML document whose root is not a container element.');
+  }
+  return value as XmlNode;
+}
+
+/** Parse either representation. JSON first because some newer devices do honour it. */
+export function parseIsapiBody(text: string, where: string): unknown {
+  const trimmed = text.trim();
+  // A 200 with an empty body is legal ISAPI (e.g. PUT /System/reboot).
+  if (!trimmed) return null;
+  if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+    try {
+      return JSON.parse(trimmed);
+    } catch {
+      throw new HcError('BAD_BODY', `Device returned malformed JSON on ${where}.`);
+    }
+  }
+  if (trimmed.startsWith('<')) return xmlToObject(trimmed);
+  throw new HcError('BAD_BODY', `Device returned neither JSON nor XML on ${where}.`);
 }
 
 export const isapiGet = (cfg: DeviceConfig, path: string, fetchFn?: FetchFn): Promise<unknown> =>
@@ -220,4 +358,171 @@ export function resolveDeviceProfile(profiles: DeviceProfile[], name?: string): 
     throw new HcError('CONFIG', `Unknown device '${name}'. Available: ${profiles.map((p) => p.name).join(', ')}`);
   }
   return hit;
+}
+
+// ---------------------------------------------------------------------------
+// Per-device secret files.
+//
+// A single .env holding every device means one leak = the whole fleet. Instead
+// each device gets its own file: HIKDEVICE_SECRET_DIR points at a git-ignored
+// directory of <alias>.env files, so compromising one file exposes one device
+// and nothing else. Each file may carry just the credentials, or also the host
+// to keep a device fully self-contained:
+//
+//   secrets/lab.env
+//     HIKDEVICE_USER=admin
+//     HIKDEVICE_PASS=...
+//
+// Non-secret facts (alias list, timeouts, readonly) stay in the root .env.
+// ---------------------------------------------------------------------------
+
+/** Parse one .env file. Same rules as parseEnv, but from text. */
+function parseEnvText(text: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line || line.startsWith('#')) continue;
+    const body = line.startsWith('export ') ? line.slice(7).trim() : line;
+    const i = body.indexOf('=');
+    if (i < 1) continue;
+    const key = body.slice(0, i).trim();
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) continue;
+    let value = body.slice(i + 1).trim();
+    if ((value.startsWith('"') && value.endsWith('"') && value.length > 1) || (value.startsWith("'") && value.endsWith("'") && value.length > 1)) {
+      value = value.slice(1, -1);
+    } else {
+      const hash = value.indexOf(' #');
+      if (hash >= 0) value = value.slice(0, hash).trim();
+    }
+    out[key] = value;
+  }
+  return out;
+}
+
+const envKey = (alias: string): string => alias.toUpperCase().replace(/[^A-Z0-9]/g, '_');
+
+export interface DeviceSecretEntry {
+  alias: string;
+  file: string;
+  user: string;
+  pass: string;
+  /** Host from the file itself, when the file carries one. */
+  host?: string;
+  mtimeMs: number;
+}
+
+export interface DeviceSecretDir {
+  dir: string;
+  entries: DeviceSecretEntry[];
+  /** Total mtime of the directory, so add/remove of a device is also noticed. */
+  stampMs: number;
+}
+
+/**
+ * Read every `<alias>.env` in `dir`. Returns an empty list when the directory
+ * does not exist: the caller then falls back to environment-only profiles.
+ * Missing USER/PASS in a file is reported per alias, naming only the alias.
+ */
+export function readDeviceSecretDir(dir: string): DeviceSecretDir {
+  let files: string[] = [];
+  let stampMs = 0;
+  try {
+    stampMs = statSync(dir).mtimeMs;
+    files = readdirSync(dir).filter((f) => f.toLowerCase().endsWith('.env')).sort();
+  } catch {
+    return { dir, entries: [], stampMs: 0 };
+  }
+  const entries: DeviceSecretEntry[] = [];
+  for (const file of files) {
+    const alias = file.slice(0, -4);
+    const full = join(dir, file);
+    let parsed: Record<string, string>;
+    let mtimeMs = 0;
+    try {
+      mtimeMs = statSync(full).mtimeMs;
+      parsed = parseEnvText(readFileSync(full, 'utf8'));
+    } catch {
+      continue; // unreadable file: skip it rather than break the whole fleet
+    }
+    const user = parsed.HIKDEVICE_USER ?? parsed.USER ?? '';
+    const pass = parsed.HIKDEVICE_PASS ?? parsed.PASS ?? '';
+    if (!user || !pass) {
+      throw new HcError('CONFIG', `Secret file ${full} must define HIKDEVICE_USER and HIKDEVICE_PASS (values hidden).`);
+    }
+    entries.push({ alias, file: full, user, pass, host: parsed.HIKDEVICE_HOST ?? parsed.HOST, mtimeMs });
+  }
+  return { dir, entries, stampMs };
+}
+
+export interface DeviceProfileLoader {
+  /** Fresh profile list. Re-reads the secret dir only when something changed. */
+  load(): DeviceProfile[];
+  /** Human-readable summary for stderr. Never includes values. */
+  describe(): string;
+}
+
+/**
+ * Build a loader that merges:
+ *   - the root env (aliases, timeouts, readonly, legacy trio)
+ *   - one secret file per device from HIKDEVICE_SECRET_DIR
+ * Devices in the secret dir take precedence over env-only profiles of the same
+ * alias, and hot-reload: edit a file and the next tool call picks it up, with no
+ * client restart.
+ */
+export function createDeviceProfileLoader(env: NodeJS.ProcessEnv, cwd: string = process.cwd()): DeviceProfileLoader {
+  const dirEnv = env.HIKDEVICE_SECRET_DIR;
+  const dir = dirEnv ? (isAbsolute(dirEnv) ? dirEnv : join(cwd, dirEnv)) : join(cwd, 'secrets');
+  const hasDirOverride = Boolean(dirEnv);
+  let cache: { snapshot: DeviceSecretDir; profiles: DeviceProfile[] } | null = null;
+
+  const build = (snapshot: DeviceSecretDir): DeviceProfile[] => {
+    const readOnly = env.HIKDEVICE_READONLY === '1';
+    const timeoutMs = Number(env.HIKDEVICE_TIMEOUT_MS ?? 10_000) || 10_000;
+    const fromEnv = (() => {
+      try {
+        return readDeviceProfiles(env);
+      } catch (e) {
+        // A secret dir is the intended setup; an env-only CONFIG error must not
+        // mask it. Surface it only when there is nothing else to offer.
+        if (snapshot.entries.length) return [] as DeviceProfile[];
+        throw e;
+      }
+    })();
+    const byAlias = new Map(fromEnv.map((p) => [p.name.toLowerCase(), p]));
+    for (const e of snapshot.entries) {
+      const key = envKey(e.alias);
+      const host = e.host ?? env[`HIKDEVICE_PROFILE_${key}_HOST`] ?? env.HIKDEVICE_HOST;
+      if (!host) {
+        throw new HcError('CONFIG', `Secret file ${e.file} has no host. Add HIKDEVICE_HOST= to the file, or set HIKDEVICE_PROFILE_${key}_HOST in the root .env.`);
+      }
+      byAlias.set(e.alias.toLowerCase(), {
+        name: e.alias,
+        host: normalizeHost(host),
+        user: e.user,
+        pass: e.pass,
+        readOnly,
+        timeoutMs,
+      });
+    }
+    return [...byAlias.values()];
+  };
+
+  return {
+    load(): DeviceProfile[] {
+      const snapshot = readDeviceSecretDir(dir);
+      if (cache && cache.snapshot.stampMs === snapshot.stampMs && cache.snapshot.entries.every((e, i) => snapshot.entries[i]?.mtimeMs === e.mtimeMs && snapshot.entries[i]?.file === e.file)) {
+        return cache.profiles;
+      }
+      const profiles = build(snapshot);
+      cache = { snapshot, profiles };
+      return profiles;
+    },
+    describe(): string {
+      const s = cache?.snapshot;
+      if (!s) return `secret dir ${hasDirOverride ? dir : `${dir} (default)`}: not read yet`;
+      return s.entries.length
+        ? `secret dir ${dir}: ${s.entries.length} device file(s) [${s.entries.map((e) => e.alias).join(', ')}] (values hidden)`
+        : `secret dir ${dir}: empty${hasDirOverride ? '' : ' (set HIKDEVICE_SECRET_DIR to point elsewhere)'}`;
+    },
+  };
 }

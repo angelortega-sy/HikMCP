@@ -1,12 +1,19 @@
-import { createHash } from 'node:crypto';
-import { describe, expect, it, vi } from 'vitest';
+import { createHash, randomUUID } from 'node:crypto';
+import { mkdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  createDeviceProfileLoader,
   digestResponse,
   HcError,
   isapiGet,
   parseDigestChallenge,
+  parseIsapiBody,
   readDeviceProfiles,
+  readDeviceSecretDir,
   resolveDeviceProfile,
+  xmlToObject,
   type DeviceConfig,
 } from '../src/index.js';
 
@@ -188,14 +195,14 @@ describe('isapiGet: error mapping', () => {
     expect((err as HcError).code).toBe('NETWORK');
   });
 
-  it('maps a non-JSON body to BAD_JSON', async () => {
+  it('maps an unparseable body to BAD_BODY', async () => {
     const fetchFn = vi.fn(async (_url: string, init: RequestInit) => {
       const headers = init.headers as Record<string, string>;
       if (!headers.Authorization) return new Response(null, { status: 401, headers: { 'www-authenticate': 'Digest realm="r1", qop="auth", nonce="n1"' } });
       return new Response('<html>nope</html>', { status: 200, headers: { 'content-type': 'text/html' } });
     });
     const err = await isapiGet(cfg, '/System/deviceInfo', fetchFn).catch((e) => e as HcError);
-    expect((err as HcError).code).toBe('BAD_JSON');
+    expect((err as HcError).code).toBe('BAD_BODY');
   });
 
   it('returns null for an empty 200 body (common on PUT actions)', async () => {
@@ -277,5 +284,239 @@ describe('resolveDeviceProfile', () => {
     const err = await caught(() => resolveDeviceProfile(profiles, 'nope'));
     expect(err.code).toBe('CONFIG');
     expect(err.message).toContain('default');
+  });
+});
+
+describe('readDeviceSecretDir (one credential file per device)', () => {
+  const dir = join(tmpdir(), `hikmcp-sec-${randomUUID()}`);
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+  const seed = (files: Record<string, string>) => {
+    mkdirSync(dir, { recursive: true });
+    for (const [name, body] of Object.entries(files)) writeFileSync(join(dir, name), body, 'utf8');
+  };
+
+  it('turns one file per device into profiles, alias from the filename', () => {
+    seed({ 'lab.env': 'HIKDEVICE_USER=root\nHIKDEVICE_PASS=labpass', 'sucursal.env': 'HIKDEVICE_USER=admin\nHIKDEVICE_PASS=otro' });
+    const { entries } = readDeviceSecretDir(dir);
+    expect(entries.map((e) => e.alias)).toEqual(['lab', 'sucursal']);
+    expect(entries[0]).toMatchObject({ user: 'root', pass: 'labpass' });
+    expect(entries[0].file).toBe(join(dir, 'lab.env'));
+  });
+
+  it('accepts the short USER/PASS names too', () => {
+    seed({ 'nvr.env': 'USER=admin\nPASS=secret' });
+    const { entries } = readDeviceSecretDir(dir);
+    expect(entries[0]).toMatchObject({ alias: 'nvr', user: 'admin', pass: 'secret' });
+  });
+
+  it('returns an empty list when the directory does not exist', () => {
+    expect(readDeviceSecretDir(join(dir, 'nope')).entries).toEqual([]);
+  });
+
+  it('names the offending file but never its values when USER/PASS are missing', async () => {
+    seed({ 'roto.env': 'HIKDEVICE_USER=admin' });
+    const err = await caught(() => readDeviceSecretDir(dir));
+    expect(err.code).toBe('CONFIG');
+    expect(err.message).toContain('roto.env');
+    expect(err.message).not.toContain('admin');
+  });
+});
+
+describe('createDeviceProfileLoader (per-device blast radius + hot reload)', () => {
+  const dir = join(tmpdir(), `hikmcp-load-${randomUUID()}`);
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+  it('loads a self-contained device file without touching the root env', () => {
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'lab.env'), 'HIKDEVICE_HOST=http://10.0.0.9:8000/\nHIKDEVICE_USER=root\nHIKDEVICE_PASS=p1', 'utf8');
+    const profiles = createDeviceProfileLoader({ HIKDEVICE_SECRET_DIR: dir }, dir).load();
+    expect(profiles).toHaveLength(1);
+    // normalizeHost drops the scheme and path but keeps an explicit port.
+    expect(profiles[0]).toMatchObject({ name: 'lab', host: '10.0.0.9:8000', user: 'root', pass: 'p1' });
+  });
+
+  it('keeps each device in its own file, so one leak is one device, not the fleet', () => {
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'lab.env'), 'HIKDEVICE_HOST=10.0.0.1\nHIKDEVICE_USER=u\nHIKDEVICE_PASS=p1', 'utf8');
+    writeFileSync(join(dir, 'store.env'), 'HIKDEVICE_HOST=10.0.0.2\nHIKDEVICE_USER=u\nHIKDEVICE_PASS=p2', 'utf8');
+    const profiles = createDeviceProfileLoader({ HIKDEVICE_SECRET_DIR: dir }, dir).load();
+    expect(profiles.map((p) => `${p.name}@${p.host}`)).toEqual(['lab@10.0.0.1', 'store@10.0.0.2']);
+  });
+
+  it('falls back to the root env for the host when the file only carries credentials', () => {
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'lab.env'), 'HIKDEVICE_USER=u\nHIKDEVICE_PASS=p', 'utf8');
+    const env = { HIKDEVICE_SECRET_DIR: dir, HIKDEVICE_PROFILE_LAB_HOST: '172.16.0.5' };
+    expect(createDeviceProfileLoader(env, dir).load()[0].host).toBe('172.16.0.5');
+  });
+
+  it('explains a device file that has no host anywhere', async () => {
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'lab.env'), 'HIKDEVICE_USER=u\nHIKDEVICE_PASS=p', 'utf8');
+    const err = await caught(() => createDeviceProfileLoader({ HIKDEVICE_SECRET_DIR: dir }, dir).load());
+    expect(err.code).toBe('CONFIG');
+    expect(err.message).toContain('HIKDEVICE_HOST');
+  });
+
+  it('secret-dir profiles win over env profiles of the same alias (rotation)', () => {
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'lab.env'), 'HIKDEVICE_HOST=10.0.0.1\nHIKDEVICE_USER=rotated\nHIKDEVICE_PASS=new', 'utf8');
+    const env = {
+      HIKDEVICE_SECRET_DIR: dir,
+      HIKDEVICE_PROFILES: 'lab',
+      HIKDEVICE_PROFILE_LAB_HOST: '10.0.0.99',
+      HIKDEVICE_PROFILE_LAB_USER: 'old',
+      HIKDEVICE_PROFILE_LAB_PASS: 'old',
+    };
+    const p = createDeviceProfileLoader(env, dir).load().find((x) => x.name === 'lab')!;
+    expect(p).toMatchObject({ host: '10.0.0.1', user: 'rotated', pass: 'new' });
+  });
+
+  it('picks up an edited password on the next call, with no restart', async () => {
+    mkdirSync(dir, { recursive: true });
+    const file = join(dir, 'lab.env');
+    writeFileSync(file, 'HIKDEVICE_HOST=10.0.0.1\nHIKDEVICE_USER=u\nHIKDEVICE_PASS=old', 'utf8');
+    const loader = createDeviceProfileLoader({ HIKDEVICE_SECRET_DIR: dir }, dir);
+    expect(loader.load()[0].pass).toBe('old');
+    writeFileSync(file, 'HIKDEVICE_HOST=10.0.0.1\nHIKDEVICE_USER=u\nHIKDEVICE_PASS=new', 'utf8');
+    // Windows/filesystems with coarse timestamps: push the mtime forward so the
+    // change is unambiguous.
+    const future = new Date(Date.now() + 5000);
+    utimesSync(file, future, future);
+    expect(loader.load()[0].pass).toBe('new');
+  });
+
+  it('notices a device added to the directory without a restart', () => {
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'lab.env'), 'HIKDEVICE_HOST=10.0.0.1\nHIKDEVICE_USER=u\nHIKDEVICE_PASS=p', 'utf8');
+    const loader = createDeviceProfileLoader({ HIKDEVICE_SECRET_DIR: dir }, dir);
+    expect(loader.load()).toHaveLength(1);
+    writeFileSync(join(dir, 'store.env'), 'HIKDEVICE_HOST=10.0.0.2\nHIKDEVICE_USER=u\nHIKDEVICE_PASS=p', 'utf8');
+    const future = new Date(Date.now() + 5000);
+    utimesSync(dir, future, future);
+    expect(loader.load().map((p) => p.name).sort()).toEqual(['lab', 'store']);
+  });
+
+  it('propagates HIKDEVICE_READONLY and the timeout to every profile', () => {
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'lab.env'), 'HIKDEVICE_HOST=10.0.0.1\nHIKDEVICE_USER=u\nHIKDEVICE_PASS=p', 'utf8');
+    const profiles = createDeviceProfileLoader({ HIKDEVICE_SECRET_DIR: dir, HIKDEVICE_READONLY: '1', HIKDEVICE_TIMEOUT_MS: '45000' }, dir).load();
+    expect(profiles[0]).toMatchObject({ readOnly: true, timeoutMs: 45000 });
+  });
+
+  it('describe() lists aliases and never leaks a password', () => {
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'lab.env'), 'HIKDEVICE_HOST=10.0.0.1\nHIKDEVICE_USER=u\nHIKDEVICE_PASS=supersecret', 'utf8');
+    const loader = createDeviceProfileLoader({ HIKDEVICE_SECRET_DIR: dir }, dir);
+    loader.load();
+    const text = loader.describe();
+    expect(text).toContain('lab');
+    expect(text).toContain('values hidden');
+    expect(text).not.toContain('supersecret');
+  });
+
+  it('still surfaces the env-only CONFIG error when there are no device files', async () => {
+    const err = await caught(() => createDeviceProfileLoader({ HIKDEVICE_SECRET_DIR: dir }, dir).load());
+    expect(err.code).toBe('CONFIG');
+    expect(err.message).toContain('HIKDEVICE_HOST');
+  });
+});
+
+// ISAPI answers XML even when we ask for JSON (verified live on V4.90.310,
+// content-type: application/xml). These tests pin the parser down.
+describe('xmlToObject / parseIsapiBody', () => {
+  it('parses flat leaf elements', () => {
+    expect(xmlToObject('<DeviceInfo><model>DS-7616</model><macAddress>04:ee</macAddress></DeviceInfo>'))
+      .toEqual({ model: 'DS-7616', macAddress: '04:ee' });
+  });
+
+  it('parses nested containers', () => {
+    expect(xmlToObject('<R><Storage><total>8</total><free>3</free></Storage></R>'))
+      .toEqual({ Storage: { total: 8, free: 3 } });
+  });
+
+  it('collects repeated siblings into an array instead of overwriting', () => {
+    // /Storage/checks and /ContentMgmt channels return repeated elements; losing
+    // them silently would hide whole disks.
+    const out = xmlToObject('<R><disk><id>1</id></disk><disk><id>2</id></disk><disk><id>3</id></disk></R>');
+    expect(Array.isArray(out.disk)).toBe(true);
+    expect(out.disk).toEqual([{ id: 1 }, { id: 2 }, { id: 3 }]);
+  });
+
+  it('leaves a single occurrence of a repeated tag as an object', () => {
+    // Deliberate: always-array would make `out.disk.id` fail when a device has
+    // exactly one disk. Consumers handle both shapes.
+    expect(xmlToObject('<R><disk><id>1</id></disk></R>')).toEqual({ disk: { id: 1 } });
+  });
+
+  it('keeps leading zeros in identifier-like values', () => {
+    // A serial such as 004123 must not silently become 4123.
+    expect(xmlToObject('<D><serialNumber>004123</serialNumber></D>')).toEqual({ serialNumber: '004123' });
+  });
+
+  it('converts unambiguous numbers to numbers', () => {
+    expect(xmlToObject('<D><telecontrolID>255</telecontrolID><port>554</port></D>'))
+      .toEqual({ telecontrolID: 255, port: 554 });
+  });
+
+  it('keeps negatives and decimals as numbers', () => {
+    expect(xmlToObject('<D><offset>-90.5</offset></D>')).toEqual({ offset: -90.5 });
+  });
+
+  it('unwraps CDATA', () => {
+    expect(xmlToObject('<D><name><![CDATA[Camara & #1]]></name></D>')).toEqual({ name: 'Camara & #1' });
+  });
+
+  it('handles self-closing elements as empty', () => {
+    expect(xmlToObject('<D><status/></D>')).toEqual({ status: '' });
+  });
+
+  it('skips the XML declaration, comments and attributes', () => {
+    const xml = '<?xml version="1.0" encoding="UTF-8"?>\n<!-- generated -->\n<D><a b="1" c="2">5</a></D>';
+    expect(xmlToObject(xml)).toEqual({ a: 5 });
+  });
+
+  it('decodes the standard entities', () => {
+    expect(xmlToObject('<D><n>a &amp; b &lt;c&gt;</n></D>')).toEqual({ n: 'a & b <c>' });
+  });
+
+  it('ignores trailing whitespace-only lines', () => {
+    expect(xmlToObject('<D>\n  <a>1</a>\n\n</D>')).toEqual({ a: 1 });
+  });
+
+  it('rejects a document whose root is a bare value', async () => {
+    // `<ok/>` is valid XML but carries no structure: refuse rather than hand the
+    // agent a meaningless {}.
+    const err = await caught(async () => xmlToObject('<ok/>'));
+    expect(err.code).toBe('BAD_BODY');
+  });
+
+  it('rejects non-XML garbage', async () => {
+    const err = await caught(async () => xmlToObject('<html><body>502 Bad Gateway</body>'));
+    expect(err.code).toBe('BAD_BODY');
+  });
+
+  it('rejects an unterminated element', async () => {
+    const err = await caught(async () => xmlToObject('<D><a>1</b></D>'));
+    expect(err.code).toBe('BAD_BODY');
+  });
+
+  it('parseIsapiBody routes JSON payloads untouched', () => {
+    expect(parseIsapiBody('{"code":"0","data":1}', 'test')).toEqual({ code: '0', data: 1 });
+  });
+
+  it('parseIsapiBody routes XML payloads through the parser', () => {
+    expect(parseIsapiBody('<D><a>1</a></D>', 'test')).toEqual({ a: 1 });
+  });
+
+  it('parseIsapiBody returns null for an empty body', () => {
+    expect(parseIsapiBody('   ', 'test')).toBeNull();
+  });
+
+  it('parseIsapiBody names the failing path in the error', async () => {
+    const err = await caught(async () => parseIsapiBody('not xml at all', '/System/deviceInfo'));
+    expect(err.code).toBe('BAD_BODY');
+    expect(err.message).toContain('/System/deviceInfo');
   });
 });

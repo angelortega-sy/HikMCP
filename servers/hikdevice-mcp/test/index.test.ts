@@ -21,14 +21,14 @@ afterEach(() => {
 });
 
 describe('TOOL_DEFS gate', () => {
-  it('exposes exactly the 6 hd_* tools', () => {
-    expect(TOOL_DEFS.map((t) => t.name)).toHaveLength(6);
+  it('exposes exactly the 7 hd_* tools', () => {
+    expect(TOOL_DEFS.map((t) => t.name)).toHaveLength(7);
   });
 
   it('lists the same tool names an integrator would expect', () => {
     expect(TOOL_DEFS.map((t) => t.name)).toEqual([
       'hd_device_info', 'hd_system_info', 'hd_storage_checks',
-      'hd_input_channels', 'hd_network_interfaces', 'hd_reboot',
+      'hd_input_channels', 'hd_channel_status', 'hd_network_interfaces', 'hd_reboot',
     ]);
   });
 
@@ -51,12 +51,12 @@ describe('readonly enforcement', () => {
   it('hides hd_reboot when the device config is readonly', () => {
     expect(visibleTools({ ...cfg, readOnly: true })).toEqual([
       'hd_device_info', 'hd_system_info', 'hd_storage_checks',
-      'hd_input_channels', 'hd_network_interfaces',
+      'hd_input_channels', 'hd_channel_status', 'hd_network_interfaces',
     ]);
   });
 
   it('shows hd_reboot when not readonly', () => {
-    expect(visibleTools(cfg)).toHaveLength(6);
+    expect(visibleTools(cfg)).toHaveLength(7);
   });
 
   it('refuses to run hd_reboot in readonly mode even if called directly', async () => {
@@ -84,6 +84,12 @@ describe('read tools hit the right ISAPI path', () => {
     expect(lastGet()![1]).toBe('/ContentMgmt/InputProxy/channels');
   });
 
+  it('hd_channel_status -> /ContentMgmt/InputProxy/channels/status', async () => {
+    // `online` only exists on the /status resource, not on /channels.
+    await runTool('hd_channel_status', {}, cfg);
+    expect(lastGet()![1]).toBe('/ContentMgmt/InputProxy/channels/status');
+  });
+
   it('hd_network_interfaces -> /System/Network/interfaces', async () => {
     await runTool('hd_network_interfaces', {}, cfg);
     expect(lastGet()![1]).toBe('/System/Network/interfaces');
@@ -92,6 +98,43 @@ describe('read tools hit the right ISAPI path', () => {
   it('returns whatever the device said, without reshaping it', async () => {
     vi.mocked(isapiGet).mockResolvedValue({ deviceName: 'NVR', deviceID: 'x' });
     await expect(runTool('hd_device_info', {}, cfg)).resolves.toEqual({ deviceName: 'NVR', deviceID: 'x' });
+  });
+});
+
+// Verified live on the operator's NVR (V4.90.310, admin account): both paths
+// answer 403, which broke the tools. Documented as limitation 3.4.
+describe('permission-gated endpoints', () => {
+  const forbidden = () => Object.assign(new Error('Device denied this operation (HTTP 403).'), { code: 'FORBIDDEN' });
+
+  it('hd_storage_checks explains that disk space is not readable', async () => {
+    vi.mocked(isapiGet).mockRejectedValue(forbidden());
+    const err = await runTool('hd_storage_checks', {}, cfg).catch((e) => e as Error);
+    expect((err as Error).message).toContain('403');
+    // Must not silently look like "there are no disks".
+    expect((err as Error).message).toContain('NOT readable');
+  });
+
+  it('hd_storage_checks rethrows non-permission errors untouched', async () => {
+    vi.mocked(isapiGet).mockRejectedValue(Object.assign(new Error('boom'), { code: 'NETWORK' }));
+    const err = await runTool('hd_storage_checks', {}, cfg).catch((e) => e as Error);
+    expect((err as Error).message).toBe('boom');
+  });
+
+  it('hd_system_info falls back to other endpoints when SystemInfo is 403', async () => {
+    vi.mocked(isapiGet).mockImplementation(async (_c: DeviceConfig, path: string) => {
+      if (path === '/System/SystemInfo') throw forbidden();
+      if (path === '/System/time') throw forbidden();
+      return { deviceName: 'NVR', model: 'DS-7616' };
+    });
+    const out = await runTool('hd_system_info', {}, cfg) as { _fallback: string; deviceInfo: unknown };
+    expect(out._fallback).toContain('403');
+    expect(out.deviceInfo).toEqual({ deviceName: 'NVR', model: 'DS-7616' });
+  });
+
+  it('hd_system_info still returns the direct payload when SystemInfo works', async () => {
+    vi.mocked(isapiGet).mockResolvedValue({ deviceName: 'NVR', memoryUsage: 30 });
+    const out = await runTool('hd_system_info', {}, cfg);
+    expect(out).toEqual({ deviceName: 'NVR', memoryUsage: 30 });
   });
 });
 
