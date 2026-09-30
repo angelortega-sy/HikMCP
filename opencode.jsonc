@@ -3,6 +3,12 @@
   "mcp": {
     // Gateway on-prem lento (>10s por respuesta): margen de arranque.
     "timeout": { "startup": 60000 },
+    // Si un server MCP se cae, OpenCode lo marca "Connection closed" y NO lo
+    // reconecta solo. La causa mas frecuente es un rebuild de dist/ mientras la
+    // sesion esta viva: los procesos quedan apuntando a un binario reescrito.
+    // Por eso, tras cualquier build, hay que REINICIAR OpenCode, no solo esperar.
+    // Antes de culpar al cliente, `pnpm verify-registration` responde en 30 s si
+    // el problema es mio (tool declarada y no registrada) o suyo (sesion vieja).
     "servers": {
       "hikcentral": {
         "type": "local",
