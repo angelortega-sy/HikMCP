@@ -2,6 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
 import { HcError, normalizeHost } from './hcClient.js';
+import { describeError } from './know/errors.js';
 
 // ISAPI is the native REST API every Hikvision device speaks (NVR, camera, ACS,
 // display). It is NOT the HikCentral "artemis" gateway: different auth (HTTP
@@ -155,7 +156,7 @@ export async function isapiRequest(
     // administrator chasing a password that was perfectly fine. State what is
     // actually known (403, and therefore not a credential problem), then list
     // the candidates without picking one.
-    throw new HcError('FORBIDDEN', `Device refused this operation (HTTP 403) on ${method} ${uri}. The credentials were accepted, otherwise this would have been a 401, so do not go looking at the password. The device did not say why: the account may be below Administrator, this firmware or its configuration may not expose this endpoint, or the feature may be disabled on this model. Check the account level first, then whether the capability exists at all.`);
+    throw new HcError('FORBIDDEN', `Device refused this operation (HTTP 403) on ${method} ${uri}. The credentials were accepted, otherwise this would have been a 401, so do not go looking at the password. The device did not say why: the account may be below Administrator, this firmware or its configuration may not expose this endpoint, or the feature may be disabled on this model. Check the account level first, then whether the capability exists at all. Know: ${describeError('isapi', '403')}`);
   }
   if (!res.ok) throw new HcError(`HTTP_${res.status}`, `Device HTTP ${res.status} on ${method} ${uri}`);
   const text = await res.text();

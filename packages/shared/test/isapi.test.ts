@@ -183,6 +183,8 @@ describe('isapiGet: error mapping', () => {
     // It still has to be actionable, not just a shrug.
     expect((err as HcError).message).toMatch(/Administrator/);
     expect((err as HcError).message).toMatch(/firmware/);
+    // know/ pilot: the raw 403 keeps its meaning from the table.
+    expect((err as HcError).message).toMatch(/Know: 403:/);
   });
 
   it('refuses qop=auth-int rather than sending a wrong response hash', async () => {

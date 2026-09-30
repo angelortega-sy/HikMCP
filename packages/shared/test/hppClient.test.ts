@@ -8,6 +8,7 @@ const ok = (data: unknown) => new Response(JSON.stringify({ errorCode: '0', mess
 });
 const err = (errorCode: string, message: string) => new Response(
   JSON.stringify({ errorCode, message, data: null }), { status: 200, headers: { 'content-type': 'application/json' } });
+const http404 = () => new Response('not found', { status: 404 });
 
 const cfg = { appKey: 'ak', secretKey: 'sk' };
 // Base time: 2026-01-01T00:00:00Z
@@ -125,6 +126,12 @@ describe('createHppClient auth', () => {
     await expect(c.hppPost('/v1/site/search')).rejects.toMatchObject({ code: 'LAP400001' });
   });
 
+  it('appends know/ meaning next to the raw HPP errorCode', async () => {
+    const fetchFn = vi.fn().mockResolvedValue(err('LAP006009', 'no permission'));
+    const c = createHppClient(cfg, fetchFn, () => BASE);
+    await expect(c.hppPost('/v1/site/search')).rejects.toThrow(/Know: LAP006009:/);
+  });
+
   it('never leaks the secretKey or a bearer token into the error message', async () => {
     const fetchFn = vi.fn().mockResolvedValue(err('LAP500002', 'Token is Empty'));
     const c = createHppClient(cfg, fetchFn, () => BASE);
@@ -142,6 +149,17 @@ describe('hppPost error mapping', () => {
       .mockResolvedValueOnce(new Response('nope', { status: 502 }));
     const c = createHppClient(cfg, fetchFn, () => BASE);
     await expect(c.hppPost('/v1/a')).rejects.toMatchObject({ code: 'HTTP_502' });
+  });
+
+  it('appends know/ meaning to raw HTTP errors too, not just LAP envelopes', async () => {
+    // Live 2026-10-01: a nonexistent serial answers HTTP 404 with no
+    // envelope, and the message went out bare. parseEnvelope is the
+    // choke point, so this covers every path at once.
+    const fetchFn = vi.fn()
+      .mockResolvedValueOnce(ok({ accessToken: 't', expireTime: BASE + 7 * 86400_000, areaDomain: 'https://d.hik-partner.com' }))
+      .mockResolvedValueOnce(http404());
+    const c = createHppClient(cfg, fetchFn, () => BASE);
+    await expect(c.hppPost('/v1/device/info')).rejects.toThrow(/Know: HTTP_404:/);
   });
 
   it('maps unparseable body to BAD_JSON', async () => {

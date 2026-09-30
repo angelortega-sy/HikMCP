@@ -19,6 +19,10 @@ Versiones: un solo número para todo el monorepo.
   `token_valid_ms` y `redact()` tapa cualquier clave con ese substring. Ahora
   devuelve `validity_ms` + `validity_days` (visibles) y la descripción ya no
   promete "cuenta": `/v1/token/get` no devuelve usuario.
+- El 404 HTTP de HPP salía sin sufijo `Know:`: venía de `parseEnvelope`, no
+  del envelope con `errorCode`. Cableado ahí + entrada `HTTP_404` (serial
+  inexistente = serial mal copiado o equipo no vinculado). Probado en vivo
+  2026-10-01.
 
 ### Añadido
 

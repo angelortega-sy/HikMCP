@@ -1,3 +1,5 @@
+import { describeError } from './know/errors.js';
+
 export const HPP_GATEWAY_PREFIX = '/api/hpcgw';
 export const HPP_TOKEN_HOST = 'https://api.hik-partner.com';
 export const HPP_REFRESH_MARGIN_MS = 24 * 60 * 60 * 1000;
@@ -31,7 +33,7 @@ type FetchFn = (url: string, init: RequestInit) => Promise<Response>;
 interface HppEnvelope { errorCode?: string; message?: string; data?: unknown }
 
 async function parseEnvelope(res: Response, path: string): Promise<HppEnvelope> {
-  if (!res.ok) throw new HppError(`HTTP_${res.status}`, `HPP HTTP ${res.status} on ${path}`);
+  if (!res.ok) throw new HppError(`HTTP_${res.status}`, `HPP HTTP ${res.status} on ${path} Know: ${describeError('hpp', `HTTP_${res.status}`)}`);
   try {
     return await res.json() as HppEnvelope;
   } catch {
@@ -62,7 +64,7 @@ export function createHppClient(cfg: HppConfig, fetchFn: FetchFn = fetch, now: (
     }
     const env = await parseEnvelope(res, '/v1/token/get');
     if (env.errorCode !== '0') {
-      throw new HppError(String(env.errorCode ?? 'UNKNOWN'), `HPP token/get ${env.errorCode}: ${env.message}`);
+      throw new HppError(String(env.errorCode ?? 'UNKNOWN'), `HPP token/get ${env.errorCode}: ${env.message} Know: ${describeError('hpp', env.errorCode ?? 'UNKNOWN')}`);
     }
     const d = env.data as { accessToken?: string; areaDomain?: string; expireTime?: number | string } | null;
     if (!d?.accessToken || !d.areaDomain) throw new HppError('AUTH', 'HPP token/get returned no accessToken/areaDomain');
@@ -109,7 +111,7 @@ export function createHppClient(cfg: HppConfig, fetchFn: FetchFn = fetch, now: (
       const hint = /LAP500002|token|auth|expire/i.test(`${env.errorCode} ${env.message}`)
         ? ' Hint: el token HPP caduca a los 7 dias; revisar HPP_APP_KEY/HPP_APP_SECRET.'
         : '';
-      throw new HppError(String(env.errorCode ?? 'UNKNOWN'), `HPP ${env.errorCode}: ${env.message}.${hint}`);
+      throw new HppError(String(env.errorCode ?? 'UNKNOWN'), `HPP ${env.errorCode}: ${env.message}.${hint} Know: ${describeError('hpp', env.errorCode ?? 'UNKNOWN')}`);
     }
     return env.data;
   }
