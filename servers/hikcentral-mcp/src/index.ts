@@ -4,7 +4,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
 import { loadEnvFile, readProfiles, redact } from '@hikmcp/shared';
-import { TOOL_DEFS, formatSnapshot, runTool, visibleTools } from './tools.js';
+import { TOOL_DEFS, formatSnapshot, runTool, siteHealthBody, visibleTools } from './tools.js';
 
 // MCP clients spawn us with their own environment, which usually lacks operator
 // secrets. Fall back to a .env file; real process env always wins.
@@ -41,6 +41,13 @@ const visible = new Set(visibleTools(cfg));
 if (visible.has('hc_version')) wrap('hc_version', { ...gw });
 if (visible.has('hc_device_list')) wrap('hc_device_list', { pageNo: z.number().int().min(1).default(1), pageSize: z.number().int().min(1).max(500).default(100), ...gw });
 if (visible.has('hc_camera_list')) wrap('hc_camera_list', { pageNo: z.number().int().min(1).default(1), pageSize: z.number().int().min(1).max(500).default(100), ...gw });
+// The composed health answer. Start here when something looks wrong: it
+// correlates the platform, the recorders and the cameras in one call and names
+// the endpoint it could not read instead of pretending the site is fine.
+if (visible.has('hc_site_health')) wrap('hc_site_health', { ...siteHealthBody.shape, ...gw });
+// The composed health answer. Start here when something looks wrong: it
+// correlates the platform, the recorders and the cameras in one call and names
+// the endpoint it could not read instead of pretending the site is fine.
 if (visible.has('hc_preview_urls')) wrap('hc_preview_urls', { cameraIds: z.array(z.string()).min(1).max(500), protocol: z.enum(['rtsp', 'websocket', 'hls', 'rtmp']).default('rtsp'), streamType: z.union([z.literal(0), z.literal(1)]).default(0), transmode: z.union([z.literal(0), z.literal(1)]).default(1), ...gw });
 if (visible.has('hc_view_camera')) wrap('hc_view_camera', { cameraId: z.string().min(1), protocol: z.enum(['rtsp', 'websocket', 'hls', 'rtmp']).default('hls'), streamType: z.union([z.literal(0), z.literal(1)]).default(0), transmode: z.union([z.literal(0), z.literal(1)]).default(1), open: z.boolean().default(false), confirmed: z.boolean().default(false), ...gw });
 if (visible.has('hc_preset_list')) wrap('hc_preset_list', { cameraId: z.string(), ...gw });

@@ -33,6 +33,55 @@ describe('tool gate', () => {
       'hc_event_unsubscribe',
     ]);
   });
+  it('registers every tool, so a tool cannot exist without being reachable', async () => {
+    // Regression gate, 2026-09-30: hc_site_health lived in TOOL_DEFS, in the
+    // runTool switch, in the tests and in the docs, but its registration line
+    // was never added to index.ts. Every gate above passed (the name list was
+    // correct) while the server exposed 24 of 25 tools, so no client could call
+    // it. The gap these tests had was checking the *list*, never the *server*.
+    // This spawns the real server over stdio and asks it what it serves.
+    const { execFile } = await import('node:child_process');
+    const { promisify } = await import('node:util');
+    const { mkdtemp, readFile, writeFile, rm } = await import('node:fs/promises');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    const run = promisify(execFile);
+
+    // A throwaway env file with a syntactically valid gateway, so the server
+    // boots far enough to answer tools/list without touching the real one.
+    const dir = await mkdtemp(join(tmpdir(), 'hcmcp-gate-'));
+    const envFile = join(dir, '.env');
+    await writeFile(
+      envFile,
+      ['HIKCENTRAL_HOST=127.0.0.1', 'HIKCENTRAL_APPKEY=k', 'HIKCENTRAL_APPSECRET=s', 'HIKCENTRAL_READONLY=0'].join('\n'),
+    );
+    const entry = new URL('../dist/index.js', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1');
+    const script = [
+      "const { spawn } = require('node:child_process');",
+      `const c = spawn(process.execPath, [${JSON.stringify(entry)}], { env: { ...process.env, HIKCENTRAL_ENV_FILE: ${JSON.stringify(envFile)} }, stdio: ['pipe','pipe','pipe'] });`,
+      'let buf = "";',
+      'c.stdout.on("data", async (d) => {',
+      '  buf += d;',
+      '  for (const line of buf.split("\\n").slice(0, -1)) {',
+      '    const m = line.trim(); if (!m) continue;',
+      '    const msg = JSON.parse(m);',
+      '    if (msg.id === 1) { c.stdin.write(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) + "\\n"); c.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list" }) + "\\n"); }',
+      '    if (msg.id === 2) { console.log(JSON.stringify(msg.result.tools.map((t) => t.name))); c.kill(); process.exit(0); }',
+      '  }',
+      '  buf = buf.slice(buf.lastIndexOf("\\n") + 1);',
+      '});',
+      'c.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "gate", version: "0" } } }) + "\\n");',
+      'setTimeout(() => { c.kill(); process.exit(3); }, 20000);',
+    ].join('\n');
+
+    try {
+      const { stdout } = await run(process.execPath, ['-e', script], { timeout: 25000 });
+      const served = JSON.parse(stdout.trim().split('\n').pop() as string) as string[];
+      expect([...served].sort()).toEqual(TOOL_DEFS.map((t) => t.name).sort());
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
   it('flags write tools (name heuristic cross-check; *_list/*_search/*_urls/*_status never write)', () => {
     const heuristic = TOOL_DEFS.filter((t) => !/(_list|_search|_urls|_status)$/.test(t.name) && /(control|trigger|download|subscribe)/.test(t.name)).map((t) => t.name);
     expect([...WRITE_TOOL_NAMES].sort()).toEqual([...heuristic].sort());

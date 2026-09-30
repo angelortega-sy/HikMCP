@@ -157,3 +157,22 @@ conserva: el del dispositivo manda, la traducción se suma.
 `hd_site_health` ve el disco, el SMART y la causa de cada caída. Es el mismo
 equipo físico y las respuestas se corroboran: el gateway dice *cuántas* cámaras
 caen, ISAPI dice *por qué* y cuánto disco queda.
+
+## Si una tool no aparece en tu cliente
+
+Si tu cliente MCP no lista una tool que este README documenta, casi siempre es
+lo que pasó con `hc_site_health`: la tool existía en el código, en los tests y
+en los docs, pero **no estaba registrada** en `index.ts`, así que ningún
+cliente podía llamarla. Todos los tests pasaban porque verificaban la lista de
+nombres, no lo que el server realmente servía.
+
+Cómo diagnosticarlo en 30 segundos:
+
+```bash
+node scripts/verify-registration.mjs      # imprime lo que sirve cada server
+```
+
+Debe decir `25 hikcentral`, `14 hikdevice`, `8 hikpartnerpro`. Si un número no
+cuadra con el catálogo de tools del README, falta una línea
+`if (visible.has('x')) wrap('x', {...})` en `src/index.ts`. Hay un test que
+comprueba exactamente esto en ambos servers.
