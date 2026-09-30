@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
-import { createHppClient, HPP_TOKEN_HOST } from '@hikmcp/shared';
+import { createHppClient, HPP_TOKEN_HOST, redact } from '@hikmcp/shared';
 import { runTool } from '../src/tools.js';
 import { CAMERA_LIST_DATA, DEVICE_INFO_DATA, DEVICE_LIST_DATA, SITE_SEARCH_DATA, TOKEN_DATA } from './fixtures.js';
 
@@ -38,8 +38,20 @@ describe('hpp_whoami', () => {
     await d.client.hppPost('/v1/site/search', { pageNo: 1, pageSize: 1 });
     const out = await runTool('hpp_whoami', {}, d) as Record<string, unknown>;
     expect(out.areaDomain).toBe(TOKEN_DATA.areaDomain);
-    expect(out.token_valid_ms).toBeGreaterThan(0);
+    expect(out.validity_ms).toBeGreaterThan(0);
+    expect(out.validity_days).toBeGreaterThan(0);
     expect(JSON.stringify(out)).not.toContain(TOKEN_DATA.accessToken);
+  });
+  it('keeps validity visible through redact (no token substring in keys)', async () => {
+    // Regression 2026-10-01: the field was `token_valid_ms`, and redact()
+    // masks any key containing 'token', so the agent saw *** and could not
+    // tell how many days the token had left.
+    const d = deps(byPath({ '/v1/site/search': SITE_SEARCH_DATA }));
+    await d.client.hppPost('/v1/site/search', { pageNo: 1, pageSize: 1 });
+    const out = await runTool('hpp_whoami', {}, d);
+    const served = JSON.stringify(redact(out));
+    expect(served).toContain('validity_ms');
+    expect(served).not.toContain('***');
   });
 });
 

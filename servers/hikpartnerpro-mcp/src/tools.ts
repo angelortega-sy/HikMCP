@@ -25,7 +25,12 @@ async function runInner(name: string, args: Record<string, unknown>, client: Hpp
       // ensureAuth, not currentAuth: this is the first tool anyone calls, so it
       // must be the one that goes and gets a token instead of complaining.
       const a = await client.ensureAuth();
-      return { areaDomain: a.areaDomain, token_valid_ms: Math.max(0, a.expireTime - Date.now()) };
+      // Key names matter: redact() masks ANY key containing 'token', so a
+      // `token_valid_ms` here would reach the agent as ***. A remaining
+      // validity is not a secret; `validity_*` keeps it visible. Days included
+      // because "6.8 days left" is what an operator asks, not millis.
+      const validityMs = Math.max(0, a.expireTime - Date.now());
+      return { areaDomain: a.areaDomain, validity_ms: validityMs, validity_days: Math.round(validityMs / 8640000) / 10 };
     }
     case 'hpp_site_list':
       return fetchPage(client, '/v1/site/search', { pageNo: args.pageNo ?? 1, pageSize: args.pageSize });

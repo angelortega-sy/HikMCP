@@ -75,7 +75,7 @@ pnpm --filter @hikmcp/hikpartnerpro-mcp build
 
 | Tool | Qué hace |
 | --- | --- |
-| `hpp_whoami` | `areaDomain` del token, validez restante, cuenta |
+| `hpp_whoami` | `areaDomain` del token, validez restante (`validity_ms` + `validity_days`) |
 | `hpp_site_list` | Sitios del partner, paginado (`total` / `returned` / `has_more`) |
 | `hpp_device_list` | Equipos, con filtro por `siteID` y `onlineOnly` |
 | `hpp_camera_list` | Canales de un grabador por `deviceSerial` (solo los suscritos) |

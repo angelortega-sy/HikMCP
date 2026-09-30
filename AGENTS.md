@@ -11,7 +11,7 @@ Monorepo pnpm: **3 servidores MCP independientes** + `packages/shared/` (auth, a
 **No unificar**: auth, red y blast-radius son distintos (on-prem vs cloud vs device). Cada server se instala solo si el cliente tiene esa tecnología; no dependen entre sí. Prefijos `hc_*` / `hpp_*` / `hd_*`.
 
 ## Comandos (verificados 2026-09-30, Node >=22.12, pnpm 10.34.6)
-- Gates raíz (orden): `pnpm lint` → `pnpm typecheck` → `pnpm test` (**380 tests**: shared 166, hikcentral 99, hikdevice 92, hpp 23). Central expone **25 tools** (19 read + 6 write); hikdevice **15 tools** (12 read + 3 write); hpp **8 tools** (solo lectura).
+- Gates raíz (orden): `pnpm lint` → `pnpm typecheck` → `pnpm test` (**381 tests**: shared 166, hikcentral 99, hikdevice 92, hpp 24). Central expone **25 tools** (19 read + 6 write); hikdevice **15 tools** (12 read + 3 write); hpp **8 tools** (solo lectura).
 - Foco por paquete: `pnpm --filter @hikmcp/shared exec vitest run test/<file>.test.ts` (igual para `@hikmcp/hikcentral-mcp`, `@hikmcp/hikpartnerpro-mcp`, `@hikmcp/hikdevice-mcp`).
 - Build server: `pnpm --filter @hikmcp/hikpartnerpro-mcp build` (emite `dist/index.js`, el `bin`).
 - `pnpm lint` = solo `scripts/check-no-secrets.mjs` (bloquea `.env`, `config.local.json`, `.pem`, `.key` trackeados). No hay eslint/prettier. CI: `.github/workflows/ci.yml` (build → lint → typecheck → test).
@@ -109,6 +109,7 @@ Monorepo pnpm: **3 servidores MCP independientes** + `packages/shared/` (auth, a
 ## Seguridad (videovigilancia — obligatoria)
 - Solo lectura por defecto. Escritura/acción (`ptz`, `door/doControl`, `download`, `triggerAlarm`) = confirmación explícita + `dry_run`. `HIKCENTRAL_READONLY=1` las desregistra (enforcement); `runTool` las rechaza aunque se llamen directo. Patrón extendido en Fase B a cada write nueva.
 - Secretos solo env (`HIKCENTRAL_*`, `HPP_*`); errores listan NOMBRES de vars, nunca valores. Nada en prompts/logs/snapshots. Redactar caras, matrículas, PII. Audit a archivo con `HIKCENTRAL_AUDIT_FILE` (append, redactado).
+- **Trampa de `redact()` (2026-10-01)**: tapa CUALQUIER clave que contenga `token`/`secret`/etc. como substring — `token_valid_ms` llegaba al agente como `***` y parecía que la API no daba la validez. Un número que no es secreto se nombra sin esas palabras (`validity_ms` + `validity_days`). Si una tool devuelve `***` donde esperabas un dato, mira el nombre del campo antes de culpar a la API.
 - TLS: `HIKCENTRAL_CA_FILE` + `NODE_EXTRA_CA_CERTS` al mismo PEM (Node lo lee solo al arrancar; el server hace fail-fast si falta el wiring). `NODE_TLS_REJECT_UNAUTHORIZED=0` prohibido fuera de laboratorio.
 - Video = solo URLs (RTSP/WebSocket/HLS); el MCP nunca hace streaming binario. Eventos del gateway = callback REST (`eventDest`, requiere que el host del MCP sea alcanzable). Eventos ISAPI = poll (Arming Mode), sin exposer nada.
 - `packages/shared/src/isapi.ts`: **cero dependencias** (Digest MD5 con `node:crypto`, parser XML propio). `isapiStream` es la única lectura larga: cualquier código nuevo que abra una conexión que el equipo no cierra necesita AbortController + presupuesto, o cuelga el cliente MCP (ver el bug de `hd_event_stream` arriba).

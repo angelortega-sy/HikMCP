@@ -38,7 +38,7 @@ const wrap = (name: string, shape: Record<string, z.ZodTypeAny>, description: st
 const paging = { pageNo: z.number().int().min(1).default(1), pageSize: z.number().int().min(1).max(500).default(50) };
 const deviceSerial = { deviceSerial: z.string().min(1) };
 
-wrap('hpp_whoami', {}, 'hpp_whoami (HikPartner Pro) — areaDomain del token, dias de validez restantes y cuenta. No toca datos de sitios.');
+wrap('hpp_whoami', {}, 'hpp_whoami (HikPartner Pro) — areaDomain del token y dias de validez restantes. No toca datos de sitios.');
 wrap('hpp_site_list', { ...paging }, 'hpp_site_list (HikPartner Pro) — lista de sitios (instalaciones) del partner. Devuelve { total, returned, has_more, rows }.');
 wrap('hpp_device_list', { ...paging, siteID: z.string().optional(), onlineOnly: z.boolean().default(false) }, 'hpp_device_list (HikPartner Pro) — equipos del partner, con filtro opcional por sitio y por estado online.');
 wrap('hpp_camera_list', { ...deviceSerial, pageNo: z.number().int().min(1).default(1), pageSize: z.number().int().min(1).max(500).default(50) }, 'hpp_camera_list (HikPartner Pro) — canales (camaras) de un grabador por deviceSerial. El endpoint devuelve solo los canales suscritos, no todos los del equipo.');

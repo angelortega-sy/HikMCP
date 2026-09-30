@@ -13,6 +13,13 @@ Versiones: un solo número para todo el monorepo.
   reiniciar el cliente. `pnpm verify-registration` ya no necesita env
   ficticio y corre en CI (tras `check-versions`).
 
+### Arreglado
+
+- `hpp_whoami` mostraba la validez como `***`: el campo se llamaba
+  `token_valid_ms` y `redact()` tapa cualquier clave con ese substring. Ahora
+  devuelve `validity_ms` + `validity_days` (visibles) y la descripción ya no
+  promete "cuenta": `/v1/token/get` no devuelve usuario.
+
 ### Añadido
 
 - `hd_net_check` (hikdevice, lectura): TCP directo desde el host del MCP al
