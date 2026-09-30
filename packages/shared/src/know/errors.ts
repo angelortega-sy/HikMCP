@@ -1,0 +1,75 @@
+/**
+ * Tabla de errores conocidos: código crudo → significado + quién lo resuelve.
+ *
+ * Extiende la regla "crudo + traducción" a los errores: la tool conserva el
+ * código del firmware y esta tabla le pone el significado al lado, con la
+ * fuente (manual verificado en .knowledge/) y si se vio en vivo.
+ *
+ * Primer lote = códigos verificados contra hardware real (2026-09-30/10-01)
+ * cruzados con: Hik-Partner Pro OpenAPI Guide V2.15.500 App. A.1,
+ * ISAPI Developer Guide "Error Codes in ResponseStatus" p.725,
+ * openapi-api.yaml + gateway V3.1.0.0 en vivo.
+ * No inventes entradas: cada una cita su fuente.
+ */
+
+export type ErrorDomain = 'hc' | 'hpp' | 'isapi';
+export type ErrorFixer = 'agent' | 'operator' | 'vendor';
+
+export interface ErrorEntry {
+  domain: ErrorDomain;
+  /** Código tal como lo devuelve el firmware ("128", "LAP500004", "0x20000004"). */
+  code: string;
+  /** Significado corto, en palabras del manual. */
+  meaning: string;
+  /** Quién lo resuelve: agent (reintentar/corregir llamada), operator (ir al sitio), vendor (bug/límite). */
+  fix_by: ErrorFixer;
+  /** Qué hacer, en una línea. */
+  advice: string;
+  /** Tool que lo aclara o lo rodea. */
+  drill_into?: string;
+  /** Fuente verificable, no "internet". */
+  source: string;
+  /** true = visto contra hardware real, no solo leído. */
+  live: boolean;
+}
+
+const ENTRIES: ErrorEntry[] = [
+  // ---- HikCentral gateway (códigos numéricos del Artemis OpenAPI) ----
+  { domain: 'hc', code: '2', meaning: 'Parámetro inválido o faltante', fix_by: 'agent', advice: 'Revisa los campos obligatorios (pageSize, eventTypes, srcType) antes de reintentar.', source: 'openapi-api.yaml + gateway V3.1.0.0 en vivo', live: true },
+  { domain: 'hc', code: '8', meaning: 'Fallo interno del gateway en ese endpoint', fix_by: 'vendor', advice: 'encodeDeviceInfo siempre da 8 en V3.1.0.0: usa hc_device_list, no hay detalle.', source: 'gateway V3.1.0.0 en vivo 2026-09-29', live: true },
+  { domain: 'hc', code: '128', meaning: 'El recurso no existe', fix_by: 'agent', advice: 'Casi siempre es un id inventado: descubre el id real primero (cámara online, hddId de hd_storage_checks).', source: 'gateway V3.1.0.0 en vivo 2026-09-30', live: true },
+  { domain: 'hc', code: '129', meaning: 'El recurso está offline', fix_by: 'operator', advice: 'La cámara está caída. drill_into para causa (ISAPI) y red.', drill_into: 'hd_channel_status', source: 'gateway V3.1.0.0 en vivo (hc_snapshot)', live: true },
+  { domain: 'hc', code: '140', meaning: 'Stream auxiliar no configurado', fix_by: 'operator', advice: 'Usa recordType "0" (principal) o configura el sub-stream en el equipo.', source: 'gateway V3.1.0.0 en vivo 2026-09-29', live: true },
+  // ---- HikPartner Pro (errorCode string; "0" = éxito, no se tabula) ----
+  { domain: 'hpp', code: 'LAP000001', meaning: 'Parameter error', fix_by: 'agent', advice: 'Revisa nombres de campo del body (deviceSerial, no serialNo).', source: 'HPP OpenAPI Guide V2.15.500 App. A.1', live: false },
+  { domain: 'hpp', code: 'LAP006006', meaning: 'Network exception', fix_by: 'operator', advice: 'El equipo no es alcanzable desde la nube: verifica red eléctrica y enlace.', drill_into: 'hd_net_check', source: 'HPP OpenAPI Guide V2.15.500 App. A.1', live: false },
+  { domain: 'hpp', code: 'LAP006009', meaning: 'The device does not exist or no permission is granted', fix_by: 'agent', advice: 'Verifica el deviceSerial y que la cuenta lo tenga vinculado.', source: 'HPP OpenAPI Guide V2.15.500 App. A.1', live: false },
+  { domain: 'hpp', code: 'LAP500004', meaning: 'Open token expired or incorrect (valid for 7 days)', fix_by: 'agent', advice: 'El cliente refresca solo el token; si persiste, revisa HPP_APP_KEY/SECRET.', drill_into: 'hpp_whoami', source: 'HPP OpenAPI Guide V2.15.500 App. A.1 + hpp_whoami en vivo', live: true },
+  { domain: 'hpp', code: 'EVZ20002', meaning: 'Device does not exist', fix_by: 'agent', advice: 'Serial mal copiado o equipo dado de baja en la cuenta.', source: 'HPP OpenAPI Guide V2.15.500 App. A.1', live: false },
+  { domain: 'hpp', code: 'EVZ20007', meaning: 'The device is offline', fix_by: 'operator', advice: 'Equipo sin enlace a la nube: red local o alimentación.', drill_into: 'hd_net_check', source: 'HPP OpenAPI Guide V2.15.500 App. A.1', live: false },
+  // ---- ISAPI (ResponseStatus statusCode + HTTP del firmware V4.90.310) ----
+  { domain: 'isapi', code: '1', meaning: 'OK', fix_by: 'agent', advice: 'statusCode 1 con subStatusCode ok: la operación completó.', source: 'ISAPI Guide, Error Codes in ResponseStatus p.725', live: true },
+  { domain: 'isapi', code: '2', meaning: 'Device Busy (p. ej. upgrading, deviceBusy 0x20000004)', fix_by: 'agent', advice: 'Espera y reintenta; si es upgrading, no toques nada.', source: 'ISAPI Guide, Error Codes in ResponseStatus p.725', live: false },
+  { domain: 'isapi', code: '3', meaning: 'Device Error (hardware: deviceError 0x30000001)', fix_by: 'operator', advice: 'Fallo de hardware o flash: revisión física del equipo.', source: 'ISAPI Guide, Error Codes in ResponseStatus p.725', live: false },
+  { domain: 'isapi', code: '4', meaning: 'Invalid Operation', fix_by: 'agent', advice: 'La operación no aplica a ese recurso/estado: revisa capacidades antes.', drill_into: 'hd_event_capabilities', source: 'ISAPI Guide, Error Codes in ResponseStatus p.725', live: false },
+  { domain: 'isapi', code: '7', meaning: 'Reboot Required', fix_by: 'operator', advice: 'El cambio exige reinicio: hd_reboot con doble gate.', drill_into: 'hd_reboot', source: 'ISAPI Guide, Error Codes in ResponseStatus p.725', live: false },
+  { domain: 'isapi', code: '403', meaning: 'Permiso denegado (HTTP, cuenta válida)', fix_by: 'operator', advice: 'NO es credencial mala: usa cuenta Administrator o acepta el límite (p. ej. hd_smart_test con Operator).', source: 'firmware V4.90.310 en vivo 2026-09-30 (sonda de privilegios)', live: true },
+  { domain: 'isapi', code: '503', meaning: 'No implementado O recurso inexistente', fix_by: 'agent', advice: 'Descubre el id real primero (un hddId falso se ve igual que falta de permiso).', source: 'firmware V4.90.310 en vivo 2026-09-30', live: true },
+];
+
+const BY_DOMAIN: Record<ErrorDomain, Map<string, ErrorEntry>> = {
+  hc: new Map(), hpp: new Map(), isapi: new Map(),
+};
+for (const e of ENTRIES) BY_DOMAIN[e.domain].set(e.code, e);
+
+/** Busca un código en su dominio. undefined = no tabulado, no inventes. */
+export function lookupError(domain: ErrorDomain, code: string | number): ErrorEntry | undefined {
+  return BY_DOMAIN[domain].get(String(code));
+}
+
+/** Una línea "código: significado (quién)" para pegar junto al valor crudo. */
+export function describeError(domain: ErrorDomain, code: string | number): string {
+  const e = lookupError(domain, code);
+  if (!e) return `${code}: sin tabla (no inventar)`;
+  return `${e.code}: ${e.meaning} [${e.fix_by}] ${e.advice}`;
+}

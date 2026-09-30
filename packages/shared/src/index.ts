@@ -10,3 +10,4 @@ export * from './hppClient.js';
 export * from './hppPaging.js';
 export * from './netcheck.js';
 export * from './version.js';
+export * from './know/errors.js';

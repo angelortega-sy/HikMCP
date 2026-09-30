@@ -7,6 +7,7 @@ dist/
 *.key
 config.local.json
 doc/
+.knowledge/
 .superpowers/
 # Credenciales de dispositivos, un archivo por equipo (blast radius por archivo).
 # Sólo se commitea secrets/README.example.md, nunca un *.env de este directorio.

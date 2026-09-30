@@ -45,6 +45,17 @@ describe('hcClient', () => {
       expect((e as Error).message).toMatch(/hora|appKey/i);
     }
   });
+  it('appends know/ meaning next to the raw gateway code', async () => {
+    const f129 = async () => new Response(JSON.stringify({ code: '129', msg: 'The resource is offline.' }), { status: 200 });
+    await expect(hcPost(cfg, '/x', {}, f129 as never)).rejects.toThrow(/Know: 129:/);
+    try {
+      await hcPost(cfg, '/x', {}, f129 as never);
+      expect.unreachable();
+    } catch (e) {
+      expect((e as Error).message).toContain('HikCentral 129');
+      expect((e as Error).message).toContain('Know: 129:');
+    }
+  });
   it('throws typed error on non-JSON responses', async () => {
     const fetchFn = async () => new Response('<html>proxy error</html>', { status: 502 });
     await expect(hcPost(cfg, '/x', {}, fetchFn as never)).rejects.toMatchObject({ code: 'HTTP_502' });

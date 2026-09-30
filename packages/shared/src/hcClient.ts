@@ -1,4 +1,5 @@
 import { ACCEPT, CONTENT_TYPE, signRequest } from './signer.js';
+import { describeError } from './know/errors.js';
 
 export interface HcConfig { host: string; appKey: string; appSecret: string; userId?: string; timeoutMs?: number; readOnly?: boolean; caFile?: string; }
 export class HcError extends Error { constructor(public code: string, message: string) { super(message); this.name = 'HcError'; } }
@@ -51,7 +52,8 @@ export async function hcPost(cfg: HcConfig, path: string, body: unknown, fetchFn
   try { json = await res.json(); } catch { throw new HcError('BAD_JSON', `Non-JSON response from Gateway on ${path}`); }
   if (json.code !== '0') {
     const hint = /sign|auth|key|timestamp/i.test(`${json.code} ${json.msg}`) ? ' Hint: revisar HIKCENTRAL_APPKEY/APPSECRET y la hora del host vs Gateway.' : '';
-    throw new HcError(String(json.code ?? 'UNKNOWN'), `HikCentral ${json.code}: ${json.msg}.${hint}`);
+    // Piloto know/: el código crudo se conserva y la tabla le pone el significado al lado.
+    throw new HcError(String(json.code ?? 'UNKNOWN'), `HikCentral ${json.code}: ${json.msg}.${hint} Know: ${describeError('hc', json.code ?? 'UNKNOWN')}`);
   }
   return json.data;
 }
