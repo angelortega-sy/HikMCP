@@ -28,7 +28,7 @@ if (cfg.caFile) {
   }
 }
 
-const server = new McpServer({ name: 'hikcentral-mcp', version: '0.1.0' });
+const server = new McpServer({ name: 'hikcentral-mcp', version: '1.0.0' });
 // `gateway` selects a named profile from HIKCENTRAL_PROFILES (alias only, never
 // credentials). With a single gateway it is accepted and ignored (default).
 const gw = { gateway: z.string().optional() };

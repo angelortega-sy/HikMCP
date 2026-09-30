@@ -3,6 +3,16 @@
 Formato: `añadido / cambiado / arreglado / seguridad` por versión.
 Versiones: un solo número para todo el monorepo.
 
+## [Unreleased]
+
+### Añadido
+
+- `hd_net_check` (hikdevice, lectura): TCP directo desde el host del MCP al
+  grabador + cámaras descubiertas por IP. Veredictos `host_up` / `ports_closed`
+  / `host_down` correlacionados con el estado del canal: separa cable caído de
+  cámara viva no adoptada. Sin credenciales, sin env vars nuevas.
+  Verificado en vivo 2026-09-30: 17 targets, 2 up, 15 down (el sitio conocido).
+
 ## [1.0.0] — 2026-09-30
 
 Primera versión ofrecible a clientes.

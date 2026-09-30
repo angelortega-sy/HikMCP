@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { auditLog, HcError, isapiGet, isapiPut, isapiStream, resolveDeviceProfile, type DeviceConfig, type DeviceProfile, type DeviceProfileLoader } from '@hikmcp/shared';
+import { auditLog, HcError, isapiGet, isapiPut, isapiStream, resolveDeviceProfile, tcpProbe, type DeviceConfig, type DeviceProfile, type DeviceProfileLoader } from '@hikmcp/shared';
 
 // ISAPI (Hikvision's native REST API on the device itself) is a different API
 // from the HikCentral artemis gateway, and it is deliberately a different MCP
@@ -17,6 +17,7 @@ export const TOOL_DEFS = [
   { name: 'hd_input_channels', write: false },
   { name: 'hd_channel_status', write: false },
   { name: 'hd_network_interfaces', write: false },
+  { name: 'hd_net_check', write: false },
   { name: 'hd_storage_mounts', write: false },
   { name: 'hd_record_tracks', write: false },
   { name: 'hd_event_capabilities', write: false },
@@ -68,6 +69,17 @@ export const smartBody = z.object({
   action: z.enum(['status', 'start']).default('status'),
   confirmed: z.boolean().default(false),
   dry_run: z.boolean().default(true),
+});
+
+// hd_net_check: plain TCP connect from the MCP host's network position. No
+// credentials, no protocol handshake — read-only by nature, so no new env var
+// and no READONLY gating needed. Ports default to the three a Hikvision camera
+// normally answers (HTTP, management, RTSP).
+export const netCheckBody = z.object({
+  hosts: z.array(z.string().min(1)).max(32).default([]),
+  ports: z.array(z.number().int().min(1).max(65535)).min(1).max(10).default([80, 8000, 554]),
+  timeoutMs: z.number().int().min(250).max(5000).default(2000),
+  discover: z.boolean().default(true),
 });
 
 // hd_site_health composes the read tools above into one verdict. Thresholds are
@@ -300,6 +312,66 @@ async function runInner(name: string, args: Record<string, unknown>, cfg: Device
     case 'hd_network_interfaces': {
       infoBody.parse(args);
       return isapiGet(cfg, '/System/Network/interfaces');
+    }
+    // "Is it the network or the device?" A refused port still means the host
+    // is UP (something answered); only timeout/DNS means it is not answering.
+    // Correlated with the channel state from the same status endpoint the
+    // other tools use, so one call separates a dead cable from a live camera
+    // the recorder cannot adopt. Verdicts: host_up | ports_closed | host_down.
+    case 'hd_net_check': {
+      const p = netCheckBody.parse(args);
+      const degraded: { endpoint: string; error: string }[] = [];
+      const seen = new Map<string, { label: string; channelId?: unknown; state?: string; detect?: string }>();
+      if (cfg.host) seen.set(cfg.host, { label: 'recorder' });
+      if (p.discover) {
+        try {
+          const raw = asRecord(await isapiGet(cfg, '/ContentMgmt/InputProxy/channels/status'));
+          for (const c of listOf(raw, 'InputProxyChannelStatus').map((c) => describeChannel(c))) {
+            if (typeof c.ip === 'string' && c.ip && !seen.has(c.ip)) {
+              seen.set(c.ip, { label: `camera ch${String(c.id)}`, channelId: c.id, state: c.state, detect: c.detect });
+            }
+          }
+        } catch (e) {
+          degraded.push({ endpoint: '/ContentMgmt/InputProxy/channels/status', error: (e as Error)?.message ?? String(e) });
+        }
+      }
+      for (const h of p.hosts) if (!seen.has(h)) seen.set(h, { label: 'manual' });
+      if (!seen.size) throw new HcError('BAD_CONFIG', 'No targets: the device has no host configured, discovery found no camera IPs, and no explicit hosts were given.');
+      const targets = [...seen.entries()].slice(0, 32);
+      const checked = await Promise.all(targets.map(async ([host, meta]) => {
+        const probes = await Promise.all(p.ports.map((port) => tcpProbe(host, port, p.timeoutMs)));
+        const open = probes.filter((x) => x.reachable);
+        const refused = probes.filter((x) => !x.reachable && x.reason === 'ECONNREFUSED');
+        const verdict = open.length > 0 ? 'host_up' : refused.length === probes.length ? 'ports_closed' : 'host_down';
+        let advice: string;
+        if (meta.label === 'recorder' && verdict === 'host_down') {
+          advice = 'The recorder itself is unreachable from the MCP host: fix this path first, nothing else on this device can be diagnosed until then.';
+        } else if (meta.state === 'offline' && verdict === 'host_down') {
+          advice = 'Camera is offline AND unreachable: check power, cabling/switch port and PoE before touching any configuration.';
+        } else if (meta.state === 'offline' && verdict === 'host_up') {
+          advice = `Camera answers the network but the recorder cannot adopt it: credentials or protocol, not the cable. hd_channel_status detect is '${meta.detect ?? 'unknown'}'.`;
+        } else if (meta.state === 'offline') {
+          advice = 'Camera is offline and the host answers but none of the probed ports is open: wrong IP, camera web service down, or a firewall in between.';
+        } else if (meta.state === 'online' && verdict !== 'host_up') {
+          advice = 'Recorder says online but the host does not answer from here: transient, or the MCP host sits on a different VLAN than the recorder.';
+        } else if (verdict === 'host_up') {
+          advice = 'Host answers on at least one probed port.';
+        } else if (verdict === 'ports_closed') {
+          advice = 'Host answers but every probed port refused: the IP is alive, the service is not (or not on these ports).';
+        } else {
+          advice = 'Host does not answer at all (timeout/DNS): no route, powered off, or wrong address.';
+        }
+        return { host, ...meta, verdict, open_ports: open.map((x) => ({ port: x.port, latencyMs: x.latencyMs })), closed: probes.filter((x) => !x.reachable).map((x) => ({ port: x.port, reason: x.reason })), advice };
+      }));
+      return {
+        total: checked.length,
+        up: checked.filter((t) => t.verdict === 'host_up').length,
+        down: checked.filter((t) => t.verdict === 'host_down').length,
+        ports_closed: checked.filter((t) => t.verdict === 'ports_closed').length,
+        targets: checked,
+        ...(degraded.length ? { degraded } : {}),
+        hint: 'host_up = something answered; ports_closed = IP alive, service not; host_down = no answer (cable/power/route). A refused port is NOT a dead host.',
+      };
     }
     // Where recordings live: storage mounts and record paths. This is the piece
     // that answers "is the NVR actually writing video, and where".

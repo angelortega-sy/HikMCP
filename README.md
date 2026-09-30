@@ -208,7 +208,7 @@ Códigos de error: `servers/hikcentral-mcp/APENDICE-A.md`.
 packages/shared/            auth (HMAC, Digest), paging, audit, redacción, XML de ISAPI
 servers/hikcentral-mcp/     25 tools  · README + LIMITACIONES + APENDICE-A
 servers/hikpartnerpro-mcp/   8 tools  · solo lectura
-servers/hikdevice-mcp/      14 tools  · incluye SMART test y reboot
+servers/hikdevice-mcp/      15 tools  · incluye SMART test y reboot
 secrets/                    credenciales por equipo (git-ignored)
 doc/                        PDFs del fabricante + el OpenAPI de HikCentral
 docs/superpowers/           specs y planes de implementación

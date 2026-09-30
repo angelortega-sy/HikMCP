@@ -1,7 +1,7 @@
 # hikdevice-mcp
 
 Servidor MCP para hablar con el **grabador** por su API nativa (ISAPI), no con
-la plataforma de gestión. 14 tools: inventario real por cámara, espacio en disco
+la plataforma de gestión. 15 tools: inventario real por cámara, espacio en disco
 local, estado de cada canal, y eventos. Verificado en vivo contra un
 `DS-7616NXI-K2/16P/VPro` con firmware `V4.90.310`.
 
@@ -26,7 +26,7 @@ gestor esté vivo.
 
 ## Tools
 
-### Lectura (11)
+### Lectura (12)
 
 | Tool | Qué responde |
 | --- | --- |
@@ -39,6 +39,7 @@ gestor esté vivo.
 | `hd_input_channels` | inventario por cámara: IP, puerto de gestión, modelo, serial, firmware |
 | `hd_channel_status` | estado de cada canal ya traducido: `state` (`online`/`offline`/`unknown`), la causa (`detect`) y **qué revisar** (`advice`) |
 | `hd_network_interfaces` | interfaces de red del equipo |
+| `hd_net_check` | **¿red o equipo?** TCP directo a grabador + cámaras (descubiertas por IP): `host_up` / `ports_closed` / `host_down` con `advice`. Un refused NO es host caído |
 | `hd_event_capabilities` | qué tipos de evento soporta el equipo (el del laboratorio reporta 53) |
 | `hd_event_stream` | ventana de eventos en vivo (Arming Mode). `truncated: true` es el resultado **normal** |
 

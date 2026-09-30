@@ -3,7 +3,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
 import { createDeviceProfileLoader, loadEnvFile, redact } from '@hikmcp/shared';
-import { TOOL_DEFS, eventStreamBody, eventSubscribeBody, healthBody, rebootBody, runTool, smartBody, visibleTools } from './tools.js';
+import { TOOL_DEFS, eventStreamBody, eventSubscribeBody, healthBody, netCheckBody, rebootBody, runTool, smartBody, visibleTools } from './tools.js';
 
 // MCP clients spawn us with their own environment, which usually lacks operator
 // secrets. Fall back to a .env file; real process env always wins.
@@ -18,7 +18,7 @@ let profiles = loader.load();
 console.error(`hikdevice-mcp: ${loader.describe()}`);
 if (profiles.length > 1) console.error(`hikdevice-mcp devices: ${profiles.map((p) => p.name).join(', ')}`);
 
-const server = new McpServer({ name: 'hikdevice-mcp', version: '0.1.0' });
+const server = new McpServer({ name: 'hikdevice-mcp', version: '1.0.0' });
 // `device` selects a named profile (alias only, never credentials). With a
 // single device it is accepted and ignored (default).
 const dev = { device: z.string().optional() };
@@ -35,6 +35,7 @@ if (visible.has('hd_storage_checks')) wrap('hd_storage_checks', { ...dev });
 if (visible.has('hd_input_channels')) wrap('hd_input_channels', { ...dev });
 if (visible.has('hd_channel_status')) wrap('hd_channel_status', { ...dev });
 if (visible.has('hd_network_interfaces')) wrap('hd_network_interfaces', { ...dev });
+if (visible.has('hd_net_check')) wrap('hd_net_check', { ...netCheckBody.shape, ...dev });
 if (visible.has('hd_storage_mounts')) wrap('hd_storage_mounts', { ...dev });
 if (visible.has('hd_record_tracks')) wrap('hd_record_tracks', { ...dev });
 if (visible.has('hd_event_capabilities')) wrap('hd_event_capabilities', { ...dev });

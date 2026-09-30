@@ -69,15 +69,15 @@ describe('TOOL_DEFS gate', () => {
     }
   });
 
-  it('exposes exactly the 14 hd_* tools', () => {
-    expect(TOOL_DEFS.map((t) => t.name)).toHaveLength(14);
+  it('exposes exactly the 15 hd_* tools', () => {
+    expect(TOOL_DEFS.map((t) => t.name)).toHaveLength(15);
   });
 
   it('lists the same tool names an integrator would expect', () => {
     expect(TOOL_DEFS.map((t) => t.name)).toEqual([
       'hd_device_info', 'hd_system_info', 'hd_storage_checks',
       'hd_input_channels', 'hd_channel_status', 'hd_network_interfaces',
-      'hd_storage_mounts', 'hd_record_tracks',
+      'hd_net_check', 'hd_storage_mounts', 'hd_record_tracks',
       'hd_event_capabilities', 'hd_event_stream', 'hd_site_health',
       'hd_event_subscribe', 'hd_smart_test', 'hd_reboot',
     ]);
@@ -103,13 +103,13 @@ describe('readonly enforcement', () => {
     expect(visibleTools({ ...cfg, readOnly: true })).toEqual([
       'hd_device_info', 'hd_system_info', 'hd_storage_checks',
       'hd_input_channels', 'hd_channel_status', 'hd_network_interfaces',
-      'hd_storage_mounts', 'hd_record_tracks',
+      'hd_net_check', 'hd_storage_mounts', 'hd_record_tracks',
       'hd_event_capabilities', 'hd_event_stream', 'hd_site_health',
     ]);
   });
 
   it('shows every tool when not readonly', () => {
-    expect(visibleTools(cfg)).toHaveLength(14);
+    expect(visibleTools(cfg)).toHaveLength(15);
   });
 
   it('refuses to run hd_reboot in readonly mode even if called directly', async () => {
@@ -854,5 +854,74 @@ describe('hd_channel_status speaks in words, not firmware codes', () => {
       offline: h.channels.offline,
       unknown: h.channels.unknown,
     });
+  });
+});
+
+describe('hd_net_check answers network-or-device in one call', () => {
+  type Target = { host: string; label: string; verdict: string; advice: string; open_ports: { port: number }[] };
+  type Net = { total: number; up: number; down: number; ports_closed: number; targets: Target[]; degraded?: unknown[]; hint: string };
+
+  /** Real loopback sockets: the probe path is real, only ISAPI is mocked. */
+  async function withEchoServer(fn: (port: number) => Promise<void>): Promise<void> {
+    const { createServer } = await import('node:net');
+    const server = createServer((sock) => sock.end());
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+    try {
+      await fn((server.address() as { port: number }).port);
+    } finally {
+      server.close();
+    }
+  }
+
+  it('marks an answering host up and reports the open port', async () => {
+    await withEchoServer(async (port) => {
+      const r = (await runTool('hd_net_check', { hosts: ['127.0.0.1'], ports: [port], discover: false, timeoutMs: 300 }, cfg)) as Net;
+      const loop = r.targets.find((t) => t.host === '127.0.0.1');
+      expect(loop?.verdict).toBe('host_up');
+      expect(loop?.open_ports).toEqual([{ port, latencyMs: expect.any(Number) }]);
+    });
+  });
+
+  it('a refused port is ports_closed, never host_down', async () => {
+    const { createServer } = await import('node:net');
+    const server = createServer();
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+    const closed = (server.address() as { port: number }).port;
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    const r = (await runTool('hd_net_check', { hosts: ['127.0.0.1'], ports: [closed], discover: false, timeoutMs: 1000 }, cfg)) as Net;
+    const loop = r.targets.find((t) => t.host === '127.0.0.1');
+    expect(loop?.verdict).toBe('ports_closed');
+    expect(r.ports_closed).toBe(1);
+  });
+
+  it('an offline camera that answers is a credentials problem, not a cable', async () => {
+    await withEchoServer(async (port) => {
+      mockDevice({
+        '/ContentMgmt/InputProxy/channels/status': {
+          InputProxyChannelStatus: [{
+            id: 3, online: 'false', chanDetectResult: 'userLocked',
+            sourceInputPortDescriptor: { ipAddress: '127.0.0.1', managePortNo: 8000 },
+          }],
+        },
+      });
+      const r = (await runTool('hd_net_check', { hosts: [], ports: [port], discover: true, timeoutMs: 300 }, { ...cfg, host: '10.255.255.1' })) as Net;
+      const cam = r.targets.find((t) => t.label === 'camera ch3');
+      expect(cam?.verdict).toBe('host_up');
+      expect(cam?.advice).toMatch(/credentials or protocol/);
+    });
+  });
+
+  it('a dead discovery still probes the explicit hosts and says so', async () => {
+    await withEchoServer(async (port) => {
+      mockDevice({ '/ContentMgmt/InputProxy/channels/status': new Error('403nahm') });
+      const r = (await runTool('hd_net_check', { hosts: ['127.0.0.1'], ports: [port], discover: true, timeoutMs: 300 }, cfg)) as Net;
+      expect(r.degraded?.length).toBe(1);
+      expect(r.up).toBe(1);
+    });
+  });
+
+  it('rejects absurd bounds instead of hanging the client', async () => {
+    await expect(runTool('hd_net_check', { ports: [], discover: false }, cfg)).rejects.toThrow();
+    await expect(runTool('hd_net_check', { timeoutMs: 600_000, discover: false }, cfg)).rejects.toThrow();
   });
 });

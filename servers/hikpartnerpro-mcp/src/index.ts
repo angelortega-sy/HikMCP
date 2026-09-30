@@ -13,7 +13,7 @@ if (envLoad.file) console.error(`hikpartnerpro-mcp: config .env loaded from ${en
 
 const cfg = readHppConfig(process.env);
 const client: HppClient = createHppClient(cfg);
-const server = new McpServer({ name: 'hikpartnerpro-mcp', version: '0.1.0' });
+const server = new McpServer({ name: 'hikpartnerpro-mcp', version: '1.0.0' });
 
 const wrap = (name: string, shape: Record<string, z.ZodTypeAny>, description: string) =>
   server.tool(name, description, shape, async (args) => ({
