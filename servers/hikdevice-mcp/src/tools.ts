@@ -21,6 +21,7 @@ export const TOOL_DEFS = [
   { name: 'hd_record_tracks', write: false },
   { name: 'hd_event_capabilities', write: false },
   { name: 'hd_event_stream', write: false },
+  { name: 'hd_site_health', write: false },
   { name: 'hd_event_subscribe', write: true },
   { name: 'hd_smart_test', write: true },
   { name: 'hd_reboot', write: true },
@@ -69,6 +70,102 @@ export const smartBody = z.object({
   dry_run: z.boolean().default(true),
 });
 
+// hd_site_health composes the read tools above into one verdict. Thresholds are
+// inputs because "full" is a site policy, not a firmware fact.
+export const healthBody = z
+  .object({
+    diskWarnPercent: z.number().int().min(1).max(100).default(80),
+    diskCriticalPercent: z.number().int().min(1).max(100).default(90),
+    // Reading the alarm stream is a poll, so it costs real seconds. Off by
+    // default: the fast path must stay fast.
+    includeEvents: z.boolean().default(false),
+    eventBudgetMs: z.number().int().min(500).max(30_000).default(2000),
+  })
+  .refine((v) => v.diskWarnPercent < v.diskCriticalPercent, {
+    message: 'diskWarnPercent must be below diskCriticalPercent, otherwise a disk is both warning and critical at once',
+    path: ['diskWarnPercent'],
+  });
+
+type Severity = 'critical' | 'warning' | 'info';
+
+interface Finding {
+  severity: Severity;
+  code: string;
+  message: string;
+  /** Which tool answers this specific finding, so the agent does not have to
+   *  guess which of the tools drills into it. */
+  drill_into?: string;
+  [k: string]: unknown;
+}
+
+const SEVERITY_RANK: Record<Severity, number> = { critical: 3, warning: 2, info: 1 };
+
+function asRecord(v: unknown): Record<string, unknown> | null {
+  return v !== null && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
+}
+
+/** A repeated ISAPI tag arrives as an array as soon as there is more than one
+ *  child and as a bare object when there is exactly one. xmlToObject does not
+ *  normalise that, so every reader must handle both shapes. */
+function listOf(source: unknown, key: string): Record<string, unknown>[] {
+  const value = asRecord(source)?.[key];
+  if (Array.isArray(value)) return value.map(asRecord).filter((x): x is Record<string, unknown> => x !== null);
+  const one = asRecord(value);
+  return one ? [one] : [];
+}
+
+/** capacity/freeSpace arrive in MB. Keep them as reported but also expose the
+ *  derived GB so the agent does not have to guess the unit. Shared with
+ *  hd_storage_checks so the two tools can never disagree about a disk. */
+function deriveDisks(d: Record<string, unknown>): Record<string, unknown> {
+  const mb = (k: string): number | undefined => (typeof d[k] === 'number' ? (d[k] as number) : undefined);
+  const cap = mb('capacity');
+  const free = mb('freeSpace');
+  return {
+    ...d,
+    ...(cap !== undefined ? { capacityMB: cap, capacityGB: Math.round(cap / 1024) } : {}),
+    ...(free !== undefined ? { freeMB: free, freeGB: Math.round(free / 1024) } : {}),
+    // cap > 0: a zero-capacity entry would otherwise produce a NaN usedPercent,
+    // which serialises to null and reads as "no data".
+    ...(cap !== undefined && free !== undefined && cap > 0
+      ? { usedPercent: Math.round(((cap - free) / cap) * 100) }
+      : {}),
+  };
+}
+
+/** Verified live on V4.90.310: `online` is the STRING "true"/"false", not a
+ *  boolean, so `v === true` would mark every camera offline. An absent field is
+ *  `unknown`, never `offline` — a firmware that moves the field would otherwise
+ *  invent a site-wide outage. */
+function channelState(v: unknown): 'online' | 'offline' | 'unknown' {
+  if (v === true || v === 1) return 'online';
+  if (v === false || v === 0) return 'offline';
+  if (typeof v === 'string') {
+    const s = v.trim().toLowerCase();
+    if (s === 'true' || s === 'online' || s === '1') return 'online';
+    if (s === 'false' || s === 'offline' || s === '0') return 'offline';
+  }
+  return 'unknown';
+}
+
+/** chanDetectResult is the device's own diagnosis. Turning it into a next step is
+ *  the whole point: "notExist" alone tells an integrator nothing actionable. */
+const DETECT_ADVICE: Record<string, string> = {
+  notExist: 'Recorder cannot reach the camera at all: check power, cabling/switch port, and that ipAddress still belongs to it.',
+  userLocked: 'The camera replied but rejected the credentials: fix the ISAPI/ONVIF user on the camera, or update the proxy password.',
+  netUnreachable: 'No route to the camera: wrong subnet, missing gateway, or a firewall between the recorder VLAN and the camera VLAN.',
+  connect: 'Connected.',
+};
+
+/** Alarm types that mean "act now" rather than "log it". Anything else is info. */
+const URGENT_EVENT = /diskfull|diskerror|illaccess|videoloss|fireDetection|temperature|IOexception/i;
+
+function collect(source: PromiseSettledResult<unknown>, endpoint: string, degraded: { endpoint: string; error: string }[]): unknown {
+  if (source.status === 'fulfilled') return source.value;
+  degraded.push({ endpoint, error: (source.reason as Error)?.message ?? String(source.reason) });
+  return null;
+}
+
 /**
  * Accepts the loader so credentials hot-reload per call: a rotated secret file
  * is picked up by the next tool call without restarting the MCP client.
@@ -90,7 +187,9 @@ export async function runTool(name: string, args: Record<string, unknown>, sourc
   }
 }
 
-async function runInner(name: string, args: Record<string, unknown>, cfg: DeviceConfig): Promise<unknown> {
+// `name` is optional here because tests and single-device callers pass a bare
+// DeviceConfig; runTool resolves a named DeviceProfile for real calls.
+async function runInner(name: string, args: Record<string, unknown>, cfg: DeviceConfig & { name?: string }): Promise<unknown> {
   switch (name) {
     // Model, serial, firmware, MAC, boot time. The only endpoint whose
     // existence was verified live before credentials were available (it answers
@@ -129,30 +228,13 @@ async function runInner(name: string, args: Record<string, unknown>, cfg: Device
     // "fix" this back to that URL.
     case 'hd_storage_checks': {
       infoBody.parse(args);
-      // capacity/freeSpace arrive in MB. Keep them as reported but also expose
-      // the derived GB so the agent does not have to guess the unit.
       const disks = (await isapiGet(cfg, '/ContentMgmt/Storage/hdd')) as
         { hdd?: Record<string, unknown> | Record<string, unknown>[] } | null;
       const list = disks?.hdd == null ? [] : Array.isArray(disks.hdd) ? disks.hdd : [disks.hdd];
       if (!list.length) {
         throw new HcError('BAD_BODY', 'Device reported no HDD entries. Confirm the unit actually has a disk installed and is not diskless/RAID-only.');
       }
-      return {
-        disks: list.map((d) => {
-          const mb = (k: string): number | undefined => (typeof d[k] === 'number' ? (d[k] as number) : undefined);
-          const cap = mb('capacity');
-          const free = mb('freeSpace');
-          return {
-            ...d,
-            ...(cap !== undefined ? { capacityMB: cap, capacityGB: Math.round(cap / 1024) } : {}),
-            ...(free !== undefined ? { freeMB: free, freeGB: Math.round(free / 1024) } : {}),
-            ...(cap !== undefined && free !== undefined
-              ? { usedPercent: Math.round(((cap - free) / cap) * 100) }
-              : {}),
-          };
-        }),
-        total: list.length,
-      };
+      return { disks: list.map(deriveDisks), total: list.length };
     }
     // The device's own view of its cameras: channel id, online status, and the
     // protocol in use. Complements hc_camera_list (platform view) rather than
@@ -212,6 +294,208 @@ async function runInner(name: string, args: Record<string, unknown>, cfg: Device
         // and must not be read as an error.
         truncated: res.truncated,
         hint: 'Arming Mode is a poll: this tool reads a short window. For continuous monitoring run it on an interval.',
+      };
+    }
+    // The composed answer to "is this site OK?". Every endpoint above answers one
+    // narrow question; an integrator (or an agent) otherwise has to call four of
+    // them and correlate by hand, which is exactly the part that goes wrong.
+    //
+    // Three rules this tool must not break:
+    //   1. Never hide a partial failure. A 403 on the disk resource is reported
+    //      as `degraded` plus a critical finding, never as "no disks found" —
+    //      those two mean opposite things to whoever reads the report.
+    //   2. `online` is a string, and an absent `online` is `unknown`, not
+    //      `offline` (see channelState).
+    //   3. Read-only. It composes GETs and never changes device state.
+    case 'hd_site_health': {
+      const p = healthBody.parse(args);
+      const findings: Finding[] = [];
+      const degraded: { endpoint: string; error: string }[] = [];
+
+      const [infoRaw, hddRaw, chanRaw, mountRaw] = await Promise.allSettled([
+        isapiGet(cfg, '/System/deviceInfo'),
+        isapiGet(cfg, '/ContentMgmt/Storage/hdd'),
+        isapiGet(cfg, '/ContentMgmt/InputProxy/channels/status'),
+        isapiGet(cfg, '/ContentMgmt/record/storageMounts'),
+      ]);
+      const info = asRecord(collect(infoRaw, '/System/deviceInfo', degraded));
+      const hdd = collect(hddRaw, '/ContentMgmt/Storage/hdd', degraded);
+      const chan = collect(chanRaw, '/ContentMgmt/InputProxy/channels/status', degraded);
+      const mount = collect(mountRaw, '/ContentMgmt/record/storageMounts', degraded);
+
+      // --- disks: the reason this server exists (local disks are invisible to
+      // --- the gateway's OpenAPI, so nobody else can raise this alarm).
+      let worstUsed = 0;
+      const disks = listOf(hdd, 'hdd').map(deriveDisks);
+      if (hdd === null) {
+        findings.push({
+          severity: 'critical',
+          code: 'STORAGE_UNREPORTED',
+          message: 'Could not read disk state from the recorder: the endpoint failed (often a 403, which on this firmware means insufficient privileges, not missing data). Treat storage as UNKNOWN, not as "no disks".',
+          drill_into: 'hd_storage_checks',
+          endpoints: degraded.map((d) => d.endpoint),
+        });
+      } else if (!disks.length) {
+        findings.push({
+          severity: 'critical',
+          code: 'NO_DISKS',
+          message: 'Recorder reports zero disks. Either it is diskless/RAID-only, or every disk is undetected. Nothing is being recorded.',
+          drill_into: 'hd_storage_checks',
+        });
+      }
+      for (const d of disks) {
+        const id = d.id as number | undefined;
+        const used = typeof d.usedPercent === 'number' ? (d.usedPercent as number) : undefined;
+        const diskStatus = d.status as string | undefined;
+        if (diskStatus !== undefined && String(diskStatus).toLowerCase() !== 'ok') {
+          findings.push({
+            severity: 'critical',
+            code: 'DISK_HEALTH',
+            message: `Disk ${String(d.hddName ?? id ?? '?')} reports status "${String(diskStatus)}" instead of "ok".`,
+            drill_into: 'hd_smart_test',
+            disk_id: id,
+            disk_status: diskStatus,
+          });
+        }
+        if (used !== undefined) {
+          worstUsed = Math.max(worstUsed, used);
+          if (used >= p.diskCriticalPercent) {
+            findings.push({
+              severity: 'critical',
+              code: 'DISK_FULL',
+              message: `Disk ${String(d.hddName ?? id ?? '?')} is ${used}% full (critical threshold ${p.diskCriticalPercent}%). Recording will fail or wrap early.`,
+              drill_into: 'hd_storage_mounts',
+              disk_id: id,
+              usedPercent: used,
+            });
+          } else if (used >= p.diskWarnPercent) {
+            findings.push({
+              severity: 'warning',
+              code: 'DISK_USAGE',
+              message: `Disk ${String(d.hddName ?? id ?? '?')} is ${used}% full (warning threshold ${p.diskWarnPercent}%).`,
+              drill_into: 'hd_storage_mounts',
+              disk_id: id,
+              usedPercent: used,
+            });
+          }
+        }
+      }
+
+      // --- mounts: a disk can be healthy and still not be written to.
+      if (mount !== null && !listOf(mount, 'Mount').length) {
+        findings.push({
+          severity: 'warning',
+          code: 'NO_STORAGE_MOUNTS',
+          message: 'No storage mounts reported: the recorder has nowhere to write video. Check the disk is initialised and mounted.',
+          drill_into: 'hd_record_tracks',
+        });
+      }
+
+      // --- channels: `online` only exists on the /status resource.
+      const channels = listOf(chan, 'InputProxyChannelStatus').map((c) => {
+        const port = asRecord(c.sourceInputPortDescriptor);
+        const detect = c.chanDetectResult as string | undefined;
+        const state = channelState(c.online);
+        return {
+          id: c.id,
+          ip: port?.ipAddress as string | undefined,
+          managePort: port?.managePortNo as number | undefined,
+          protocol: port?.proxyProtocol as string | undefined,
+          connMode: port?.connMode as string | undefined,
+          state,
+          detect,
+          advice: state === 'online' ? DETECT_ADVICE.connect : detect ? DETECT_ADVICE[detect] : undefined,
+        };
+      });
+      const online = channels.filter((c) => c.state === 'online');
+      const offline = channels.filter((c) => c.state === 'offline');
+      const unknown = channels.filter((c) => c.state === 'unknown');
+      if (chan === null) {
+        findings.push({
+          severity: 'critical',
+          code: 'CHANNEL_STATUS_UNREPORTED',
+          message: 'Could not read per-channel status. Camera reachability is UNKNOWN for this call, not "all offline".',
+          drill_into: 'hd_channel_status',
+          endpoints: degraded.map((d) => d.endpoint),
+        });
+      } else if (!channels.length) {
+        findings.push({
+          severity: 'warning',
+          code: 'NO_CHANNELS',
+          message: 'Recorder reports no input channels.',
+          drill_into: 'hd_input_channels',
+        });
+      }
+      if (offline.length) {
+        findings.push({
+          severity: online.length ? 'warning' : 'critical',
+          code: 'CAMERAS_OFFLINE',
+          message: `${offline.length} of ${channels.length} channels offline (${online.length} online).`,
+          drill_into: 'hd_channel_status',
+          offline_channels: offline.map((c) => ({ id: c.id, ip: c.ip, managePort: c.managePort, detect: c.detect, advice: c.advice })),
+        });
+      }
+      if (unknown.length) {
+        findings.push({
+          severity: 'info',
+          code: 'CHANNEL_STATE_UNKNOWN',
+          message: `${unknown.length} channel(s) did not report an "online" field. Treated as unknown, NOT as offline: do not report these as down.`,
+          drill_into: 'hd_channel_status',
+          channel_ids: unknown.map((c) => c.id),
+        });
+      }
+
+      // --- optional alarm window (Arming Mode poll).
+      let eventTypes: string[] = [];
+      if (p.includeEvents) {
+        try {
+          const res = await isapiStream(cfg, '/Event/notification/alertStream', { budgetMs: p.eventBudgetMs, maxParts: 20 });
+          for (const part of res.parts) {
+            const t = (part.xml as Record<string, unknown> | undefined)?.eventType;
+            if (typeof t === 'string') eventTypes.push(t);
+          }
+          eventTypes = [...new Set(eventTypes)];
+          if (eventTypes.length) {
+            findings.push({
+              severity: eventTypes.some((t) => URGENT_EVENT.test(t)) ? 'warning' : 'info',
+              code: 'ACTIVE_EVENTS',
+              message: `${eventTypes.length} event type(s) arrived in a ${p.eventBudgetMs}ms window: ${eventTypes.join(', ')}.`,
+              drill_into: 'hd_event_stream',
+              eventTypes,
+            });
+          }
+        } catch (e) {
+          degraded.push({ endpoint: '/Event/notification/alertStream', error: (e as Error).message });
+        }
+      }
+
+      const status = findings.some((f) => f.severity === 'critical')
+        ? 'critical'
+        : findings.some((f) => f.severity === 'warning')
+          ? 'warning'
+          : 'ok';
+
+      return {
+        status,
+        summary: [
+          `${online.length}/${channels.length} camaras en linea`,
+          disks.length ? `${disks.length} disco(s), el mas lleno al ${worstUsed}%` : 'discos sin reportar',
+          degraded.length ? `${degraded.length} endpoint(s) fallaron` : null,
+        ]
+          .filter(Boolean)
+          .join('; '),
+        device: info
+          ? { name: info.deviceName, model: info.model, serial: info.serialNumber ?? info.shortSerialNumber, firmware: info.firmwareVersion }
+          : null,
+        host: cfg.host,
+        profile: cfg.name ?? 'default',
+        // Sorted worst-first so a reader looking at the top sees what matters.
+        findings: findings.sort((a, b) => SEVERITY_RANK[b.severity] - SEVERITY_RANK[a.severity]),
+        channels: { total: channels.length, online: online.length, offline: offline.length, unknown: unknown.length, detail: channels },
+        disks: { total: disks.length, worstUsedPercent: worstUsed, detail: disks },
+        degraded,
+        events: p.includeEvents ? { windowMs: p.eventBudgetMs, types: eventTypes } : null,
+        hint: 'Read-only. Every finding names the tool that drills into it. Alarms are opt-in (includeEvents) because Arming Mode is a poll.',
       };
     }
     // Configuring which event types the device pushes/serves changes device

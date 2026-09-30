@@ -22,8 +22,8 @@ afterEach(() => {
 });
 
 describe('TOOL_DEFS gate', () => {
-  it('exposes exactly the 13 hd_* tools', () => {
-    expect(TOOL_DEFS.map((t) => t.name)).toHaveLength(13);
+  it('exposes exactly the 14 hd_* tools', () => {
+    expect(TOOL_DEFS.map((t) => t.name)).toHaveLength(14);
   });
 
   it('lists the same tool names an integrator would expect', () => {
@@ -31,8 +31,8 @@ describe('TOOL_DEFS gate', () => {
       'hd_device_info', 'hd_system_info', 'hd_storage_checks',
       'hd_input_channels', 'hd_channel_status', 'hd_network_interfaces',
       'hd_storage_mounts', 'hd_record_tracks',
-      'hd_event_capabilities', 'hd_event_stream', 'hd_event_subscribe',
-      'hd_smart_test', 'hd_reboot',
+      'hd_event_capabilities', 'hd_event_stream', 'hd_site_health',
+      'hd_event_subscribe', 'hd_smart_test', 'hd_reboot',
     ]);
   });
 
@@ -57,12 +57,12 @@ describe('readonly enforcement', () => {
       'hd_device_info', 'hd_system_info', 'hd_storage_checks',
       'hd_input_channels', 'hd_channel_status', 'hd_network_interfaces',
       'hd_storage_mounts', 'hd_record_tracks',
-      'hd_event_capabilities', 'hd_event_stream',
+      'hd_event_capabilities', 'hd_event_stream', 'hd_site_health',
     ]);
   });
 
   it('shows every tool when not readonly', () => {
-    expect(visibleTools(cfg)).toHaveLength(13);
+    expect(visibleTools(cfg)).toHaveLength(14);
   });
 
   it('refuses to run hd_reboot in readonly mode even if called directly', async () => {
@@ -352,5 +352,350 @@ describe('alarm events (ISAPI chapter 12, arming mode)', () => {
   it('rejects an empty event type list', async () => {
     await expect(runTool('hd_event_subscribe', { eventTypes: [], confirmed: true }, cfg)).rejects.toThrow();
     expect(isapiPut).not.toHaveBeenCalled();
+  });
+});
+
+// Fixtures below are the real response shapes captured live from the operator's
+// NVR (DS-7616NXI-K2/16P/VPro, V4.90.310), not invented ones. In particular
+// `online` is the string "true"/"false" and `online` does not exist on
+// /ContentMgmt/InputProxy/channels at all.
+const LIVE = {
+  '/System/deviceInfo': { deviceName: 'Network Video Recorder', model: 'DS-7616NXI-K2/16P/VPro', serialNumber: 'SN-1616260314', firmwareVersion: 'V4.90.310' },
+  '/ContentMgmt/Storage/hdd': { hdd: { id: 2, hddName: 'hdd2', status: 'ok', capacity: 3815447, freeSpace: 1397760 } },
+  '/ContentMgmt/InputProxy/channels/status': {
+    InputProxyChannelStatus: [
+      { id: 1, sourceInputPortDescriptor: { proxyProtocol: 'HIKVISION', ipAddress: '192.168.254.16', managePortNo: 8000, connMode: 'plugplay' }, online: 'true', chanDetectResult: 'connect' },
+      { id: 2, sourceInputPortDescriptor: { proxyProtocol: 'HIKVISION', ipAddress: '192.168.254.2', managePortNo: 8000, connMode: 'plugplay' }, online: 'false', chanDetectResult: 'notExist' },
+    ],
+  },
+  '/ContentMgmt/record/storageMounts': { Mount: [{ id: 5, path: '/dev/sdb', dir: '/sdb1', descr: 'disk2, mount1' }] },
+};
+
+/** Installs a per-path table. Pass an Error as the value to make that endpoint
+ *  fail, which is how the permission-gated paths behave for real. */
+function mockDevice(overrides: Record<string, unknown | Error> = {}) {
+  const table: Record<string, unknown> = { ...LIVE };
+  for (const [path, value] of Object.entries(overrides)) {
+    if (value instanceof Error) delete table[path];
+    else table[path] = value;
+  }
+  vi.mocked(isapiGet).mockImplementation(async (_c: DeviceConfig, path: string) => {
+    if (!(path in table)) throw overrides[path] instanceof Error ? overrides[path] as Error : new Error(`endpoint unavailable: ${path}`);
+    return table[path];
+  });
+}
+
+type Health = {
+  status: string;
+  summary: string;
+  host: string;
+  profile: string;
+  findings: { severity: string; code: string; message: string; drill_into?: string }[];
+  channels: { total: number; online: number; offline: number; unknown: number; detail: { id: unknown; state: string; advice?: string }[] };
+  disks: { total: number; worstUsedPercent: number };
+  degraded: { endpoint: string; error: string }[];
+  events: { windowMs: number; types: string[] } | null;
+  device: { model: string; firmware: string } | null;
+};
+
+const codes = (h: Health) => h.findings.map((f) => f.code);
+
+describe('hd_site_health: the composed answer', () => {
+  it('reads the four endpoints it needs and nothing else', async () => {
+    mockDevice();
+    await runTool('hd_site_health', {}, cfg);
+    expect(vi.mocked(isapiGet).mock.calls.map((c) => c[1]).sort()).toEqual([
+      '/ContentMgmt/InputProxy/channels/status',
+      '/ContentMgmt/Storage/hdd',
+      '/ContentMgmt/record/storageMounts',
+      '/System/deviceInfo',
+    ]);
+  });
+
+  it('reports a healthy site as ok with no findings', async () => {
+    mockDevice({
+      '/ContentMgmt/Storage/hdd': { hdd: { id: 1, hddName: 'hdd1', status: 'ok', capacity: 3815447, freeSpace: 3433902 } },
+      '/ContentMgmt/InputProxy/channels/status': { InputProxyChannelStatus: [{ id: 1, sourceInputPortDescriptor: { ipAddress: '10.0.0.1' }, online: 'true', chanDetectResult: 'connect' }] },
+    });
+    const h = (await runTool('hd_site_health', {}, cfg)) as Health;
+    expect(h.status).toBe('ok');
+    expect(h.findings).toEqual([]);
+    expect(h.channels).toMatchObject({ total: 1, online: 1, offline: 0 });
+  });
+
+  it('never writes: it composes GETs only', async () => {
+    mockDevice();
+    await runTool('hd_site_health', {}, cfg);
+    expect(isapiPut).not.toHaveBeenCalled();
+    expect(isapiStream).not.toHaveBeenCalled();
+  });
+
+  it('identifies the device so the report is attributable', async () => {
+    mockDevice();
+    const h = (await runTool('hd_site_health', {}, cfg)) as Health;
+    expect(h.device).toMatchObject({ model: 'DS-7616NXI-K2/16P/VPro', firmware: 'V4.90.310' });
+    expect(h.host).toBe('1.2.3.4');
+  });
+});
+
+describe('hd_site_health: the online-is-a-string trap', () => {
+  it('reads "false" as offline, not as a truthy non-empty string', async () => {
+    // `if (c.online)` would mark this camera ONLINE, because "false" is truthy.
+    mockDevice();
+    const h = (await runTool('hd_site_health', {}, cfg)) as Health;
+    expect(h.channels.offline).toBe(1);
+    expect(h.channels.online).toBe(1);
+    expect(h.channels.detail.find((c) => c.id === 2)?.state).toBe('offline');
+  });
+
+  it('still accepts a real boolean, in case a firmware sends one', async () => {
+    mockDevice({
+      '/ContentMgmt/InputProxy/channels/status': {
+        InputProxyChannelStatus: [
+          { id: 1, sourceInputPortDescriptor: {}, online: true },
+          { id: 2, sourceInputPortDescriptor: {}, online: false },
+        ],
+      },
+    });
+    const h = (await runTool('hd_site_health', {}, cfg)) as Health;
+    expect(h.channels).toMatchObject({ online: 1, offline: 1, unknown: 0 });
+  });
+
+  it('treats a missing online field as unknown, never as offline', async () => {
+    // `online` does not exist on /ContentMgmt/InputProxy/channels. Reporting
+    // those as down would invent a full-site outage out of a schema difference.
+    mockDevice({
+      '/ContentMgmt/InputProxy/channels/status': {
+        InputProxyChannelStatus: [{ id: 1, sourceInputPortDescriptor: { ipAddress: '10.0.0.1' } }],
+      },
+    });
+    const h = (await runTool('hd_site_health', {}, cfg)) as Health;
+    expect(h.channels).toMatchObject({ total: 1, online: 0, offline: 0, unknown: 1 });
+    expect(codes(h)).toContain('CHANNEL_STATE_UNKNOWN');
+    expect(h.findings.find((f) => f.code === 'CHANNEL_STATE_UNKNOWN')?.severity).toBe('info');
+    expect(codes(h)).not.toContain('CAMERAS_OFFLINE');
+  });
+
+  it('turns chanDetectResult into an actionable next step', async () => {
+    mockDevice({
+      '/ContentMgmt/InputProxy/channels/status': {
+        InputProxyChannelStatus: [
+          { id: 1, sourceInputPortDescriptor: { ipAddress: '10.0.0.9', managePortNo: 554 }, online: 'false', chanDetectResult: 'netUnreachable' },
+        ],
+      },
+    });
+    const h = (await runTool('hd_site_health', {}, cfg)) as Health;
+    expect(h.channels.detail[0].advice).toMatch(/subnet|gateway|firewall/i);
+  });
+
+  it('escalates to critical when every single camera is down', async () => {
+    mockDevice({
+      '/ContentMgmt/InputProxy/channels/status': {
+        InputProxyChannelStatus: [
+          { id: 1, sourceInputPortDescriptor: {}, online: 'false', chanDetectResult: 'notExist' },
+          { id: 2, sourceInputPortDescriptor: {}, online: 'false', chanDetectResult: 'notExist' },
+        ],
+      },
+    });
+    const h = (await runTool('hd_site_health', {}, cfg)) as Health;
+    expect(h.findings.find((f) => f.code === 'CAMERAS_OFFLINE')?.severity).toBe('critical');
+    expect(h.status).toBe('critical');
+  });
+
+  it('stays a warning when only some cameras are down', async () => {
+    mockDevice();
+    const h = (await runTool('hd_site_health', {}, cfg)) as Health;
+    expect(h.findings.find((f) => f.code === 'CAMERAS_OFFLINE')?.severity).toBe('warning');
+  });
+});
+
+describe('hd_site_health: disk thresholds', () => {
+  const withDisk = (usedPercent: number, status = 'ok') => {
+    const cap = 1000;
+    mockDevice({
+      '/ContentMgmt/Storage/hdd': { hdd: { id: 1, hddName: 'hdd1', status, capacity: cap, freeSpace: cap - Math.round((cap * usedPercent) / 100) } },
+    });
+  };
+
+  it('warns at the warning threshold', async () => {
+    withDisk(85);
+    const h = (await runTool('hd_site_health', {}, cfg)) as Health;
+    expect(h.findings.find((f) => f.code === 'DISK_USAGE')?.severity).toBe('warning');
+    expect(codes(h)).not.toContain('DISK_FULL');
+  });
+
+  it('goes critical at the critical threshold', async () => {
+    withDisk(93);
+    const h = (await runTool('hd_site_health', {}, cfg)) as Health;
+    expect(h.findings.find((f) => f.code === 'DISK_FULL')?.severity).toBe('critical');
+    expect(h.status).toBe('critical');
+  });
+
+  it('honours caller-supplied thresholds, because "full" is site policy', async () => {
+    withDisk(70);
+    const h = (await runTool('hd_site_health', { diskWarnPercent: 60, diskCriticalPercent: 65 }, cfg)) as Health;
+    expect(codes(h)).toContain('DISK_FULL');
+  });
+
+  it('rejects thresholds that overlap instead of silently picking one', async () => {
+    mockDevice();
+    await expect(runTool('hd_site_health', { diskWarnPercent: 90, diskCriticalPercent: 80 }, cfg)).rejects.toThrow();
+    expect(isapiGet).not.toHaveBeenCalled();
+  });
+
+  it('flags a disk whose status is not ok even when it has room', async () => {
+    withDisk(10, 'error');
+    const h = (await runTool('hd_site_health', {}, cfg)) as Health;
+    const f = h.findings.find((x) => x.code === 'DISK_HEALTH');
+    expect(f?.severity).toBe('critical');
+    // It should say which tool answers it rather than leaving the agent to guess.
+    expect(f?.drill_into).toBe('hd_smart_test');
+  });
+
+  it('reports zero disks instead of an empty happy path', async () => {
+    mockDevice({ '/ContentMgmt/Storage/hdd': {} });
+    const h = (await runTool('hd_site_health', {}, cfg)) as Health;
+    expect(codes(h)).toContain('NO_DISKS');
+    expect(h.status).toBe('critical');
+  });
+
+  it('warns when nothing is mounted: a healthy disk nobody writes to', async () => {
+    mockDevice({ '/ContentMgmt/record/storageMounts': { Mount: [] } });
+    const h = (await runTool('hd_site_health', {}, cfg)) as Health;
+    expect(codes(h)).toContain('NO_STORAGE_MOUNTS');
+  });
+
+  it('handles several disks reported as a repeated tag', async () => {
+    mockDevice({
+      '/ContentMgmt/Storage/hdd': {
+        hdd: [
+          { id: 1, hddName: 'hdd1', status: 'ok', capacity: 1000, freeSpace: 200 },
+          { id: 2, hddName: 'hdd2', status: 'ok', capacity: 1000, freeSpace: 950 },
+        ],
+      },
+    });
+    const h = (await runTool('hd_site_health', {}, cfg)) as Health;
+    expect(h.disks.total).toBe(2);
+    expect(h.disks.worstUsedPercent).toBe(80);
+    expect(codes(h)).toEqual(expect.arrayContaining(['DISK_USAGE']));
+  });
+
+  it('does not emit a NaN usedPercent for a zero-capacity entry', async () => {
+    // NaN serialises to null, which reads as "no data" and hides a dead disk.
+    mockDevice({ '/ContentMgmt/Storage/hdd': { hdd: { id: 1, hddName: 'hdd1', status: 'ok', capacity: 0, freeSpace: 0 } } });
+    const h = (await runTool('hd_site_health', {}, cfg)) as Health;
+    expect(h.disks.worstUsedPercent).toBe(0);
+    expect((h.findings.find((f) => f.code === 'DISK_USAGE')?.message as string | undefined) ?? '').not.toContain('null');
+  });
+});
+
+describe('hd_site_health: partial failures stay visible', () => {
+  const forbidden = () => Object.assign(new Error('Device denied this operation (HTTP 403).'), { code: 'FORBIDDEN' });
+
+  it('reports a denied disk endpoint as UNKNOWN, not as "no disks"', async () => {
+    // The most dangerous bug this tool could have: a 403 becoming NO_DISKS.
+    mockDevice({ '/ContentMgmt/Storage/hdd': forbidden() });
+    const h = (await runTool('hd_site_health', {}, cfg)) as Health;
+    expect(codes(h)).toContain('STORAGE_UNREPORTED');
+    expect(codes(h)).not.toContain('NO_DISKS');
+    expect(h.degraded.map((d) => d.endpoint)).toContain('/ContentMgmt/Storage/hdd');
+    expect(h.status).toBe('critical');
+  });
+
+  it('reports a denied channel endpoint as UNKNOWN, not as "all cameras down"', async () => {
+    mockDevice({ '/ContentMgmt/InputProxy/channels/status': forbidden() });
+    const h = (await runTool('hd_site_health', {}, cfg)) as Health;
+    expect(codes(h)).toContain('CHANNEL_STATUS_UNREPORTED');
+    expect(codes(h)).not.toContain('CAMERAS_OFFLINE');
+    expect(h.channels).toMatchObject({ total: 0, online: 0, offline: 0, unknown: 0 });
+  });
+
+  it('keeps reporting the parts that did answer', async () => {
+    mockDevice({
+      '/ContentMgmt/Storage/hdd': forbidden(),
+      '/ContentMgmt/InputProxy/channels/status': forbidden(),
+    });
+    const h = (await runTool('hd_site_health', {}, cfg)) as Health;
+    expect(h.degraded).toHaveLength(2);
+    expect(h.device?.model).toBe('DS-7616NXI-K2/16P/VPro');
+    expect(h.summary).toContain('2 endpoint(s)');
+  });
+
+  it('does not throw when every endpoint fails', async () => {
+    mockDevice({
+      '/System/deviceInfo': forbidden(),
+      '/ContentMgmt/Storage/hdd': forbidden(),
+      '/ContentMgmt/InputProxy/channels/status': forbidden(),
+      '/ContentMgmt/record/storageMounts': forbidden(),
+    });
+    const h = (await runTool('hd_site_health', {}, cfg)) as Health;
+    expect(h.degraded).toHaveLength(4);
+    expect(h.device).toBeNull();
+    expect(h.status).toBe('critical');
+  });
+
+  it('names the tool that drills into each finding', async () => {
+    mockDevice({ '/ContentMgmt/Storage/hdd': forbidden() });
+    const h = (await runTool('hd_site_health', {}, cfg)) as Health;
+    expect(h.findings.find((f) => f.code === 'STORAGE_UNREPORTED')?.drill_into).toBe('hd_storage_checks');
+  });
+});
+
+describe('hd_site_health: alarms are opt-in', () => {
+  it('does not open the alarm stream by default', async () => {
+    mockDevice();
+    const h = (await runTool('hd_site_health', {}, cfg)) as Health;
+    expect(isapiStream).not.toHaveBeenCalled();
+    expect(h.events).toBeNull();
+  });
+
+  it('reads a bounded alarm window when asked, and reports what arrived', async () => {
+    mockDevice();
+    vi.mocked(isapiStream).mockResolvedValue({
+      parts: [
+        { headers: '', body: '', xml: { eventType: 'videoloss' } },
+        { headers: '', body: '', xml: { eventType: 'VMD' } },
+        { headers: '', body: '', xml: { eventType: 'videoloss' } },
+      ],
+      truncated: true,
+      elapsedMs: 2000,
+    });
+    const h = (await runTool('hd_site_health', { includeEvents: true, eventBudgetMs: 2000 }, cfg)) as Health;
+    const call = vi.mocked(isapiStream).mock.calls.at(-1)!;
+    expect(call[1]).toBe('/Event/notification/alertStream');
+    expect(call[2]).toMatchObject({ budgetMs: 2000 });
+    // de-duplicated: the same alarm type twice is one fact, not two.
+    expect(h.events?.types).toEqual(['videoloss', 'VMD']);
+  });
+
+  it('raises alarm-shaped events above plain ones', async () => {
+    mockDevice();
+    vi.mocked(isapiStream).mockResolvedValue({ parts: [{ headers: '', body: '', xml: { eventType: 'diskfull' } }], truncated: true, elapsedMs: 1000 });
+    const h = (await runTool('hd_site_health', { includeEvents: true }, cfg)) as Health;
+    expect(h.findings.find((f) => f.code === 'ACTIVE_EVENTS')?.severity).toBe('warning');
+  });
+
+  it('leaves an empty alarm window out of the findings entirely', async () => {
+    // The NVR is quiet inside the budget; that is not news.
+    mockDevice();
+    vi.mocked(isapiStream).mockResolvedValue({ parts: [], truncated: true, elapsedMs: 2000 });
+    const h = (await runTool('hd_site_health', { includeEvents: true }, cfg)) as Health;
+    expect(codes(h)).not.toContain('ACTIVE_EVENTS');
+    expect(h.events?.types).toEqual([]);
+  });
+
+  it('a failed alarm read degrades the report instead of failing it', async () => {
+    mockDevice();
+    vi.mocked(isapiStream).mockRejectedValue(new Error('socket hang up'));
+    const h = (await runTool('hd_site_health', { includeEvents: true }, cfg)) as Health;
+    expect(h.degraded.map((d) => d.endpoint)).toContain('/Event/notification/alertStream');
+    // Storage and channels still reported.
+    expect(h.disks.total).toBe(1);
+  });
+
+  it('rejects an unbounded alarm window before opening a socket', async () => {
+    mockDevice();
+    await expect(runTool('hd_site_health', { includeEvents: true, eventBudgetMs: 600_000 }, cfg)).rejects.toThrow();
+    expect(isapiStream).not.toHaveBeenCalled();
   });
 });
