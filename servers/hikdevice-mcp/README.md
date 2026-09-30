@@ -85,6 +85,18 @@ el archivo aplica en la **siguiente llamada**, sin reiniciar nada.
 **No pongas credenciales en `environment`**: el servicio en background no
 hereda tu shell. El server las lee del `.env` de la raíz y de `secrets/`.
 
+Antes de cablear nada, verifica la instalación:
+
+```sh
+pnpm selfcheck
+```
+
+Este server concentra los fallos que más se repiten: `HIKDEVICE_PROFILES` que
+lista equipos sin archivo, varios grabadores sin lista (el server elige uno
+**arbitrario** en cada llamada), `.env` con `HIKDEVICE_USER` vacío, y
+permisos abiertos en `secrets/` en POSIX. La salida no contiene valores de
+secreto, así que puedes pegarla en el ticket.
+
 No hay `live-verify.mjs` para este server (los otros dos sí). Para ejercitarlo
 en vivo: script temporal contra `runTool` con un `DeviceProfile` y bórralo
 después.

@@ -51,6 +51,51 @@ pnpm --filter @hikmcp/shared exec vitest run test/isapi.test.ts
 `pnpm lint` es solo `scripts/check-no-secrets.mjs` (bloquea `.env`, `.pem` y
 `.key` trackeados). No hay eslint ni prettier.
 
+## Diagnóstico: `pnpm selfcheck`
+
+Si algo no arranca, **no adivines**. Este comando revisa la instalación y dice
+qué está mal:
+
+```sh
+pnpm selfcheck
+```
+
+14 checks · sale con código 1 si hay errores · la salida **no contiene ningún
+valor de secreto**, así que es pegable en un ticket tal cual.
+
+```
+[WARN ] HC_READWRITE
+  HikCentral is read/write: 6 write tools (PTZ, doors, alarm, download) are registered.
+  -> Set HIKCENTRAL_READONLY=1 if nobody needs to move hardware.
+...
+14 checks · 0 error(s) · 2 warning(s)
+
+This report contains no secret values. Safe to paste into a ticket.
+```
+
+Coge los fallos que de verdad comete un autoinstalador:
+
+- **`.env` con variables declaradas pero vacías** — el efecto de copiar
+  `.env.example` y no rellenarlo.
+- **`HIKCENTRAL_CA_FILE` sin `NODE_EXTRA_CA_CERTS`** — la CA queda configurada
+  y nunca se usa, así que el TLS sigue fallando.
+- **Equipos sin `HIKDEVICE_PROFILES`** — con varios grabadores, el server elige
+  uno **arbitrario** en cada llamada.
+- **`dist/` más viejo que `src/`** — un fallo invisible: la tool simplemente no
+  aparece, porque el server corre el binario compilado.
+- **Las 4 constantes de HPP que parecen variables de entorno**
+  (`HPP_TIMEOUT_MS` y compañía) — las pones y no hacen nada.
+- `NODE_TLS_REJECT_UNAUTHORIZED=0`, `.env` versionado, permisos abiertos en
+  `secrets/`, Node demasiado viejo.
+
+Es un script y no una tool MCP a propósito: corre **antes** de que el server
+pueda arrancar, y es para la persona que instala, no para el agente.
+
+> Se llama `selfcheck` y no `doctor` porque **`doctor` es un comando interno de
+> pnpm**: un script con ese nombre queda tapado, y `pnpm doctor` ejecuta el de
+> pnpm en lugar del nuestro. Si añades un script nuevo, comprueba que su nombre
+> no choque con los comandos de pnpm.
+
 ## Configuración
 
 Copia `.env.example` a `.env` en la raíz. **Nunca se commitea**; el guard de
@@ -167,8 +212,11 @@ docs/superpowers/           specs y planes de implementación
 
 ## Empezar por aquí
 
-Las dos primeras tools de la lista son las que dan la respuesta completa con
-una sola llamada, y cada finding dice qué tool hay que usar para profundizar.
+Si algo no arranca o una tool no aparece, ve a `pnpm selfcheck` antes de nada.
+
+Después, las dos primeras tools de la lista son las que dan la respuesta
+completa con una sola llamada, y cada finding dice qué tool hay que usar para
+profundizar.
 
 1. `hc_site_health` — el estado del sitio **visto desde el gateway**: versión
    de la plataforma, grabadores, cámaras en línea o caídas, y una advertencia
