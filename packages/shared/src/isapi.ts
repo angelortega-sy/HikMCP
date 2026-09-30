@@ -157,6 +157,138 @@ export async function isapiRequest(
   return parseIsapiBody(text, `${method} ${uri}`);
 }
 
+/**
+ * Bounded read of a long-lived ISAPI stream (`/Event/notification/alertStream`).
+ *
+ * The device never closes this connection: it emits a part per event and a
+ * heartbeat part roughly every 10s. A plain isapiGet() would hang forever, so
+ * this walks a fixed time budget instead and always aborts in `finally`.
+ *
+ * Verified live: the stream answers `content-type: multipart/mixed;boundary=boundary`
+ * with parts shaped `<EventNotificationAlert version="1.0" ...><eventType>videoloss
+ * </eventType><eventState>inactive</eventState>...`, and the firmware writes
+ * the device's own timezone into dateTime (e.g. 2026-09-29T16:33:29-06:00).
+ */
+export interface StreamPart {
+  headers: string;
+  body: string;
+  xml?: unknown;
+}
+
+export interface StreamResult {
+  parts: StreamPart[];
+  /** True when the budget ran out with the stream still open (the normal case). */
+  truncated: boolean;
+  elapsedMs: number;
+}
+
+export function parseMultipart(buffer: string, boundary: string): StreamPart[] {
+  const out: StreamPart[] = [];
+  const sep = `--${boundary}`;
+  for (const raw of buffer.split(sep)) {
+    const chunk = raw.trim();
+    if (!chunk || chunk === '--') continue;
+    const nl = chunk.indexOf('\r\n\r\n') >= 0 ? '\r\n\r\n' : '\n\n';
+    const cut = chunk.indexOf(nl);
+    if (cut < 0) continue;
+    const headers = chunk.slice(0, cut).trim();
+    const body = chunk.slice(cut + nl.length).trim();
+    const part: StreamPart = { headers, body };
+    if (body.startsWith('<')) {
+      try { part.xml = xmlToObject(body); } catch { part.xml = undefined; }
+    }
+    out.push(part);
+  }
+  return out;
+}
+
+/** Digest handshake + bounded stream read. `budgetMs` is a hard wall-clock cap. */
+export async function isapiStream(
+  cfg: DeviceConfig,
+  path: string,
+  opts: { budgetMs?: number; maxParts?: number; fetchFn?: FetchFn } = {},
+): Promise<StreamResult> {
+  const budgetMs = opts.budgetMs ?? 5000;
+  const maxParts = opts.maxParts ?? 20;
+  const fetchFn = opts.fetchFn ?? fetch;
+  const uri = `${ISAPI_PREFIX}${path}`;
+  const base = `http://${cfg.host}${uri}`;
+
+  // The handshake leg is bounded by the normal request timeout: it must come
+  // back with the challenge or we have nothing to sign.
+  const probe = await fetchFn(base, { method: 'GET', signal: AbortSignal.timeout(cfg.timeoutMs ?? 10_000) });
+  // Nothing reads the 401 body, so drop the socket instead of leaking it.
+  void probe.body?.cancel().catch(() => {});
+  if (probe.status !== 401) {
+    if (probe.status === 200) {
+      // Already authenticated (some firmwares allow it) but we must not leak it.
+      throw new HcError('AUTH', `Device accepted the stream request without a challenge on ${uri}; the Digest handshake could not be completed.`);
+    }
+    throw new HcError(`HTTP_${probe.status}`, `Device HTTP ${probe.status} before the Digest challenge on ${uri}`);
+  }
+  const challenge = parseDigestChallenge(probe.headers.get('www-authenticate'));
+  if (!challenge) throw new HcError('AUTH', `Device sent no usable Digest challenge for ${uri}.`);
+  if (challenge.qop && challenge.qop !== 'auth') {
+    throw new HcError('AUTH', `Device requires qop="${challenge.qop}"; this client only implements qop=auth (${uri}).`);
+  }
+
+  // The controller must exist BEFORE the fetch and be passed as its `signal`:
+  // an AbortController that is never wired to the request cannot interrupt the
+  // pending `reader.read()`, which is exactly the hang this budget exists to
+  // prevent. The device keeps this connection open forever.
+  const controller = new AbortController();
+  let res: Response;
+  try {
+    res = await fetchFn(base, {
+      method: 'GET',
+      headers: { Authorization: buildAuthorization(cfg, 'GET', uri, challenge), Connection: 'keep-alive' },
+      signal: controller.signal,
+    });
+  } catch (e) {
+    throw new HcError('NETWORK', `Device did not open the stream on ${uri}: ${(e as Error).message}`);
+  }
+  if (res.status === 401) throw new HcError('AUTH', 'Device rejected the credentials for HIKDEVICE_USER.');
+  if (!res.ok || !res.body) throw new HcError(`HTTP_${res.status}`, `Device HTTP ${res.status} on GET ${uri}`);
+
+  const ctype = res.headers.get('content-type') ?? '';
+  const bm = /boundary=(?:"([^"]+)"|([^;]+))/i.exec(ctype);
+  if (!bm) throw new HcError('BAD_BODY', `Expected a multipart stream from ${uri} but content-type was "${ctype}".`);
+
+  const boundary = (bm[1] ?? bm[2]).trim();
+  const timer = setTimeout(() => controller.abort(), budgetMs);
+  const started = Date.now();
+  let buffer = '';
+  // False only if the device closed the connection itself, which the alert
+  // stream does not do: reaching the end of the budget is the normal case.
+  let truncated = true;
+  try {
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) { truncated = false; break; }
+      buffer += decoder.decode(value, { stream: true });
+      // Stop early once the caller has enough: the stream never ends on its own.
+      // A boundary marker is only trustworthy as a terminator once the NEXT one
+      // has arrived, so `maxParts` complete parts need `maxParts + 1` markers
+      // (counting the leading one). The trailing partial part is discarded by
+      // parseMultipart, which requires a terminator to close a part.
+      if ((buffer.match(new RegExp(`--${boundary}`, 'g')) ?? []).length > maxParts) break;
+    }
+  } catch (e) {
+    // Aborting mid-read is the intended way out of a never-ending stream.
+    if (!controller.signal.aborted) {
+      throw new HcError('NETWORK', `Stream on ${uri} failed: ${(e as Error).message}`);
+    }
+  } finally {
+    clearTimeout(timer);
+    // Always drop the socket: leaving it open holds a session on the device and
+    // leaks the socket for the life of this process.
+    controller.abort();
+  }
+  return { parts: parseMultipart(buffer, boundary).slice(0, maxParts), truncated, elapsedMs: Date.now() - started };
+}
+
 // ISAPI answers XML even when asked for JSON. Verified live against a
 // DS-7616NXI-K2/16P/VPro, firmware V4.90.310:
 //   Accept: application/json -> content-type: application/xml

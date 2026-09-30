@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { isapiGet, isapiPut, type DeviceConfig } from '@hikmcp/shared';
+import { isapiGet, isapiPut, isapiStream, type DeviceConfig } from '@hikmcp/shared';
 import { TOOL_DEFS, runTool, visibleTools } from '../src/tools.js';
 
 vi.mock('@hikmcp/shared', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@hikmcp/shared')>();
-  return { ...actual, isapiGet: vi.fn(), isapiPut: vi.fn() };
+  return { ...actual, isapiGet: vi.fn(), isapiPut: vi.fn(), isapiStream: vi.fn() };
 });
 
 const cfg: DeviceConfig = { host: '1.2.3.4', user: 'u', pass: 'p' };
@@ -18,18 +18,21 @@ const lastGet = () => {
 afterEach(() => {
   vi.mocked(isapiGet).mockReset();
   vi.mocked(isapiPut).mockReset();
+  vi.mocked(isapiStream).mockReset();
 });
 
 describe('TOOL_DEFS gate', () => {
-  it('exposes exactly the 10 hd_* tools', () => {
-    expect(TOOL_DEFS.map((t) => t.name)).toHaveLength(10);
+  it('exposes exactly the 13 hd_* tools', () => {
+    expect(TOOL_DEFS.map((t) => t.name)).toHaveLength(13);
   });
 
   it('lists the same tool names an integrator would expect', () => {
     expect(TOOL_DEFS.map((t) => t.name)).toEqual([
       'hd_device_info', 'hd_system_info', 'hd_storage_checks',
       'hd_input_channels', 'hd_channel_status', 'hd_network_interfaces',
-      'hd_storage_mounts', 'hd_record_tracks', 'hd_smart_test', 'hd_reboot',
+      'hd_storage_mounts', 'hd_record_tracks',
+      'hd_event_capabilities', 'hd_event_stream', 'hd_event_subscribe',
+      'hd_smart_test', 'hd_reboot',
     ]);
   });
 
@@ -40,29 +43,36 @@ describe('TOOL_DEFS gate', () => {
   it('marks only the state-changing tools as writes', () => {
     // Cross-check: anything that looks destructive must be declared a write.
     for (const t of TOOL_DEFS) {
-      if (/(reboot|delete|remove|restore|shutdown|format|config|start)/i.test(t.name)) {
+      if (/(reboot|delete|remove|restore|shutdown|format|config|start|subscrib)/i.test(t.name)) {
         expect(t.write, `${t.name} looks destructive but is not marked write`).toBe(true);
       }
     }
-    expect(TOOL_DEFS.filter((t) => t.write).map((t) => t.name)).toEqual(['hd_smart_test', 'hd_reboot']);
+    expect(TOOL_DEFS.filter((t) => t.write).map((t) => t.name)).toEqual(['hd_event_subscribe', 'hd_smart_test', 'hd_reboot']);
   });
 });
 
 describe('readonly enforcement', () => {
-  it('hides hd_reboot when the device config is readonly', () => {
+  it('hides the write tools when the device config is readonly', () => {
     expect(visibleTools({ ...cfg, readOnly: true })).toEqual([
       'hd_device_info', 'hd_system_info', 'hd_storage_checks',
       'hd_input_channels', 'hd_channel_status', 'hd_network_interfaces',
       'hd_storage_mounts', 'hd_record_tracks',
+      'hd_event_capabilities', 'hd_event_stream',
     ]);
   });
 
   it('shows every tool when not readonly', () => {
-    expect(visibleTools(cfg)).toHaveLength(10);
+    expect(visibleTools(cfg)).toHaveLength(13);
   });
 
   it('refuses to run hd_reboot in readonly mode even if called directly', async () => {
     await expect(runTool('hd_reboot', { confirmed: true }, { ...cfg, readOnly: true }))
+      .rejects.toThrow(/READONLY/);
+    expect(isapiPut).not.toHaveBeenCalled();
+  });
+
+  it('refuses to run hd_event_subscribe in readonly mode even if called directly', async () => {
+    await expect(runTool('hd_event_subscribe', { eventTypes: ['VMD'], confirmed: true }, { ...cfg, readOnly: true }))
       .rejects.toThrow(/READONLY/);
     expect(isapiPut).not.toHaveBeenCalled();
   });
@@ -263,5 +273,84 @@ describe('device alias routing', () => {
 describe('unknown tools', () => {
   it('names the available tools instead of failing opaquely', async () => {
     await expect(runTool('hd_not_a_tool', {}, cfg)).rejects.toThrow(/hd_device_info/);
+  });
+});
+
+describe('alarm events (ISAPI chapter 12, arming mode)', () => {
+  it('hd_event_capabilities asks the device which event types it can report', async () => {
+    vi.mocked(isapiGet).mockResolvedValue({ EventList: { Event: [{ type: 'VMD' }] } });
+    await runTool('hd_event_capabilities', {}, cfg);
+    expect(lastGet()![1]).toBe('/Event/notification/subscribeEventCap');
+  });
+
+  it('hd_event_stream reads the multipart stream and returns parsed events', async () => {
+    vi.mocked(isapiStream).mockResolvedValue({
+      parts: [
+        { headers: 'Content-Type: application/xml', body: '<a/>', xml: { eventType: 'videoloss' } },
+        { headers: 'Content-Type: application/xml', body: '<b/>', xml: { eventType: 'VMD' } },
+      ],
+      truncated: true,
+      elapsedMs: 5000,
+    });
+    const out = (await runTool('hd_event_stream', {}, cfg)) as { events: unknown[]; returned: number; truncated: boolean };
+    expect(out.returned).toBe(2);
+    expect(out.truncated).toBe(true);
+    expect(out.events[0]).toEqual({ eventType: 'videoloss' });
+  });
+
+  it('reports a truncated stream as expected, not as a failure', async () => {
+    // The device never closes this connection, so `truncated: true` is the
+    // normal outcome and the tool must not throw.
+    vi.mocked(isapiStream).mockResolvedValue({ parts: [], truncated: true, elapsedMs: 5000 });
+    const out = (await runTool('hd_event_stream', {}, cfg)) as { returned: number; truncated: boolean; hint: string };
+    expect(out.returned).toBe(0);
+    expect(out.truncated).toBe(true);
+    expect(out.hint).toMatch(/interval/);
+  });
+
+  it('always passes a bounded budget so the call cannot hang the client', async () => {
+    vi.mocked(isapiStream).mockResolvedValue({ parts: [], truncated: true, elapsedMs: 500 });
+    await runTool('hd_event_stream', {}, cfg);
+    const call = vi.mocked(isapiStream).mock.calls.at(-1)!;
+    expect(call[1]).toBe('/Event/notification/alertStream');
+    expect(call[2]).toMatchObject({ budgetMs: 5000, maxParts: 20 });
+  });
+
+  it('rejects a budget above the ceiling before opening a socket', async () => {
+    await expect(runTool('hd_event_stream', { budgetMs: 600_000 }, cfg)).rejects.toThrow();
+    expect(isapiStream).not.toHaveBeenCalled();
+  });
+
+  it('rejects a budget below the floor so the stream is not useless', async () => {
+    await expect(runTool('hd_event_stream', { budgetMs: 10 }, cfg)).rejects.toThrow();
+    expect(isapiStream).not.toHaveBeenCalled();
+  });
+
+  it('hd_event_subscribe refuses without confirmation and never touches the device', async () => {
+    await expect(runTool('hd_event_subscribe', { eventTypes: ['VMD'] }, cfg)).rejects.toThrow(/confirmed/);
+    expect(isapiPut).not.toHaveBeenCalled();
+  });
+
+  it('hd_event_subscribe defaults to dry_run and prints the body it would send', async () => {
+    const out = (await runTool('hd_event_subscribe', { eventTypes: ['VMD', 'diskfull'], confirmed: true }, cfg)) as
+      { dry_run: boolean; path: string; method: string; body: { eventList: { event: { type: string }[] } } };
+    expect(out.dry_run).toBe(true);
+    expect(out.path).toBe('/Event/notification/subscribeEvent');
+    expect(out.method).toBe('PUT');
+    expect(out.body.eventList.event.map((e) => e.type)).toEqual(['VMD', 'diskfull']);
+    expect(isapiPut).not.toHaveBeenCalled();
+  });
+
+  it('hd_event_subscribe sends the ISAPI XML shape when dry_run is off', async () => {
+    vi.mocked(isapiPut).mockResolvedValue({});
+    await runTool('hd_event_subscribe', { eventTypes: ['VMD'], confirmed: true, dry_run: false }, cfg);
+    const call = vi.mocked(isapiPut).mock.calls.at(-1)!;
+    expect(call[1]).toBe('/Event/notification/subscribeEvent');
+    expect(call[2]).toEqual({ eventList: { event: [{ type: 'VMD' }] } });
+  });
+
+  it('rejects an empty event type list', async () => {
+    await expect(runTool('hd_event_subscribe', { eventTypes: [], confirmed: true }, cfg)).rejects.toThrow();
+    expect(isapiPut).not.toHaveBeenCalled();
   });
 });

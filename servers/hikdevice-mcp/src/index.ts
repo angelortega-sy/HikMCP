@@ -3,7 +3,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
 import { createDeviceProfileLoader, loadEnvFile, redact } from '@hikmcp/shared';
-import { TOOL_DEFS, rebootBody, runTool, smartBody, visibleTools } from './tools.js';
+import { TOOL_DEFS, eventStreamBody, eventSubscribeBody, rebootBody, runTool, smartBody, visibleTools } from './tools.js';
 
 // MCP clients spawn us with their own environment, which usually lacks operator
 // secrets. Fall back to a .env file; real process env always wins.
@@ -37,6 +37,9 @@ if (visible.has('hd_channel_status')) wrap('hd_channel_status', { ...dev });
 if (visible.has('hd_network_interfaces')) wrap('hd_network_interfaces', { ...dev });
 if (visible.has('hd_storage_mounts')) wrap('hd_storage_mounts', { ...dev });
 if (visible.has('hd_record_tracks')) wrap('hd_record_tracks', { ...dev });
+if (visible.has('hd_event_capabilities')) wrap('hd_event_capabilities', { ...dev });
+if (visible.has('hd_event_stream')) wrap('hd_event_stream', { ...eventStreamBody.shape, ...dev });
+if (visible.has('hd_event_subscribe')) wrap('hd_event_subscribe', { ...eventSubscribeBody.shape, ...dev });
 if (visible.has('hd_smart_test')) wrap('hd_smart_test', { ...smartBody.shape, ...dev });
 if (visible.has('hd_reboot')) wrap('hd_reboot', { ...rebootBody.shape, ...dev });
 

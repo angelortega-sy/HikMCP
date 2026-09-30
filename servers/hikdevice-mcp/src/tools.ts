@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { auditLog, HcError, isapiGet, isapiPut, resolveDeviceProfile, type DeviceConfig, type DeviceProfile, type DeviceProfileLoader } from '@hikmcp/shared';
+import { auditLog, HcError, isapiGet, isapiPut, isapiStream, resolveDeviceProfile, type DeviceConfig, type DeviceProfile, type DeviceProfileLoader } from '@hikmcp/shared';
 
 // ISAPI (Hikvision's native REST API on the device itself) is a different API
 // from the HikCentral artemis gateway, and it is deliberately a different MCP
@@ -19,6 +19,9 @@ export const TOOL_DEFS = [
   { name: 'hd_network_interfaces', write: false },
   { name: 'hd_storage_mounts', write: false },
   { name: 'hd_record_tracks', write: false },
+  { name: 'hd_event_capabilities', write: false },
+  { name: 'hd_event_stream', write: false },
+  { name: 'hd_event_subscribe', write: true },
   { name: 'hd_smart_test', write: true },
   { name: 'hd_reboot', write: true },
 ] as const;
@@ -41,6 +44,20 @@ export const rebootBody = z.object({
 });
 
 export const hddBody = z.object({ hddId: z.coerce.number().int().min(0) });
+
+// Chapter 12 Arming Mode. The stream is long-lived, so the caller always sets a
+// budget: the tool aborts and returns whatever arrived inside that window.
+// Bounds are ceilings on purpose — an MCP call must not hang the client.
+export const eventStreamBody = z.object({
+  budgetMs: z.number().int().min(500).max(30_000).default(5000),
+  maxParts: z.number().int().min(1).max(100).default(20),
+});
+
+export const eventSubscribeBody = z.object({
+  eventTypes: z.array(z.string().min(1)).min(1).max(64),
+  confirmed: z.boolean(),
+  dry_run: z.boolean().default(true),
+});
 
 // ISAPI chapter 11: /ContentMgmt/Storage/hdd/<ID>/SMARTTest/{start,status}.
 // Starting a self-test spins a disk up hard, so it is a write with the same
@@ -167,6 +184,44 @@ async function runInner(name: string, args: Record<string, unknown>, cfg: Device
     case 'hd_record_tracks': {
       infoBody.parse(args);
       return isapiGet(cfg, '/ContentMgmt/record/tracks?format=json');
+    }
+    // ISAPI chapter 12, "Receive Alarm/Event in Arming Mode": the platform asks
+    // the device for the alarm stream with a plain GET and the device answers
+    // with a never-ending multipart stream. That is what makes LAN integrations
+    // viable: the device is polled, so the integrator never has to expose a
+    // public endpoint (unlike the gateway's eventDest, which is push).
+    case 'hd_event_capabilities': {
+      infoBody.parse(args);
+      return isapiGet(cfg, '/Event/notification/subscribeEventCap');
+    }
+    case 'hd_event_stream': {
+      // Read-only: this is a subscription/GET, it does not reconfigure the
+      // device. The budget is a hard cap so the tool always returns.
+      const p = eventStreamBody.parse(args);
+      const res = await isapiStream(cfg, '/Event/notification/alertStream', {
+        budgetMs: p.budgetMs,
+        maxParts: p.maxParts,
+      });
+      const events = res.parts.filter((x) => x.xml !== undefined).map((x) => x.xml);
+      return {
+        events,
+        returned: events.length,
+        parts: res.parts.length,
+        elapsedMs: res.elapsedMs,
+        // The stream has no natural end, so "truncated" is the expected result
+        // and must not be read as an error.
+        truncated: res.truncated,
+        hint: 'Arming Mode is a poll: this tool reads a short window. For continuous monitoring run it on an interval.',
+      };
+    }
+    // Configuring which event types the device pushes/serves changes device
+    // state, so subscribe and unsubscribe are writes with the double gate.
+    case 'hd_event_subscribe': {
+      const p = eventSubscribeBody.parse(args);
+      const path = '/Event/notification/subscribeEvent';
+      if (!p.confirmed) throw new Error('Refused: retry with confirmed:true after explicit user approval. Subscribing changes how the device reports alarms.');
+      if (p.dry_run) return { dry_run: true, path, method: 'PUT', body: { eventList: { event: p.eventTypes.map((type) => ({ type })) } } };
+      return isapiPut(cfg, path, { eventList: { event: p.eventTypes.map((type) => ({ type })) } });
     }
     // ISAPI chapter 11 disk health. `start` is a write (destructive to
     // performance) so it needs the double gate, same as reboot.
