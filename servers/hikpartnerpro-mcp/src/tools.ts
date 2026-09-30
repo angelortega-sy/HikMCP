@@ -22,7 +22,9 @@ export async function runTool(name: string, args: Record<string, unknown>, deps:
 async function runInner(name: string, args: Record<string, unknown>, client: HppClient): Promise<unknown> {
   switch (name) {
     case 'hpp_whoami': {
-      const a = client.currentAuth();
+      // ensureAuth, not currentAuth: this is the first tool anyone calls, so it
+      // must be the one that goes and gets a token instead of complaining.
+      const a = await client.ensureAuth();
       return { areaDomain: a.areaDomain, token_valid_ms: Math.max(0, a.expireTime - Date.now()) };
     }
     case 'hpp_site_list':

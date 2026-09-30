@@ -20,6 +20,10 @@ export interface HppClient {
   hppPost(path: string, body?: unknown): Promise<unknown>;
   hppPostPaged(path: string, body?: Record<string, unknown>): Promise<unknown[]>;
   currentAuth(): HppAuth;
+  /** Fetch the token if we do not have a live one yet. `hpp_whoami` uses this:
+   *  it is the first tool anyone calls, and currentAuth() is synchronous so it
+   *  used to answer "HPP token not fetched yet" on a perfectly healthy client. */
+  ensureAuth(): Promise<HppAuth>;
 }
 
 type FetchFn = (url: string, init: RequestInit) => Promise<Response>;
@@ -128,8 +132,9 @@ export function createHppClient(cfg: HppConfig, fetchFn: FetchFn = fetch, now: (
   return {
     hppPost,
     hppPostPaged,
+    ensureAuth,
     currentAuth: () => {
-      if (!auth) throw new HppError('AUTH', 'HPP token not fetched yet');
+      if (!auth) throw new HppError('AUTH', 'HPP token not fetched yet (call ensureAuth() first)');
       return { ...auth };
     },
   };

@@ -10,7 +10,7 @@ cliente de red.
 | `servers/hikcentral-mcp` | HikCentral Professional (on-prem) | Artemis OpenAPI, HMAC | 25 `hc_*` (19 read + 6 write) | V3.1.0.0 |
 | `servers/hikpartnerpro-mcp` | Hik-Partner Pro (cloud) | OpenAPI V2.15.500, Bearer | 8 `hpp_*` (solo lectura) | gateway real |
 | `servers/hikdevice-mcp` | ISAPI nativa del grabador | Digest MD5, HTTP puerto 80 | 14 `hd_*` (11 read + 3 write) | V4.90.310 |
-| `packages/shared` | — | — | — | 345 tests en total |
+| `packages/shared` | — | — | — | 347 tests en total |
 
 ## Por qué tres servidores y no uno
 
@@ -93,14 +93,16 @@ por `mtime`): no hay que reiniciar ni el cliente MCP ni el server. Detalle en
 
 ### Cablear el cliente
 
-`opencode.jsonc` (en la raíz, commiteado) ya trae `hikcentral` y `hikdevice`
-listos. **No pongas credenciales ahí**: el servicio en background no hereda tu
-shell, así que las referencias `{env:VAR}` de la documentación de OpenCode no
-funcionan — el server las lee del `.env` y de `secrets/`.
+`opencode.jsonc` (en la raíz, commiteado) ya trae **los tres** servers
+listos: `hikcentral`, `hikdevice` y `hikpartnerpro`. **No pongas credenciales
+ahí**: el servicio en background no hereda tu shell, así que las referencias
+`{env:VAR}` de la documentación de OpenCode no funcionan — cada server las lee
+del `.env` y de `secrets/`.
 
-`hikpartnerpro` no está cableado porque requiere internet y credenciales
-cloud; añádelo tú cuando las tengas. Configuración equivalente para Claude
-Desktop en `servers/hikpartnerpro-mcp/README.md`.
+`hikpartnerpro` es el único que sale a internet. Si no hay red o el token
+caduca, su arranque falla y el cliente reporta `Connection closed`: es un
+fallo esperable, no un bug. Configuración equivalente para Claude Desktop en
+`servers/hikpartnerpro-mcp/README.md`.
 
 ## Modelo de seguridad
 

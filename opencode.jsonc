@@ -28,6 +28,16 @@
           "HIKDEVICE_TIMEOUT_MS": "10000",
         },
       },
+      "hikpartnerpro": {
+        "type": "local",
+        "command": ["node", "servers/hikpartnerpro-mcp/dist/index.js"],
+        "cwd": ".",
+        // Credenciales: NO van aqui. El server las lee del .env de la raiz
+        // (git-ignored). Ojo: HPP_TIMEOUT_MS NO es configurable, es constante
+        // del cliente (10s).
+        // Unico server que sale a internet: sin red o sin token el arranque
+        // falla con "Connection closed" y este server desaparece del cliente.
+      },
     },
   },
 }

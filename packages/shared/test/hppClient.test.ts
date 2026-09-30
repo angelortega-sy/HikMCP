@@ -29,6 +29,33 @@ describe('readHppConfig', () => {
 });
 
 describe('createHppClient auth', () => {
+  it('ensureAuth() fetches the token, so the first tool call can work', async () => {
+    // Regression: hpp_whoami is what anyone calls first, and it used to answer
+    // "HPP token not fetched yet" because currentAuth() is synchronous and
+    // never asked for a token. ensureAuth() is the way out.
+    const fetchFn = vi.fn()
+      .mockResolvedValue(ok({ accessToken: 'tok', expireTime: BASE + 7 * 86400_000, areaDomain: 'https://apiius.hik-partner.com' }));
+    const c = createHppClient(cfg, fetchFn, () => BASE);
+
+    const a = await c.ensureAuth();
+
+    expect(a.accessToken).toBe('tok');
+    expect(fetchFn).toHaveBeenCalledTimes(1);
+    // And now the sync accessor works, because there IS a token.
+    expect(c.currentAuth().areaDomain).toBe('https://apiius.hik-partner.com');
+  });
+
+  it('ensureAuth() reuses the cached token instead of fetching again', async () => {
+    const fetchFn = vi.fn()
+      .mockResolvedValue(ok({ accessToken: 'tok', expireTime: BASE + 7 * 86400_000, areaDomain: 'https://apiius.hik-partner.com' }));
+    const c = createHppClient(cfg, fetchFn, () => BASE);
+
+    await c.ensureAuth();
+    await c.ensureAuth();
+
+    expect(fetchFn).toHaveBeenCalledTimes(1);
+  });
+
   it('fetches token from the fixed token host and uses areaDomain for data', async () => {
     const fetchFn = vi.fn()
       .mockResolvedValueOnce(ok({ accessToken: 'tok', expireTime: BASE + 7 * 86400_000, areaDomain: 'https://apiius.hik-partner.com' }))
