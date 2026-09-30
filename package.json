@@ -1,10 +1,11 @@
 {
   "name": "hikmcp",
-  "private": true,
-  "version": "0.1.0",
+  "version": "1.0.0",
+  "license": "Apache-2.0",
   "packageManager": "pnpm@10.34.6",
   "engines": { "node": ">=22.12" },
   "scripts": {
+    "bootstrap": "pnpm -r --if-present build && pnpm selfcheck",
     "selfcheck": "node scripts/doctor.mjs",
     "verify-registration": "node scripts/verify-registration.mjs",
     "lint": "node scripts/check-no-secrets.mjs",

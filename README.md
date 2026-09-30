@@ -33,7 +33,7 @@ solo si el cliente tiene esa tecnología; no dependen entre sí.
 
 ```sh
 pnpm install                    # Node >= 22.12, pnpm 10.34.6
-pnpm -r --if-present build      # OBLIGATORIO antes de test o de arrancar
+pnpm bootstrap                  # build OBLIGATORIO + selfcheck; un solo comando
 pnpm lint && pnpm typecheck && pnpm test
 ```
 
@@ -60,7 +60,7 @@ qué está mal:
 pnpm selfcheck
 ```
 
-14 checks · sale con código 1 si hay errores · la salida **no contiene ningún
+16 checks · sale con código 1 si hay errores · la salida **no contiene ningún
 valor de secreto**, así que es pegable en un ticket tal cual.
 
 ```
@@ -149,6 +149,10 @@ caduca, su arranque falla y el cliente reporta `Connection closed`: es un
 fallo esperable, no un bug. Configuración equivalente para Claude Desktop en
 `servers/hikpartnerpro-mcp/README.md`.
 
+Guía paso a paso con comandos (cwd, restart del servicio, las dos rutas de
+config de Claude Desktop clásico vs Store, y tabla de síntomas):
+`docs/CONEXION-CLIENTES.md`.
+
 ## Modelo de seguridad
 
 - **Solo lectura por defecto.** `HIKCENTRAL_READONLY=1` y `HIKDEVICE_READONLY=1`
@@ -231,3 +235,8 @@ profundizar.
 Las dos de salud se complementan: el gateway sabe cuántas cámaras hay y cuáles
 caen, pero **no ve el disco**; ISAPI ve el disco y la causa de cada caída, pero
 solo si ya sabes su IP. `hc_site_health` te da esa IP.
+
+## Licencia
+
+Apache-2.0 (ver `LICENSE`). Permite uso comercial y empaquetado propietario;
+las contribuciones quedan bajo la misma licencia, con concesión de patentes.
