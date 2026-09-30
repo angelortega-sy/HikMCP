@@ -19,5 +19,6 @@ jobs:
       # fail otherwise). Local clones hit the same on first run.
       - run: pnpm -r --if-present build
       - run: pnpm lint
+      - run: pnpm check-versions
       - run: pnpm typecheck
       - run: pnpm test

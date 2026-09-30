@@ -2,7 +2,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
-import { createDeviceProfileLoader, loadEnvFile, redact } from '@hikmcp/shared';
+import { createDeviceProfileLoader, loadEnvFile, redact, VERSION } from '@hikmcp/shared';
 import { TOOL_DEFS, eventStreamBody, eventSubscribeBody, healthBody, netCheckBody, rebootBody, runTool, smartBody, visibleTools } from './tools.js';
 
 // MCP clients spawn us with their own environment, which usually lacks operator
@@ -18,7 +18,7 @@ let profiles = loader.load();
 console.error(`hikdevice-mcp: ${loader.describe()}`);
 if (profiles.length > 1) console.error(`hikdevice-mcp devices: ${profiles.map((p) => p.name).join(', ')}`);
 
-const server = new McpServer({ name: 'hikdevice-mcp', version: '1.0.0' });
+const server = new McpServer({ name: 'hikdevice-mcp', version: VERSION });
 // `device` selects a named profile (alias only, never credentials). With a
 // single device it is accepted and ignored (default).
 const dev = { device: z.string().optional() };

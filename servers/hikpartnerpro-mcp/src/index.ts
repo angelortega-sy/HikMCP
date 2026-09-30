@@ -2,7 +2,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
-import { createHppClient, loadEnvFile, readHppConfig, redact, type HppClient } from '@hikmcp/shared';
+import { createHppClient, loadEnvFile, readHppConfig, redact, VERSION, type HppClient } from '@hikmcp/shared';
 import { runTool } from './tools.js';
 import { TOOL_NAMES } from './toolNames.js';
 
@@ -13,7 +13,7 @@ if (envLoad.file) console.error(`hikpartnerpro-mcp: config .env loaded from ${en
 
 const cfg = readHppConfig(process.env);
 const client: HppClient = createHppClient(cfg);
-const server = new McpServer({ name: 'hikpartnerpro-mcp', version: '1.0.0' });
+const server = new McpServer({ name: 'hikpartnerpro-mcp', version: VERSION });
 
 const wrap = (name: string, shape: Record<string, z.ZodTypeAny>, description: string) =>
   server.tool(name, description, shape, async (args) => ({

@@ -23,6 +23,12 @@ Monorepo pnpm: **3 servidores MCP independientes** + `packages/shared/` (auth, a
 - Live verify Central (igual, manual): script en `servers/hikcentral-mcp/scripts/live-verify.mjs`, carga el `.env` raíz. Gateway local verificado 2026-09-29: HikCentral Professional V3.1.0.0, 16 cámaras, ptz dry_run OK. Peculiaridades: cert autofirmado → `NODE_TLS_REJECT_UNAUTHORIZED=0` solo para esa run; gateway lento (>10s) → `HIKCENTRAL_TIMEOUT_MS` (default 10000 en cliente, el script pone 60000 si no está seteado).
 - **No hay live-verify para hikdevice**: se ejercita con un script temporal contra `runTool` + `secrets/*.env`, y se borra. Los tests de `hd_*` mockean `isapiGet`/`isapiPut`/`isapiStream`; el comportamiento real de red solo se ve en el NVR.
 
+## Versiones semver (no se negocian)
+- **1.1.0** → funciones nuevas compatibles (`hd_net_check` habría sido esta).
+- **1.0.1** → fixes, rendimiento, docs, sin cambiar API.
+- **2.0.0** → solo si rompes compatibilidad (cambiar firma de una tool, quitar una, cambiar envelope).
+- Fuente única: `VERSION` en `packages/shared/src/version.ts` (los 3 servers la reportan al cliente). Los 5 `package.json` no pueden importar, así que **`pnpm check-versions`** (`scripts/check-versions.mjs`, corre en CI) los obliga a coincidir. Release = bumpear `VERSION` + sincronizar manifests + tag.
+
 ## Estado ramas
 - `main` = `origin/main`. Trabajo sin commitear (2026-09-30): `AGENTS.md`, `README.md`, `opencode.jsonc` + `docs/CONEXION-CLIENTES.md` (nuevo, guía de cableado OpenCode/Claude con comandos). Commits recientes: `c927f35` (rebuild tumba servers), `671b075` (`hc_site_health` no registrada + gate), `27af798` (403 no culpa credenciales), `98bf81c` (tools hablan en palabras). `docs/superpowers/{specs,plans}` cubre solo Central y HPP: **hikdevice no tiene spec ni plan escrito**.
 

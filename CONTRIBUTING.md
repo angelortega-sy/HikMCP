@@ -26,3 +26,12 @@ pnpm --filter @hikmcp/shared exec vitest run test/<file>.test.ts
   `index.ts` → test de la lista → test del gate. Los cinco, en ese orden.
 - Si añades una env var, añádela a `pnpm selfcheck`.
 - Tras un build con la sesión MCP viva: `opencode service restart`.
+
+## Release
+
+1. Bumpea `VERSION` en `packages/shared/src/version.ts` (fuente única).
+2. Sincroniza los 5 `package.json` a ese número.
+3. `pnpm check-versions` (también corre en CI).
+4. Tag `vX.Y.Z`. Regla: **1.1.0** funciones nuevas compatibles,
+   **1.0.1** fixes/rendimiento/docs sin cambiar API, **2.0.0** solo si
+   rompes compatibilidad.

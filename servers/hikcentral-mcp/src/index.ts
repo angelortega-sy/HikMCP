@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
-import { loadEnvFile, readProfiles, redact } from '@hikmcp/shared';
+import { loadEnvFile, readProfiles, redact, VERSION } from '@hikmcp/shared';
 import { TOOL_DEFS, formatSnapshot, runTool, siteHealthBody, visibleTools } from './tools.js';
 
 // MCP clients spawn us with their own environment, which usually lacks operator
@@ -28,7 +28,7 @@ if (cfg.caFile) {
   }
 }
 
-const server = new McpServer({ name: 'hikcentral-mcp', version: '1.0.0' });
+const server = new McpServer({ name: 'hikcentral-mcp', version: VERSION });
 // `gateway` selects a named profile from HIKCENTRAL_PROFILES (alias only, never
 // credentials). With a single gateway it is accepted and ignored (default).
 const gw = { gateway: z.string().optional() };
