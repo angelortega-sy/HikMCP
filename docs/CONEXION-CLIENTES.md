@@ -10,10 +10,10 @@ el `.env` de la raíz y en `secrets/*.env`, que nunca se commitean.
 cd C:\Users\angel\Documents\HikMCP
 pnpm install                    # Node >= 22.12
 pnpm bootstrap                  # build (el cliente corre dist/, no src/) + selfcheck
-pnpm verify-registration        # debe decir 25 hikcentral, 14 hikdevice, 8 hikpartnerpro
+pnpm verify-registration        # debe decir 26 hikcentral, 16 hikdevice, 9 hikpartnerpro
 ```
 
-Si `verify-registration` da 25/14/8, los binarios están sanos y el problema
+Si `verify-registration` da 26/16/9, los binarios están sanos y el problema
 es del cliente (sesión, cwd o archivo de config), no del código. No toques
 `src/` todavía.
 
@@ -39,7 +39,7 @@ opencode service status
 ```
 
 4. **Comprobar.** En `~/.local/share/opencode/log/opencode.log` debe salir
-   un `mcp connected` por server con su conteo (25/14/8):
+   un `mcp connected` por server con su conteo (26/16/9):
 
 ```powershell
 Select-String -Path $HOME/.local/share/opencode/log/opencode.log `
@@ -131,6 +131,14 @@ Solo `hikcentral` lleva `NODE_TLS_REJECT_UNAUTHORIZED=0`, y solo porque el
 gateway del laboratorio usa cert autofirmado. En producción se quita y se
 usa `HIKCENTRAL_CA_FILE` + `NODE_EXTRA_CA_CERTS` al mismo PEM.
 
+**No hace falta `cwd`.** Claude Desktop arranca el server con su propio
+directorio de trabajo, y aun así las tres tools de búsqueda en manuales
+(`hc_` / `hd_` / `hpp_knowledge_search`) encuentran el corpus: lo descubren
+subiendo desde el `cwd` y, si no aparece, desde la ruta del propio módulo.
+Si lo mueves a un sitio raro, el escape es `HIKMCP_KNOWLEDGE_DIR` apuntando a la
+carpeta que contiene `manifest.json`. Si las tools de búsqueda responden con un
+aviso en vez de una cita, ese aviso ahora dice **qué ruta** se miró.
+
 Si tu archivo real ya tiene otras claves (`preferences`, etc.), no lo
 sobrescribas: fusiona solo `mcpServers` (con respaldo):
 
@@ -169,7 +177,7 @@ de `LOCALAPPDATA`.
 
 ## 3. Orden de diagnóstico (ambos clientes)
 
-1. `pnpm verify-registration` → 25/14/8: binarios sanos, sigue al paso 2.
+1. `pnpm verify-registration` → 26/16/9: binarios sanos, sigue al paso 2.
    Si falla: `pnpm -r --if-present build` y repite.
 2. `pnpm selfcheck` → 0 errores: config sana. Los warnings
    `HC_READWRITE` / `HD_READWRITE` son esperables en laboratorio;

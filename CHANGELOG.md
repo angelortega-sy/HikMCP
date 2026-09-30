@@ -3,6 +3,28 @@
 Formato: `añadido / cambiado / arreglado / seguridad` por versión.
 Versiones: un solo número para todo el monorepo.
 
+## [Unreleased]
+
+### Arreglado
+
+- **El corpus de manuales no se encontraba si el cliente lanzaba el server con
+  otro directorio de trabajo.** Con Claude Desktop las tres tools
+  `*_knowledge_search` respondían `indexed_docs: 0` aunque el corpus estuviera en
+  `.knowledge/`, porque la única vía era `process.cwd()` y Claude no fija `cwd`
+  (OpenCode sí, vía `opencode.jsonc`). Ahora el corpus se descubre subiendo desde
+  el `cwd` y, si no aparece, desde la propia ruta del módulo (misma regla que
+  `secrets/` y `.env`), exigiendo `manifest.json` para que un `.knowledge/` vacío
+  no tape el real. `HIKMCP_KNOWLEDGE_DIR` sigue ganando como override explícito.
+- El mensaje sin corpus ahora **dice dónde se buscó** y menciona
+  `HIKMCP_KNOWLEDGE_DIR`; antes solo pedía generarlo, así que el cliente no podía
+  distinguir «no hay corpus instalado» de «no lo estoy encontrando».
+
+### Añadido
+
+- `pnpm selfcheck`: check `KNOWLEDGE` — informa del corpus de manuales detectado
+  (número de documentos y ruta) o avisa de que las tres tools de búsqueda
+  responderán con un aviso en vez de una cita.
+
 ## [1.3.0] — 2026-10-01
 
 Funciones nuevas compatibles: RAG léxico offline en los tres dominios y el alta

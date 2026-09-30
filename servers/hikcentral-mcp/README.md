@@ -1,7 +1,7 @@
 # hikcentral-mcp
 
 Servidor MCP para la plataforma **HikCentral Professional** on-prem (Artemis
-OpenAPI, autenticación HMAC-SHA256). 25 tools: inventario del sitio, búsqueda
+OpenAPI, autenticación HMAC-SHA256). 26 tools: inventario del sitio, búsqueda
 de personas y vehículos, zonas, PTZ, puertas, eventos y descarga de video.
 Verificado en vivo contra **HikCentral Professional V3.1.0.0**.
 
@@ -173,7 +173,7 @@ Cómo diagnosticarlo en 30 segundos:
 node scripts/verify-registration.mjs      # imprime lo que sirve cada server
 ```
 
-Debe decir `25 hikcentral`, `14 hikdevice`, `8 hikpartnerpro`. Si un número no
+Debe decir `26 hikcentral`, `16 hikdevice`, `9 hikpartnerpro`. Si un número no
 cuadra con el catálogo de tools del README, falta una línea
 `if (visible.has('x')) wrap('x', {...})` en `src/index.ts`. Hay un test que
 comprueba exactamente esto en ambos servers.

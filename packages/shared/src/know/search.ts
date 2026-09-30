@@ -9,7 +9,8 @@
 // re-running the extractor is picked up on the next call, no restart.
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 export interface ManualHit {
   doc: string;
@@ -26,7 +27,7 @@ export interface ManualSearchResult {
 }
 
 export interface ManualSearchOpts {
-  /** Defaults to `<cwd>/.knowledge` — the servers run with cwd at repo root. */
+  /** Absolute path, or omit to auto-discover (see `resolveKnowledgeDir`). */
   knowledgeDir?: string;
   /** Case-insensitive prefix on the manifest key, e.g. `ISAPI` scopes the
    *  search to the ISAPI guide. One tool per server, each with its domain. */
@@ -47,6 +48,43 @@ interface CachedIndex {
 }
 
 const cache = new Map<string, CachedIndex>();
+
+/** Levels to climb looking for `.knowledge` (cwd, then the module). */
+const MAX_UP = 6;
+
+// This file's directory: `src/know/` in dev, `dist/know/` once compiled. Both
+// sit two levels under the package, so climbing from here reaches the repo root
+// even when the client spawns the server with an unrelated working directory.
+// That is not hypothetical: Claude Desktop passes absolute paths and no `cwd`
+// (the OpenCode config sets `cwd: "."`), which left `indexed_docs: 0` and made
+// the tool look broken. Same discovery rule as `secrets/` and `.env`.
+const moduleDir = dirname(fileURLToPath(import.meta.url));
+
+/**
+ * Absolute path of the manual corpus. Precedence: explicit option, then
+ * `HIKMCP_KNOWLEDGE_DIR`, then climb up from the process cwd, then from this
+ * module. Only directories that actually hold a `manifest.json` win, so an
+ * empty `.knowledge` left around cannot mask the real corpus.
+ */
+export function resolveKnowledgeDir(explicit?: string): string {
+  if (explicit) return resolve(explicit);
+  const env = process.env.HIKMCP_KNOWLEDGE_DIR;
+  if (env) return resolve(env);
+  return findKnowledgeDir(process.cwd()) ?? findKnowledgeDir(moduleDir) ?? resolve(process.cwd(), '.knowledge');
+}
+
+/** Climb from `startDir` looking for a `.knowledge` that holds a manifest. */
+export function findKnowledgeDir(startDir: string): string | undefined {
+  let dir = resolve(startDir);
+  for (let i = 0; i <= MAX_UP; i++) {
+    const candidate = join(dir, '.knowledge');
+    if (existsSync(join(candidate, 'manifest.json'))) return candidate;
+    const parent = dirname(dir);
+    if (parent === dir) break;
+    dir = parent;
+  }
+  return undefined;
+}
 
 const STOP = new Set(
   'the a an and or of to in on for with is are was were be by as at from that this it its into than then so such no not can will shall may have has had do does did but if else when where which who whom whose what how why all any each few more most other some over under again once here there their them they you your we our he she him her his los las del una uno unas unos este esta estos estas para con por como más muy sin sobre entre hasta desde donde cuando cual cuales porque son fue eran estoy está están tenemos tiene tienen hay hacer hace hacen puede pueden debe deben cada todo todos todas mismo misma pero sino aunque pues ello'.split(
@@ -133,7 +171,7 @@ function loadIndex(dir: string, docPrefix?: string): CachedIndex {
 }
 
 export function searchManuals(query: string, opts: ManualSearchOpts = {}): ManualSearchResult {
-  const dir = resolve(opts.knowledgeDir ?? join(process.cwd(), '.knowledge'));
+  const dir = resolveKnowledgeDir(opts.knowledgeDir);
   const topK = opts.topK ?? 5;
   const idx = loadIndex(dir, opts.docPrefix);
   if (idx.docs === 0) {
@@ -141,7 +179,9 @@ export function searchManuals(query: string, opts: ManualSearchOpts = {}): Manua
       hits: [],
       indexed_docs: 0,
       corpus_hint:
-        'No local manual corpus indexed. Put vendor PDFs under doc/ and run: python scripts/extract-manuals.py',
+        `No local manual corpus indexed. Looked for manifest.json under: ${dir}. ` +
+        'Put vendor PDFs under doc/ and run: python scripts/extract-manuals.py ' +
+        '(or point HIKMCP_KNOWLEDGE_DIR at the folder holding manifest.json).',
     };
   }
   const qtokens = tokenize(query);

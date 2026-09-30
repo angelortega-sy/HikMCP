@@ -139,11 +139,19 @@ describe('hpp_alarm_picture', () => {
 
 describe('hpp_knowledge_search', () => {
   it('answers offline from the local corpus without an HPP client', async () => {
-    // The package cwd has no .knowledge corpus, so the engine reports the hint
-    // instead of throwing — and no client was ever needed to get there.
-    const out = await runTool('hpp_knowledge_search', { query: 'errorCode' }, { client: null }) as Record<string, unknown>;
-    expect(Array.isArray(out.hits)).toBe(true);
-    expect(out.corpus_hint).toMatch(/extract-manuals/);
+    // Development machines DO have a corpus at the repo root, and discovery now
+    // climbs up to find it, so pin the engine to a path that cannot exist: this
+    // test is about running with no client, not about which corpus is on disk.
+    const prev = process.env.HIKMCP_KNOWLEDGE_DIR;
+    process.env.HIKMCP_KNOWLEDGE_DIR = '/nonexistent-hikmcp-corpus';
+    try {
+      const out = await runTool('hpp_knowledge_search', { query: 'errorCode' }, { client: null }) as Record<string, unknown>;
+      expect(Array.isArray(out.hits)).toBe(true);
+      expect(out.corpus_hint).toMatch(/extract-manuals/);
+    } finally {
+      if (prev === undefined) delete process.env.HIKMCP_KNOWLEDGE_DIR;
+      else process.env.HIKMCP_KNOWLEDGE_DIR = prev;
+    }
   });
 
   it('rejects a query that is too short', async () => {

@@ -243,6 +243,38 @@ function reportDevice(env) {
 }
 
 // ---------------------------------------------------------------------------
+// 3b. Manual corpus — the *_knowledge_search tools go quiet when it is absent
+// ---------------------------------------------------------------------------
+
+/**
+ * The knowledge tools do not fail when the corpus is missing: they answer with a
+ * hint. That is the right behaviour, and also exactly why this check exists —
+ * "the manual says nothing" and "there is no manual indexed" look identical from
+ * a chat window. Reports where it looked and how many docs, never the contents.
+ */
+function reportKnowledge(env) {
+  const explicit = env.HIKMCP_KNOWLEDGE_DIR;
+  let dir = explicit ? resolve(ROOT, explicit) : null;
+  if (!dir) {
+    // Same climb the servers do, so the verdict matches what a tool sees.
+    let cur = ROOT;
+    for (let i = 0; i <= 6; i++) {
+      if (existsSync(join(cur, '.knowledge', 'manifest.json'))) { dir = join(cur, '.knowledge'); break; }
+      const parent = resolve(cur, '..');
+      if (parent === cur) break;
+      cur = parent;
+    }
+  }
+  if (!dir || !existsSync(join(dir, 'manifest.json'))) {
+    add('info', 'KNOWLEDGE_NONE', `No manual corpus found${explicit ? ` at ${relative(ROOT, dir) || dir}` : ''}: hc_knowledge_search, hd_knowledge_search and hpp_knowledge_search will answer with a hint instead of a citation.`, 'Optional. Put vendor PDFs under doc/ and run: python scripts/extract-manuals.py (needs pymupdf).');
+    return;
+  }
+  let docs = 0;
+  try { docs = Object.keys(JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8'))).length; } catch { docs = 0; }
+  ok('KNOWLEDGE', `Manual corpus: ${docs} document(s) in ${relative(ROOT, dir) || dir}/ (git-ignored, never leaves this machine).`);
+}
+
+// ---------------------------------------------------------------------------
 // 4. Build state — a stale dist/ is invisible until a feature "does not exist"
 // ---------------------------------------------------------------------------
 
@@ -360,6 +392,7 @@ function main() {
   reportCentral(env);
   reportHpp(env);
   reportDevice(env);
+  reportKnowledge(env);
   checkBuild();
   checkHygiene();
   checkNoSecretOutput();

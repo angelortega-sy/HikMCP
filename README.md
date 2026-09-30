@@ -7,10 +7,10 @@ cliente de red.
 
 | Servidor | Plataforma | API | Tools | Verificado en vivo |
 | --- | --- | --- | --- | --- |
-| `servers/hikcentral-mcp` | HikCentral Professional (on-prem) | Artemis OpenAPI, HMAC | 25 `hc_*` (19 read + 6 write) | V3.1.0.0 |
-| `servers/hikpartnerpro-mcp` | Hik-Partner Pro (cloud) | OpenAPI V2.15.500, Bearer | 8 `hpp_*` (solo lectura) | gateway real |
-| `servers/hikdevice-mcp` | ISAPI nativa del grabador | Digest MD5, HTTP puerto 80 | 14 `hd_*` (11 read + 3 write) | V4.90.310 |
-| `packages/shared` | — | — | — | 347 tests en total |
+| `servers/hikcentral-mcp` | HikCentral Professional (on-prem) | Artemis OpenAPI, HMAC | 26 `hc_*` (20 read + 6 write) | V3.1.0.0 |
+| `servers/hikpartnerpro-mcp` | Hik-Partner Pro (cloud) | OpenAPI V2.15.500, Bearer | 9 `hpp_*` (solo lectura) | gateway real |
+| `servers/hikdevice-mcp` | ISAPI nativa del grabador | Digest MD5, HTTP puerto 80 | 16 `hd_*` (13 read + 3 write) | V4.90.310 |
+| `packages/shared` | — | — | — | 406 tests en total |
 
 ## Por qué tres servidores y no uno
 
@@ -71,6 +71,31 @@ aleatorio y un **token de un solo uso** en la URL (sin token responde 403); se
 cierra al guardar o al agotar `--timeout` (300 s por defecto), así que no queda
 nada escuchando. `--no-open` evita que se lance el navegador solo.
 
+## Buscar en los manuales, sin conexión
+
+Los tres servers exponen una tool de búsqueda offline sobre los manuales del
+fabricante: `hc_knowledge_search`, `hd_knowledge_search` y `hpp_knowledge_search`.
+No tocan el gateway, la nube ni el equipo, y no piden credenciales: responden
+códigos de error, endpoints, enums y conceptos citando la sección del manual.
+Funcionan incluso sin haber configurado nada.
+
+El corpus son **tus propios PDF** y no se distribuye (`.knowledge/` está
+ignorado por git). Se genera una vez:
+
+```sh
+python scripts/extract-manuals.py     # PDFs de doc/ -> .knowledge/ (necesita pymupdf)
+```
+
+Si mueves el corpus a otro sitio, apunta `HIKMCP_KNOWLEDGE_DIR` a la carpeta que
+contiene `manifest.json`. Normalmente no hace falta: la búsqueda lo localiza
+sola, subiendo desde el directorio de trabajo y, si no está ahí, desde la propia
+ubicación del server — por eso también funciona en clientes que no fijan el
+directorio de trabajo. `pnpm selfcheck` informa de cuántos documentos ha indexado.
+
+El truco para que acierte: **dale el dato exacto** (el código, el nombre del
+endpoint), no una descripción en lenguaje natural. Es búsqueda léxica con
+ranking, no semántica.
+
 ## Diagnóstico: `pnpm selfcheck`
 
 Si algo no arranca, **no adivines**. Este comando revisa la instalación y dice
@@ -80,7 +105,7 @@ qué está mal:
 pnpm selfcheck
 ```
 
-16 checks · sale con código 1 si hay errores · la salida **no contiene ningún
+17 checks · sale con código 1 si hay errores · la salida **no contiene ningún
 valor de secreto**, así que es pegable en un ticket tal cual.
 
 ```
@@ -226,9 +251,9 @@ Códigos de error: `servers/hikcentral-mcp/APENDICE-A.md`.
 
 ```
 packages/shared/            auth (HMAC, Digest), paging, audit, redacción, XML de ISAPI
-servers/hikcentral-mcp/     25 tools  · README + LIMITACIONES + APENDICE-A
-servers/hikpartnerpro-mcp/   8 tools  · solo lectura
-servers/hikdevice-mcp/      15 tools  · incluye SMART test y reboot
+servers/hikcentral-mcp/     26 tools  · README + LIMITACIONES + APENDICE-A
+servers/hikpartnerpro-mcp/   9 tools  · solo lectura
+servers/hikdevice-mcp/      16 tools  · incluye SMART test y reboot
 secrets/                    credenciales por equipo (git-ignored)
 doc/                        PDFs del fabricante + el OpenAPI de HikCentral
 docs/superpowers/           specs y planes de implementación

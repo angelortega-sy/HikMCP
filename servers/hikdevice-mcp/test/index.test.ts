@@ -978,10 +978,24 @@ describe('hd_net_check answers network-or-device in one call', () => {
 describe('hd_knowledge_search: offline docs, no device needed', () => {
   type Know = { hits: unknown[]; indexed_docs: number; corpus_hint?: string };
 
+  // Development machines DO have a corpus at the repo root, and discovery now
+  // climbs up to find it, so pin the engine to a path that cannot exist: this
+  // test is about running with no device, not about which corpus is on disk.
+  async function offline<T>(fn: () => Promise<T>): Promise<T> {
+    const prev = process.env.HIKMCP_KNOWLEDGE_DIR;
+    process.env.HIKMCP_KNOWLEDGE_DIR = '/nonexistent-hikmcp-corpus';
+    try {
+      return await fn();
+    } finally {
+      if (prev === undefined) delete process.env.HIKMCP_KNOWLEDGE_DIR;
+      else process.env.HIKMCP_KNOWLEDGE_DIR = prev;
+    }
+  }
+
   it('answers from the local corpus without resolving a device profile', async () => {
-    // The package cwd has no .knowledge corpus, so the engine reports the
-    // hint instead of throwing — and it never touched ISAPI to get there.
-    const out = (await runTool('hd_knowledge_search', { query: 'statusCode', topK: 3 }, cfg)) as Know;
+    // No corpus reachable, so the engine reports the hint instead of throwing —
+    // and it never touched ISAPI to get there.
+    const out = await offline(() => runTool('hd_knowledge_search', { query: 'statusCode', topK: 3 }, cfg) as Promise<Know>);
     expect(Array.isArray(out.hits)).toBe(true);
     expect(typeof out.indexed_docs).toBe('number');
     expect(out.corpus_hint).toMatch(/extract-manuals/);
@@ -989,7 +1003,7 @@ describe('hd_knowledge_search: offline docs, no device needed', () => {
   });
 
   it('works with an empty profile list (no credentials at all)', async () => {
-    const out = (await runTool('hd_knowledge_search', { query: 'multipart' }, [])) as Know;
+    const out = await offline(() => runTool('hd_knowledge_search', { query: 'multipart' }, []) as Promise<Know>);
     expect(out.corpus_hint).toMatch(/extract-manuals/);
   });
 
