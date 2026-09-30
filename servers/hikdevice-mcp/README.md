@@ -1,162 +1,130 @@
 # hikdevice-mcp
 
-Servidor MCP para hablar con el **grabador** por su API nativa ISAPI. 14 tools
-(11 lectura + 3 escritura). Verificado en vivo sobre un DS-7616NXI-K2/16P/VPro,
-firmware V4.90.310.
+Servidor MCP para hablar con el **grabador** por su API nativa (ISAPI), no con
+la plataforma de gestión. 14 tools: inventario real por cámara, espacio en disco
+local, estado de cada canal, y eventos. Verificado en vivo contra un
+`DS-7616NXI-K2/16P/VPro` con firmware `V4.90.310`.
 
-> ## Las credenciales de aquí no son las de HikCentral
->
-> `HIKDEVICE_USER` / `HIKDEVICE_PASS` son la cuenta **admin del grabador**, con
-> permisos para SMART test y reinicio. No son un `appKey` de plataforma: quien
-> tenga este archivo puede formatear un disco o tumbar el equipo. Trátalo como
-> lo que es. Si solo vas a consultar, `HIKDEVICE_READONLY=1` deja las tres
-> writes fuera, pero **el resto de la cuenta sigue siendo admin**.
+## Antes que nada: qué credenciales pide esto
+
+`HIKDEVICE_USER` / `HIKDEVICE_PASS` son **cuenta admin del grabador**, no de
+HikCentral. No son equivalentes y no se pueden intercambiar. Quien conecte este
+server entrega **control total del equipo**: puede leer el video, ver las
+cámaras que tienen, y reiniciar el NVR. `HIKDEVICE_READONLY=1` desregistra las 3
+tools de escritura, pero el resto de la cuenta admin sigue dando mucho poder.
+
+No lo pongas en un cliente MCP compartido o accesible desde internet.
 
 ## Por qué un server aparte
 
-ISAPI no es el OpenAPI del gateway. Es otra API, otra capa, otra autenticación:
-
-- **HTTP plano en el puerto 80**, no HTTPS. Sin `/ISAPI` en la URL.
-- **HTTP Digest MD5** (`qop=auth`), no HMAC. Implementado con `node:crypto`,
-  cero dependencias.
-- **Funciona aunque la plataforma de gestión esté caída.** Si el gateway de
-  HikCentral no responde, este servidor sigue Contestando. Esa es la razón de
-  que exista separado y no como un tool más de `hikcentral`: si el gateway
-  cae, `hd_*` no.
-
-El blast-radius también es distinto: es el único de los tres que puede tocar
-hardware.
-
-## Variables de entorno
-
-| Variable | Default | Descripción |
-| --- | --- | --- |
-| `HIKDEVICE_HOST` | — | IP del grabador. Sin `https://` y sin `/ISAPI` |
-| `HIKDEVICE_USER` | — | Usuario **admin del equipo** |
-| `HIKDEVICE_PASS` | — | Su contraseña |
-| `HIKDEVICE_READONLY` | — | `1` desregistra `hd_event_subscribe`, `hd_smart_test` y `hd_reboot` |
-| `HIKDEVICE_TIMEOUT_MS` | `10000` | Timeout por petición ISAPI |
-| `HIKDEVICE_SECRET_DIR` | `./secrets` | Dónde buscar los archivos por equipo |
-| `HIKDEVICE_ENV_FILE` | — | Ruta explícita a un `.env` alterno |
-| `HIKDEVICE_PROFILES` | — | Lista de alias separada por comas (alternativa al directorio de secretos) |
-
-Copia `.env.example` de la raíz a `.env` y rellena. Ver
-`secrets/README.example.md` para el patrón multi-equipo.
+ISAPI es una **segunda API, distinta del gateway**: vive en
+`http://<host>/ISAPI`, **puerto 80, HTTP plano** (no https) y autentica con
+**HTTP Digest MD5** en vez de HMAC. Sobre todo: **funciona aunque la plataforma
+de gestión esté caída**. Por eso es un server independiente y no un tool más de
+hikcentral — la disponibilidad no debería depender de que el
+gestor esté vivo.
 
 ## Tools
 
-**Lectura (11)**
+### Lectura (11)
 
-| Tool | Endpoint ISAPI | Qué da |
-| --- | --- | --- |
-| `hd_device_info` | `/System/deviceInfo` | Modelo, serial, firmware |
-| `hd_system_info` | `/System/SystemInfo` → fallback | Hora del equipo y uptime |
-| `hd_site_health` | composición | **El estado del sitio en una llamada.** Empieza por aquí |
-| `hd_storage_checks` | `/ContentMgmt/Storage/hdd` | Discos, capacidad, % usado |
-| `hd_storage_mounts` | `/ContentMgmt/record/storageMounts` | Dónde está montado el video |
-| `hd_record_tracks` | `/ContentMgmt/record/tracks?format=json` | Pistas de grabación |
-| `hd_input_channels` | `/ContentMgmt/InputProxy/channels` | IP, puerto, modelo y serial de **cada** cámara |
-| `hd_channel_status` | `/ContentMgmt/InputProxy/channels/status` | `online` real y causa de cada caída |
-| `hd_network_interfaces` | `/System/Network/interfaces` | Interfaces de red |
-| `hd_event_capabilities` | `/Event/notification/subscribeEventCap` | Qué eventos soporta (53 en el NVR del operador) |
-| `hd_event_stream` | `/Event/notification/alertStream` | Alertas durante una ventana acotada |
+| Tool | Qué responde |
+| --- | --- |
+| `hd_site_health` | **empieza por aquí.** Veredicto compuesto del grabador: disco, canales, montajes, y alarmas opt-in. Cada finding nombra la tool que lo responde. |
+| `hd_device_info` | modelo, serial, firmware |
+| `hd_system_info` | hora y estado del sistema (con fallback: `/System/SystemInfo` da 403 con admin) |
+| `hd_storage_checks` | discos: capacidad, libre, % usado, salud. **Los números del firmware vienen en MB.** |
+| `hd_storage_mounts` | dónde está montado el video |
+| `hd_record_tracks` | pistas de grabación |
+| `hd_input_channels` | inventario por cámara: IP, puerto de gestión, modelo, serial, firmware |
+| `hd_channel_status` | estado real de cada canal: `online`, `chanDetectResult`, `SecurityStatus` |
+| `hd_network_interfaces` | interfaces de red del equipo |
+| `hd_event_capabilities` | qué tipos de evento soporta el equipo (el del laboratorio reporta 53) |
+| `hd_event_stream` | ventana de eventos en vivo (Arming Mode). `truncated: true` es el resultado **normal** |
 
-**Escritura (3)** — `confirmed: true` + `dry_run` en las tres
+### Escritura (3) — doble gate
 
-| Tool | Endpoint | Riesgo |
-| --- | --- | --- |
-| `hd_smart_test` | `/ContentMgmt/Storage/hdd/{id}/SMARTTest/{status\|start}` | noninvasive, pero carga el disco. `dry_run` por defecto |
-| `hd_event_subscribe` | `PUT /Event/notification/subscribeEvent` | Cambia cómo el equipo reporta alarmas |
-| `hd_reboot` | `PUT /System/reboot` | **Corta todo el video en vivo y la grabación** |
+Exigen `confirmed: true` y soportan `dry_run` (que por defecto **no envía nada**).
+`HIKDEVICE_READONLY=1` las desregistra y `runTool` las rechaza igual.
 
-## Empieza por `hd_site_health`
+| Tool | Efecto |
+| --- | --- |
+| `hd_event_subscribe` | activa tipos de evento en el equipo |
+| `hd_smart_test` | lanza un SMART test en un disco. **Puede afectar al disco.** |
+| `hd_reboot` | reinicia el grabador |
 
-Correlaciona disco + canales + montajes + identificación en paralelo y devuelve
-un veredicto con findings ordenados por severidad. Cada finding dice qué tool
-responde la pregunta (`drill_into`), así que el agente sabe qué pedir después
-en vez de adivinar.
+## Configuración
 
-Es la tool que hace útil todo lo demás, porque separa dos cosas que se confunden
-constantemente:
-
-- **Un disco lleno** (`DISK_USAGE` / `DISK_FULL`) → problema de capacidad.
-- **Un endpoint que no respondió** (`STORAGE_UNREPORTED`) → problema de
-  permisos. El NVR devuelve 403 en varias rutas incluso con cuenta admin.
-
-Nunca convierte un 403 en "no hay discos". Si lo hiciera, un agente concluiría
-que el sitio no tiene almacenamiento cuando en realidad no pudo preguntar.
-
-Parámetros útiles: `diskWarnPercent` (80) y `diskCriticalPercent` (90) — porque
-"lleno" es política del sitio, no del firmware. E `includeEvents: true` para
-abrir además una ventana de alarmas.
-
-## Eventos: Arming Mode es un poll
-
-ISAPI tiene dos modos de eventos:
-
-- **Arming Mode** — el cliente pide el stream al equipo. Es lo que implementa
-  `hd_event_stream` y **funciona en LAN sin IP pública**. No expone nada.
-- **Listening Mode** — el equipo sube solo a un host HTTP que le configures.
-  Exige alcanzabilidad de red. No implementado.
-
-`GET /Event/notification/alertStream` responde `multipart/mixed` y **nunca
-cierra** la conexión: es un stream de larga duración con heartbeat cada ~10s.
-Por eso la tool es un *poll* con presupuesto (`budgetMs`, 500–30000, default
-5000): abre, recolecta lo que llegue, corta y devuelve.
-
-`truncated: true` es el resultado **normal**, no un error — significa que el
-presupuesto se agotó antes de que el equipo cerrara. Con el default de 5s no
-alcanzas a ver el heartbeat; para vigilar, sube a 15000+ o llama la tool en
-bucle.
-
-## Multi-equipo
-
-Un `.env` con todas las credenciales significa que una sola fuga compromete
-toda la flota. Por defecto se usa **un archivo por equipo** en `secrets/`:
-
-```
-secrets/sucursal-norte.env   ->  hd_storage_checks { "device": "sucursal-norte" }
-secrets/matriz.env           ->  hd_storage_checks { "device": "matriz" }
+```sh
+HIKDEVICE_HOST=192.168.10.164   # sin https:// y sin /ISAPI
+HIKDEVICE_USER=...              # admin DEL GRABADOR
+HIKDEVICE_PASS=...
+HIKDEVICE_READONLY=1            # recomendado
+HIKDEVICE_TIMEOUT_MS=10000
+HIKDEVICE_SECRET_DIR=./secrets  # un archivo de credenciales por equipo
+HIKDEVICE_ENV_FILE=             # otro .env en vez del de la raíz
 ```
 
-El server cachea por `mtime`: editar o añadir un archivo surte efecto en la
-**siguiente llamada**, sin reiniciar el cliente MCP ni el server.
+Multi-equipo: un `secrets/<alias>.env` por equipo, selector `device` por
+llamada. Ver `secrets/README.example.md`. El hot-reload es por `mtime`: editar
+el archivo aplica en la **siguiente llamada**, sin reiniciar nada.
 
 ## Cablear el cliente
 
+`opencode.jsonc` (raíz del repo) ya lo trae listo. Si lo haces a mano:
+
 ```jsonc
-// opencode.jsonc — las credenciales NO van aquí, van en .env / secrets/
-"hikdevice": {
+{ "mcp": { "hikdevice": {
   "type": "local",
-  "command": ["node", "servers/hikdevice-mcp/dist/index.js"],
+  "command": ["node", "ruta/a/HikMCP/servers/hikdevice-mcp/dist/index.js"],
   "cwd": ".",
-  "environment": { "HIKDEVICE_TIMEOUT_MS": "10000" },
-}
+  "environment": { "HIKDEVICE_TIMEOUT_MS": "10000" }
+}}}
 ```
 
-Cada `hd_*` acepta un `device` opcional para elegir equipo. Ojo: el catálogo de
-tools se fija cuando el cliente MCP **conecta**. Si añades una tool y rebuildeas,
-no aparece hasta que reconectas el server.
+**No pongas credenciales en `environment`**: el servicio en background no
+hereda tu shell. El server las lee del `.env` de la raíz y de `secrets/`.
 
-## Trampas verificadas
+No hay `live-verify.mjs` para este server (los otros dos sí). Para ejercitarlo
+en vivo: script temporal contra `runTool` con un `DeviceProfile` y bórralo
+después.
 
-No re-descubrir estas; están en el código y en los tests con su evidencia:
+## Trampas verificadas en V4.90.310
 
-- **ISAPI devuelve XML aunque pidas `Accept: application/json`.** En V4.90.310
-  el header no es el interruptor. Hay un parser propio en `shared/src/isapi.ts`.
-- **`online` es el string `"true"` / `"false"`, no un booleano.** `if (c.online)`
-  marca todas las cámaras como conectadas, porque `"false"` es truthy.
-- **`online` no existe** en `/ContentMgmt/InputProxy/channels`, solo en
-  `/…/channels/status`. La ausencia es `unknown`, nunca `offline`.
-- **El disco local está en `/ContentMgmt/Storage/hdd`**, no en
-  `/ISAPI/Storage/checks` (esa da 403 y no está documentada). Los números
-  vienen en MB.
-- **403 significa permisos, no error.** `/ContentMgmt/Storage/quota`,
-  `/ISAPI/Storage/capabilities` y `/System/SystemInfo` responden 403 con cuenta
-  admin.
+- **ISAPI devuelve XML aunque pidas `Accept: application/json`.** El header no
+  es el interruptor en este firmware. Hay un parser propio (`xmlToObject`) por
+  eso.
+- **`online` es el string `"true"`/`"false"`, no un booleano.** `if (c.online)`
+  marca todas las cámaras como conectadas. Y `online` **no existe** en
+  `/ContentMgmt/InputProxy/channels` (solo en `.../channels/status`).
+- **El disco local se lee en `/ContentMgmt/Storage/hdd`**, no en
+  `/ISAPI/Storage/checks` (da 403 y no está documentado).
+- **403 = permisos, no error.** `/ContentMgmt/Storage/quota` y
+  `/ISAPI/Storage/capabilities` responden 403 con cuenta admin.
+- **`alertStream` nunca cierra** (multipart, heartbeat ~10s). El `budgetMs` es
+  la única salida; el default de 5s no alcanza a ver el heartbeat.
+- **Eventos: Arming Mode** (este server, poll, funciona en LAN sin IP pública)
+  vs **Listening Mode** (el equipo sube a un host HTTP externo). Solo el
+  primero está implementado.
 
-## Verificación en vivo
+## La regla que gobierna `hd_site_health`
 
-No hay `scripts/live-verify.mjs` en este server todavía. Los tests mockean
-`isapiGet` / `isapiPut` / `isapiStream`, así que el comportamiento real de red
-solo se ve contra el equipo. Para eso sirve la comparación de arriba.
+Un endpoint que falla **nunca** se reporta como lista vacía. Por eso existe el
+par `STORAGE_UNREPORTED` (falló el endpoint) vs `NO_DISKS` (respondió y no hay
+discos): un 403 se lee como "no se pudo leer", nunca como "no hay discos". Un
+agente no debe diagnosticar un sitio entero a partir de un permiso denegado.
+
+## Handoff con hikcentral
+
+Las dos tools de salud son **complementarias, y eso es la arquitectura**:
+
+```
+hc_site_health  ve el sitio entero  ->  devuelve las IPs de los grabadores
+        |                            (no puede ver el disco: el gateway no
+        v                             expone espacio de disco local)
+   hd_site_health  ve el disco, SMART y la causa de cada caída
+```
+
+Mismo equipo, dos APIs distintas, respuestas que se corroboran. Cuando una
+contradiga a la otra, verifícalo contra el equipo real antes de fiarte de
+ninguna.
