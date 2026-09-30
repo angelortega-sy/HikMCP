@@ -4,6 +4,9 @@ import { join } from 'node:path';
 import { z } from 'zod';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { auditLog, hcPost, hcPostPaged, isOrderedWindow, normalizeGatewayTime, renderPlayerHtml, resolveProfile, type HcConfig, type HcProfile } from '@hikmcp/shared';
+import { runSiteHealth, siteHealthBody } from './siteHealth.js';
+
+export { siteHealthBody };
 
 // Single source of truth for what this server exposes. `write:true` tools move
 // physical state (PTZ, doors, alarms...) and require confirmed:true + dry_run
@@ -12,6 +15,7 @@ export const TOOL_DEFS = [
   { name: 'hc_version', write: false },
   { name: 'hc_device_list', write: false },
   { name: 'hc_camera_list', write: false },
+  { name: 'hc_site_health', write: false },
   { name: 'hc_preview_urls', write: false },
   { name: 'hc_view_camera', write: false },
   { name: 'hc_preset_list', write: false },
@@ -266,6 +270,7 @@ export async function runTool(name: string, args: Record<string, unknown>, cfg: 
 async function runInner(name: string, args: Record<string, unknown>, cfg: HcConfig): Promise<unknown> {
   switch (name) {
     case 'hc_version': return hcPost(cfg, '/api/common/v1/version', {});
+    case 'hc_site_health': return runSiteHealth(args, cfg);
     case 'hc_device_list': {
       // Physical inventory: NVRs/encoders, not cameras. Returns the whole inventory
       // (pageNo/pageSize bound the per-page request only; pages are aggregated).
