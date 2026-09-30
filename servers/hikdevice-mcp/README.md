@@ -99,6 +99,39 @@ usan `dry_run`, que devuelve el PUT sin enviarlo, así que nunca prueban
 permisos. El rol que ves en la UI del NVR es la respuesta fiable, no un
 sondeo. Por eso la postura de dos capas: **cuenta `Operator` + `READONLY=1`**.
 
+### La trampa: los permisos de la UI web NO protegen ISAPI
+
+Medido el mismo día con una segunda cuenta del mismo equipo, rol **Invitado**
+(`guest`), que en la web del grabador tiene solo 5 permisos de 23
+(le concede búsqueda de registros, vista en directo y reproducción; le
+**deniega** PTZ, audio bidireccional, vista en directo remota, grabación
+manual, funcionamiento manual, formatear y reiniciar):
+
+```
+              Operator        Invitado
+permisos UI      12 de 23        5 de 23
+lecturas ISAPI   10/12           10/12        <- idéntico
+denegadas     stream, smart_test  stream, smart_test
+```
+
+**Siete permisos menos en la UI y exactamente el mismo acceso por ISAPI.**
+Lo único que limitó a `guest` fue **no ser Administrator**. El checkbox
+granular no tuvo ningún efecto sobre la superficie REST.
+
+Consecuencias, y esto importa si vendes el producto:
+
+- **No puedes asegurar ISAPI deschequeando cajas en la web del grabador.**
+  Es falsa sensación de seguridad: el cliente ve un panel de permisos
+  restrictivo y asume que el acceso a disco y cámaras está cerrado. No lo está.
+- Los únicos dos controles reales son el **nivel de la cuenta**
+  (`Administrator` o no) y `HIKDEVICE_READONLY=1`.
+- Por eso lo que hay que explicar al cliente no es "te he dado una cuenta
+  limitada" sino **"te he dado una cuenta que no es Administrator"**, y
+  todavía así el alcance real hay que medirlo con la sonda.
+
+Verifica SIEMPRE con `probe-privileges.mjs` antes de entregar. La lista de
+permisos de la UI no es evidencia de nada.
+
 ### Comprobar una cuenta antes de entregarla
 
 ```sh
