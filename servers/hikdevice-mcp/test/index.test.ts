@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { isapiGet, isapiPut, isapiStream, type DeviceConfig } from '@hikmcp/shared';
+import { isapiGet, isapiPut, isapiStream, HcError, type DeviceConfig } from '@hikmcp/shared';
 import { TOOL_DEFS, runTool, visibleTools } from '../src/tools.js';
 
 vi.mock('@hikmcp/shared', async (importOriginal) => {
@@ -352,6 +352,34 @@ describe('alarm events (ISAPI chapter 12, arming mode)', () => {
   it('rejects an empty event type list', async () => {
     await expect(runTool('hd_event_subscribe', { eventTypes: [], confirmed: true }, cfg)).rejects.toThrow();
     expect(isapiPut).not.toHaveBeenCalled();
+  });
+
+  // Verified live 2026-09-30 on a DS-7616NXI-K2/16P/VPro V4.90.310: GET and PUT
+  // on /Event/notification/subscribeEvent both answer 403 with an Administrator
+  // account. The generic wording blames the account, which is wrong here and
+  // sends the reader to fix credentials that already work.
+  it('explains a refused subscription as a firmware limit, not a credential problem', async () => {
+    vi.mocked(isapiPut).mockRejectedValue(new HcError('FORBIDDEN', 'Device refused this operation (HTTP 403) on PUT /Event/notification/subscribeEvent. The credentials were accepted...'));
+    const err = await runTool('hd_event_subscribe', { eventTypes: ['VMD'], confirmed: true, dry_run: false }, cfg)
+      .then(() => null, (e) => e as HcError);
+    expect(err).toBeInstanceOf(HcError);
+    expect((err as HcError).code).toBe('FORBIDDEN');
+    const m = (err as HcError).message;
+    expect(m).toMatch(/firmware\/configuration limitation/i);
+    expect(m).toMatch(/not a credentials problem/i);
+    // It must route the reader to what still works on this unit.
+    expect(m).toMatch(/hd_event_stream/);
+    expect(m).toMatch(/hd_event_capabilities/);
+    // And it must not claim the account was the problem.
+    expect(m).not.toMatch(/lacks the permission/i);
+  });
+
+  it('does not swallow a non-403 failure into the firmware explanation', async () => {
+    vi.mocked(isapiPut).mockRejectedValue(new HcError('NETWORK', 'Device unreachable at http://10.0.0.1'));
+    const err = await runTool('hd_event_subscribe', { eventTypes: ['VMD'], confirmed: true, dry_run: false }, cfg)
+      .then(() => null, (e) => e as HcError);
+    expect((err as HcError).code).toBe('NETWORK');
+    expect((err as HcError).message).not.toMatch(/firmware\/configuration limitation/i);
   });
 });
 

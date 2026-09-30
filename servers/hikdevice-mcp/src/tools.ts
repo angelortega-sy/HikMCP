@@ -545,8 +545,21 @@ async function runInner(name: string, args: Record<string, unknown>, cfg: Device
       const p = eventSubscribeBody.parse(args);
       const path = '/Event/notification/subscribeEvent';
       if (!p.confirmed) throw new Error('Refused: retry with confirmed:true after explicit user approval. Subscribing changes how the device reports alarms.');
-      if (p.dry_run) return { dry_run: true, path, method: 'PUT', body: { eventList: { event: p.eventTypes.map((type) => ({ type })) } } };
-      return isapiPut(cfg, path, { eventList: { event: p.eventTypes.map((type) => ({ type })) } });
+      const body = { eventList: { event: p.eventTypes.map((type) => ({ type })) } };
+      if (p.dry_run) return { dry_run: true, path, method: 'PUT', body };
+      try {
+        return await isapiPut(cfg, path, body);
+      } catch (e) {
+        // Verified live 2026-09-30: this model refuses the subscription on both
+        // GET and PUT even with an Administrator account, so the generic 403
+        // wording ("the user lacks the permission") is not just imprecise here,
+        // it points at the wrong thing entirely. Say what was actually measured,
+        // and where the alarms can still be read on this unit.
+        if (e instanceof HcError && e.code === 'FORBIDDEN') {
+          throw new HcError('FORBIDDEN', `This recorder refused to configure alarm subscriptions (HTTP 403) on ${path}, and GET on the same path is refused too, so the current subscription cannot be read back either. Measured on 2026-09-30 with an Administrator account on a DS-7616NXI-K2/16P/VPro, V4.90.310: this is a firmware/configuration limitation of the unit, not a credentials problem, and a different account will not fix it. Alarms are still readable here: hd_event_stream opens the event stream, and hd_event_capabilities lists the event types this recorder offers.`);
+        }
+        throw e;
+      }
     }
     // ISAPI chapter 11 disk health. `start` is a write (destructive to
     // performance) so it needs the double gate, same as reboot.

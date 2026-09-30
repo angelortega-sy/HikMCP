@@ -166,7 +166,7 @@ describe('isapiGet: error mapping', () => {
     expect((err as HcError).message).not.toContain(cfg.pass);
   });
 
-  it('maps 403 to FORBIDDEN and explains the likely cause', async () => {
+  it('maps 403 to FORBIDDEN without blaming the credentials', async () => {
     const fetchFn = vi.fn(async (_url: string, init: RequestInit) => {
       const headers = init.headers as Record<string, string>;
       if (!headers.Authorization) return new Response(null, { status: 401, headers: { 'www-authenticate': 'Digest realm="r1", qop="auth", nonce="n1"' } });
@@ -174,6 +174,15 @@ describe('isapiGet: error mapping', () => {
     });
     const err = await isapiGet(cfg, '/System/deviceInfo', fetchFn).catch((e) => e as HcError);
     expect((err as HcError).code).toBe('FORBIDDEN');
+    // A 403 means the device accepted the credentials and then refused the
+    // operation. The message must say so and must not point the reader at the
+    // password: an administrator was sent chasing a password that was fine.
+    expect((err as HcError).message).toMatch(/401/);
+    expect((err as HcError).message).toMatch(/do not go looking at the password/i);
+    expect((err as HcError).message).not.toMatch(/lacks the permission|ISAPI is disabled/i);
+    // It still has to be actionable, not just a shrug.
+    expect((err as HcError).message).toMatch(/Administrator/);
+    expect((err as HcError).message).toMatch(/firmware/);
   });
 
   it('refuses qop=auth-int rather than sending a wrong response hash', async () => {

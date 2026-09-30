@@ -149,7 +149,13 @@ export async function isapiRequest(
     throw new HcError('AUTH', `Device rejected the credentials for HIKDEVICE_USER (check the device user, its password and whether it is allowed to use ISAPI).`);
   }
   if (res.status === 403) {
-    throw new HcError('FORBIDDEN', `Device denied this operation (HTTP 403). The user exists but lacks the permission, or ISAPI is disabled.`);
+    // Do NOT name a cause here. A 403 only proves the device accepted the
+    // credentials and then refused THIS operation; it never says why. The old
+    // wording asserted "the user lacks the permission", which sent an
+    // administrator chasing a password that was perfectly fine. State what is
+    // actually known (403, and therefore not a credential problem), then list
+    // the candidates without picking one.
+    throw new HcError('FORBIDDEN', `Device refused this operation (HTTP 403) on ${method} ${uri}. The credentials were accepted, otherwise this would have been a 401, so do not go looking at the password. The device did not say why: the account may be below Administrator, this firmware or its configuration may not expose this endpoint, or the feature may be disabled on this model. Check the account level first, then whether the capability exists at all.`);
   }
   if (!res.ok) throw new HcError(`HTTP_${res.status}`, `Device HTTP ${res.status} on ${method} ${uri}`);
   const text = await res.text();
