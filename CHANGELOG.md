@@ -3,6 +3,21 @@
 Formato: `añadido / cambiado / arreglado / seguridad` por versión.
 Versiones: un solo número para todo el monorepo.
 
+## [Unreleased]
+
+### Añadido
+
+- `hd_knowledge_search` (hikdevice, lectura): búsqueda léxica offline sobre el
+  corpus de manuales ISAPI local (`.knowledge/raw`, generado con
+  `scripts/extract-manuals.py`). Responde códigos de error, endpoints y enums
+  con la sección de la guía. **No toca equipo ni pide credenciales**, así que
+  funciona incluso antes de que el grabador sea alcanzable. Si el corpus no
+  existe, dice cómo generarlo.
+- Motor de búsqueda léxico en `@hikmcp/shared` (`know/search.ts`):
+  tokenizador que conserva códigos/modelos/IPs, chunking por párrafos, boost
+  de encabezado, dedupe por contenido e índice cacheado por mtime del
+  manifiesto. Cero dependencias, sin red.
+
 ## [1.1.0] — 2026-10-01
 
 Funciones nuevas compatibles: know/ (piloto + lote 2) y config perezosa.

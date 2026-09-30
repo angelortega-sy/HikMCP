@@ -26,7 +26,7 @@ gestor esté vivo.
 
 ## Tools
 
-### Lectura (12)
+### Lectura (13)
 
 | Tool | Qué responde |
 | --- | --- |
@@ -40,6 +40,7 @@ gestor esté vivo.
 | `hd_channel_status` | estado de cada canal ya traducido: `state` (`online`/`offline`/`unknown`), la causa (`detect`) y **qué revisar** (`advice`) |
 | `hd_network_interfaces` | interfaces de red del equipo |
 | `hd_net_check` | **¿red o equipo?** TCP directo a grabador + cámaras (descubiertas por IP): `host_up` / `ports_closed` / `host_down` con `advice`. Un refused NO es host caído |
+| `hd_knowledge_search` | **sin equipo ni credenciales.** Búsqueda léxica offline en el corpus de manuales ISAPI local (`.knowledge/raw`): códigos de error, endpoints, enums. Si no hay corpus, dice cómo generarlo |
 | `hd_event_capabilities` | qué tipos de evento soporta el equipo (el del laboratorio reporta 53) |
 | `hd_event_stream` | ventana de eventos en vivo (Arming Mode). `truncated: true` es el resultado **normal** |
 

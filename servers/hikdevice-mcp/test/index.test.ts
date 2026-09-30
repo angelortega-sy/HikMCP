@@ -118,15 +118,15 @@ describe('TOOL_DEFS gate', () => {
     }
   });
 
-  it('exposes exactly the 15 hd_* tools', () => {
-    expect(TOOL_DEFS.map((t) => t.name)).toHaveLength(15);
+  it('exposes exactly the 16 hd_* tools', () => {
+    expect(TOOL_DEFS.map((t) => t.name)).toHaveLength(16);
   });
 
   it('lists the same tool names an integrator would expect', () => {
     expect(TOOL_DEFS.map((t) => t.name)).toEqual([
       'hd_device_info', 'hd_system_info', 'hd_storage_checks',
       'hd_input_channels', 'hd_channel_status', 'hd_network_interfaces',
-      'hd_net_check', 'hd_storage_mounts', 'hd_record_tracks',
+      'hd_net_check', 'hd_knowledge_search', 'hd_storage_mounts', 'hd_record_tracks',
       'hd_event_capabilities', 'hd_event_stream', 'hd_site_health',
       'hd_event_subscribe', 'hd_smart_test', 'hd_reboot',
     ]);
@@ -152,13 +152,13 @@ describe('readonly enforcement', () => {
     expect(visibleTools({ ...cfg, readOnly: true })).toEqual([
       'hd_device_info', 'hd_system_info', 'hd_storage_checks',
       'hd_input_channels', 'hd_channel_status', 'hd_network_interfaces',
-      'hd_net_check', 'hd_storage_mounts', 'hd_record_tracks',
+      'hd_net_check', 'hd_knowledge_search', 'hd_storage_mounts', 'hd_record_tracks',
       'hd_event_capabilities', 'hd_event_stream', 'hd_site_health',
     ]);
   });
 
   it('shows every tool when not readonly', () => {
-    expect(visibleTools(cfg)).toHaveLength(15);
+    expect(visibleTools(cfg)).toHaveLength(16);
   });
 
   it('refuses to run hd_reboot in readonly mode even if called directly', async () => {
@@ -972,5 +972,28 @@ describe('hd_net_check answers network-or-device in one call', () => {
   it('rejects absurd bounds instead of hanging the client', async () => {
     await expect(runTool('hd_net_check', { ports: [], discover: false }, cfg)).rejects.toThrow();
     await expect(runTool('hd_net_check', { timeoutMs: 600_000, discover: false }, cfg)).rejects.toThrow();
+  });
+});
+
+describe('hd_knowledge_search: offline docs, no device needed', () => {
+  type Know = { hits: unknown[]; indexed_docs: number; corpus_hint?: string };
+
+  it('answers from the local corpus without resolving a device profile', async () => {
+    // The package cwd has no .knowledge corpus, so the engine reports the
+    // hint instead of throwing — and it never touched ISAPI to get there.
+    const out = (await runTool('hd_knowledge_search', { query: 'statusCode', topK: 3 }, cfg)) as Know;
+    expect(Array.isArray(out.hits)).toBe(true);
+    expect(typeof out.indexed_docs).toBe('number');
+    expect(out.corpus_hint).toMatch(/extract-manuals/);
+    expect(isapiGet).not.toHaveBeenCalled();
+  });
+
+  it('works with an empty profile list (no credentials at all)', async () => {
+    const out = (await runTool('hd_knowledge_search', { query: 'multipart' }, [])) as Know;
+    expect(out.corpus_hint).toMatch(/extract-manuals/);
+  });
+
+  it('rejects a query that is too short before doing anything', async () => {
+    await expect(runTool('hd_knowledge_search', { query: 'a' }, cfg)).rejects.toThrow();
   });
 });

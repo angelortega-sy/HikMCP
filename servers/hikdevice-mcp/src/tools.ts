@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { auditLog, HcError, isapiGet, isapiPut, isapiStream, resolveDeviceProfile, tcpProbe, type DeviceConfig, type DeviceProfile, type DeviceProfileLoader } from '@hikmcp/shared';
+import { auditLog, HcError, isapiGet, isapiPut, isapiStream, resolveDeviceProfile, searchManuals, tcpProbe, type DeviceConfig, type DeviceProfile, type DeviceProfileLoader } from '@hikmcp/shared';
 
 // ISAPI (Hikvision's native REST API on the device itself) is a different API
 // from the HikCentral artemis gateway, and it is deliberately a different MCP
@@ -18,6 +18,7 @@ export const TOOL_DEFS = [
   { name: 'hd_channel_status', write: false },
   { name: 'hd_network_interfaces', write: false },
   { name: 'hd_net_check', write: false },
+  { name: 'hd_knowledge_search', write: false },
   { name: 'hd_storage_mounts', write: false },
   { name: 'hd_record_tracks', write: false },
   { name: 'hd_event_capabilities', write: false },
@@ -80,6 +81,15 @@ export const netCheckBody = z.object({
   ports: z.array(z.number().int().min(1).max(65535)).min(1).max(10).default([80, 8000, 554]),
   timeoutMs: z.number().int().min(250).max(5000).default(2000),
   discover: z.boolean().default(true),
+});
+
+// hd_knowledge_search: offline lexical search over the local ISAPI manual
+// corpus (.knowledge/raw, built by scripts/extract-manuals.py). It does NOT
+// touch a device, so unlike every other tool it works with zero credentials.
+// Scoped to the ISAPI guide so the agent gets device answers, not cloud ones.
+export const knowledgeBody = z.object({
+  query: z.string().min(2).max(300),
+  topK: z.number().int().min(1).max(20).default(5),
 });
 
 // hd_site_health composes the read tools above into one verdict. Thresholds are
@@ -210,6 +220,15 @@ function collect(source: PromiseSettledResult<unknown>, endpoint: string, degrad
 export async function runTool(name: string, args: Record<string, unknown>, source: DeviceConfig | DeviceProfile[] | DeviceProfileLoader): Promise<unknown> {
   const start = Date.now();
   try {
+    // hd_knowledge_search answers from the local manual corpus, not from a
+    // device: it must work with zero credentials (docs are useful before the
+    // recorder is even reachable), so it never resolves a device profile.
+    if (name === 'hd_knowledge_search') {
+      const p = knowledgeBody.parse(args);
+      const data = searchManuals(p.query, { docPrefix: 'ISAPI', topK: p.topK });
+      auditLog({ tool: name, ok: true, ms: Date.now() - start, args });
+      return data;
+    }
     const profiles = 'load' in source ? source.load() : source;
     const target = Array.isArray(profiles) ? resolveDeviceProfile(profiles, args.device as string | undefined) : { ...profiles, name: 'default' };
     if (target.readOnly && (WRITE_TOOL_NAMES as readonly string[]).includes(name)) {

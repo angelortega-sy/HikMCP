@@ -3,7 +3,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
 import { createDeviceProfileLoader, loadEnvFile, redact, VERSION, type DeviceProfile } from '@hikmcp/shared';
-import { TOOL_DEFS, eventStreamBody, eventSubscribeBody, healthBody, netCheckBody, rebootBody, runTool, smartBody, visibleTools } from './tools.js';
+import { TOOL_DEFS, eventStreamBody, eventSubscribeBody, healthBody, knowledgeBody, netCheckBody, rebootBody, runTool, smartBody, visibleTools } from './tools.js';
 
 // MCP clients spawn us with their own environment, which usually lacks operator
 // secrets. Fall back to a .env file; real process env always wins.
@@ -37,6 +37,13 @@ const wrap = (name: string, shape: Record<string, z.ZodTypeAny>) =>
     profiles = loader.load();
     return { content: [{ type: 'text', text: JSON.stringify(redact(await runTool(name, args, loader)), null, 2) }] };
   });
+// Offline manual search needs no device, so it must not resolve a profile:
+// registering it through `wrap` would make it fail alongside the device tools
+// on an unconfigured install, which defeats its purpose.
+const wrapLocal = (name: string, description: string, shape: Record<string, z.ZodTypeAny>) =>
+  server.tool(name, description, shape, async (args) => ({
+    content: [{ type: 'text', text: JSON.stringify(redact(await runTool(name, args, loader)), null, 2) }],
+  }));
 
 // Unconfigured boot serves the whole catalog (call-time loader + call-time
 // READONLY refusal in runTool keep the posture exact once config appears).
@@ -48,6 +55,7 @@ if (visible.has('hd_input_channels')) wrap('hd_input_channels', { ...dev });
 if (visible.has('hd_channel_status')) wrap('hd_channel_status', { ...dev });
 if (visible.has('hd_network_interfaces')) wrap('hd_network_interfaces', { ...dev });
 if (visible.has('hd_net_check')) wrap('hd_net_check', { ...netCheckBody.shape, ...dev });
+if (visible.has('hd_knowledge_search')) wrapLocal('hd_knowledge_search', 'hd_knowledge_search (Hikvision device / ISAPI) — offline lexical search over the local ISAPI manual corpus (.knowledge/raw). No device, no credentials. Answers error codes, endpoint names and enums from the official guide.', knowledgeBody.shape);
 if (visible.has('hd_storage_mounts')) wrap('hd_storage_mounts', { ...dev });
 if (visible.has('hd_record_tracks')) wrap('hd_record_tracks', { ...dev });
 if (visible.has('hd_event_capabilities')) wrap('hd_event_capabilities', { ...dev });
