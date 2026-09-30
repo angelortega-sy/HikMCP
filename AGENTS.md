@@ -117,7 +117,7 @@ Monorepo pnpm: **3 servidores MCP independientes** + `packages/shared/` (auth, a
 - `packages/shared`: `signer.ts` ya exporta `CONTENT_TYPE` → la de HPP se llama `HPP_CONTENT_TYPE` (si no, TS2308 por `export *`).
 
 ## Convenciones MCP
-- stdio (local) y Streamable HTTP (remoto); mismo server para OpenCode/Claude/Cursor, solo cambia el cliente. Prefijos `hc_*` / `hpp_*` / `hd_*`.
+- stdio local; mismo server para OpenCode/Claude/Cursor, solo cambia el cliente. Prefijos `hc_*` / `hpp_*` / `hd_*`. (No hay transporte HTTP: si un doc lo sugiere, está desactualizado.)
 - `TOOL_NAMES` (hikcentral, hpp) y `TOOL_DEFS` (hikdevice) son la puerta: el test falla si se registra una tool no listada (y si su nombre implica write). Añadir una tool = tocar esa lista + el test, o CI cae.
 - **Esa lista sola NO basta: hay que registrar la tool en `index.ts`.** Bug real del 2026-09-30: `hc_site_health` estaba en `TOOL_DEFS`, en el `switch` de `runTool`, en 29 tests propios y en todos los docs, y **su línea de registro en `servers/hikcentral-mcp/src/index.ts` nunca existió**. Todos los gates passaban porque verificaban la *lista*, nunca el *server*: los dos clientes veían 24 de 25 tools y `hc_site_health` era inalcanzable para todo el mundo. Lo que lo delató: hikdevice mostraba 14 tools y hikcentral solo 24.
 - **Desde ese día hay un gate que lo caza**: en `test/index.test.ts` de hikcentral y hikdevice, `registers every tool, so a tool cannot exist without being reachable` **spawna el server real por stdio, hace `tools/list` y compara con `TOOL_DEFS`**. Verificado que falla: borrando el registro a mano, ese test es el único que cae (los otros 4 siguen verdes). Si añades una tool y el gate falla, te falta la línea `if (visible.has('x')) wrap('x', {...})` en `index.ts`.
