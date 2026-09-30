@@ -5,6 +5,14 @@ Versiones: un solo número para todo el monorepo.
 
 ## [Unreleased]
 
+### Cambiado
+
+- Config perezosa: los tres servers arrancan sin credenciales, sirven el
+  catálogo completo y la llamada falla con `isError: true` nombrando las vars
+  (`Missing env (values hidden): ...`). Añadir un `.env` funciona sin
+  reiniciar el cliente. `pnpm verify-registration` ya no necesita env
+  ficticio y corre en CI (tras `check-versions`).
+
 ### Añadido
 
 - `hd_net_check` (hikdevice, lectura): TCP directo desde el host del MCP al

@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
-import { loadEnvFile, readProfiles, redact, VERSION } from '@hikmcp/shared';
+import { loadEnvFile, readProfiles, redact, VERSION, type HcProfile } from '@hikmcp/shared';
 import { TOOL_DEFS, formatSnapshot, runTool, siteHealthBody, visibleTools } from './tools.js';
 
 // MCP clients spawn us with their own environment, which usually lacks operator
@@ -11,15 +11,32 @@ import { TOOL_DEFS, formatSnapshot, runTool, siteHealthBody, visibleTools } from
 const envLoad = loadEnvFile(process.env, process.cwd(), process.env.HIKCENTRAL_ENV_FILE);
 if (envLoad.file) console.error(`hikcentral-mcp: config .env loaded from ${envLoad.file} (${envLoad.loaded.length} vars, values hidden)`);
 
-const profiles = readProfiles(process.env);
-const cfg = profiles[0];
+const profiles = readProfilesSafe(process.env);
+if (!profiles.length) {
+  console.error('hikcentral-mcp unconfigured (no HIKCENTRAL_HOST/APPKEY/APPSECRET): serving the full catalog, calls fail naming the missing vars until env is provided.');
+}
+
+// Boot must reach tools/list even with zero operator secrets (clients and CI
+// spawn us unconfigured). Config resolves per call, so adding a .env later
+// works without restarting the client. A CONFIG error here is expected and
+// swallowed; anything else still fails fast.
+function readProfilesSafe(env: NodeJS.ProcessEnv): HcProfile[] {
+  try {
+    return readProfiles(env);
+  } catch (e) {
+    if ((e as { code?: string })?.code !== 'CONFIG') throw e;
+    return [];
+  }
+}
+const resolveProfiles = (): HcProfile[] => (profiles.length ? profiles : readProfiles(process.env));
 
 // Private-CA gateways: the CA bundle must be visible to Node at process boot,
 // so it travels via NODE_EXTRA_CA_CERTS (set in the MCP client env). Fail fast
 // here if the operator declared HIKCENTRAL_CA_FILE but forgot the wiring.
-if (cfg.caFile) {
-  if (!existsSync(cfg.caFile)) {
-    console.error(`HIKCENTRAL_CA_FILE points to a missing file: ${cfg.caFile}`);
+if (profiles.length && profiles[0].caFile) {
+  const caFile = profiles[0].caFile;
+  if (!existsSync(caFile)) {
+    console.error(`HIKCENTRAL_CA_FILE points to a missing file: ${caFile}`);
     process.exit(1);
   }
   if (!process.env.NODE_EXTRA_CA_CERTS) {
@@ -34,10 +51,12 @@ const server = new McpServer({ name: 'hikcentral-mcp', version: VERSION });
 const gw = { gateway: z.string().optional() };
 const wrap = (name: string, shape: Record<string, z.ZodTypeAny>) =>
   server.tool(name, `${name} (HikCentral)`, shape, async (args) => ({
-    content: [{ type: 'text', text: JSON.stringify(redact(await runTool(name, args, profiles)), null, 2) }],
+    content: [{ type: 'text', text: JSON.stringify(redact(await runTool(name, args, resolveProfiles())), null, 2) }],
   }));
 
-const visible = new Set(visibleTools(cfg));
+// Unconfigured boot serves the whole catalog (call-time config + call-time
+// READONLY refusal in runTool keep the posture exact once env appears).
+const visible = new Set(profiles.length ? visibleTools(profiles[0]) : TOOL_DEFS.map((t) => t.name));
 if (visible.has('hc_version')) wrap('hc_version', { ...gw });
 if (visible.has('hc_device_list')) wrap('hc_device_list', { pageNo: z.number().int().min(1).default(1), pageSize: z.number().int().min(1).max(500).default(100), ...gw });
 if (visible.has('hc_camera_list')) wrap('hc_camera_list', { pageNo: z.number().int().min(1).default(1), pageSize: z.number().int().min(1).max(500).default(100), ...gw });
@@ -53,7 +72,7 @@ if (visible.has('hc_view_camera')) wrap('hc_view_camera', { cameraId: z.string()
 if (visible.has('hc_preset_list')) wrap('hc_preset_list', { cameraId: z.string(), ...gw });
 if (visible.has('hc_snapshot')) {
   server.tool('hc_snapshot', 'hc_snapshot (HikCentral)', { cameraId: z.string(), ...gw }, async (args) =>
-    formatSnapshot(await runTool('hc_snapshot', args, profiles)));
+    formatSnapshot(await runTool('hc_snapshot', args, resolveProfiles())));
 }
 if (visible.has('hc_door_list')) wrap('hc_door_list', { pageNo: z.number().int().min(1).default(1), pageSize: z.number().int().min(1).max(500).default(100), ...gw });
 if (visible.has('hc_ptz_control')) wrap('hc_ptz_control', { cameraId: z.string(), direction: z.enum(['up', 'down', 'left', 'right', 'zoomIn', 'zoomOut']), stop: z.boolean().default(false), speed: z.number().int().min(20).max(60).default(40), confirmed: z.boolean(), dry_run: z.boolean().default(false), ...gw });
@@ -74,7 +93,7 @@ if (visible.has('hc_event_subscribe')) wrap('hc_event_subscribe', { eventTypes: 
 if (visible.has('hc_event_unsubscribe')) wrap('hc_event_unsubscribe', { eventTypes: z.array(z.number().int().min(100000).max(2147483647)).min(1).max(256), confirmed: z.boolean(), dry_run: z.boolean().default(false), ...gw });
 
 if (profiles.length > 1) console.error(`hikcentral-mcp gateways: ${profiles.map((p) => p.name).join(', ')}`);
-if (cfg.readOnly) console.error(`hikcentral-mcp in READONLY mode: ${TOOL_DEFS.filter((t) => t.write).map((t) => t.name).join(', ')} disabled.`);
+if (profiles.length && profiles[0].readOnly) console.error(`hikcentral-mcp in READONLY mode: ${TOOL_DEFS.filter((t) => t.write).map((t) => t.name).join(', ')} disabled.`);
 
 export { TOOL_DEFS };
 

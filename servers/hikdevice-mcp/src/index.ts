@@ -2,7 +2,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
-import { createDeviceProfileLoader, loadEnvFile, redact, VERSION } from '@hikmcp/shared';
+import { createDeviceProfileLoader, loadEnvFile, redact, VERSION, type DeviceProfile } from '@hikmcp/shared';
 import { TOOL_DEFS, eventStreamBody, eventSubscribeBody, healthBody, netCheckBody, rebootBody, runTool, smartBody, visibleTools } from './tools.js';
 
 // MCP clients spawn us with their own environment, which usually lacks operator
@@ -14,7 +14,17 @@ if (envLoad.file) console.error(`hikdevice-mcp: config .env loaded from ${envLoa
 // exposes one device, not the fleet. load() re-reads only when a file changes,
 // so rotating host/user/password takes effect on the next call, no restart.
 const loader = createDeviceProfileLoader(process.env);
-let profiles = loader.load();
+// Boot must reach tools/list with zero operator secrets (clients and CI spawn
+// us unconfigured). runTool already resolves the loader per call with hot
+// reload, so calls fail naming the missing vars until config appears. A CONFIG
+// error here is expected and swallowed; anything else still fails fast.
+let profiles: DeviceProfile[] = [];
+try {
+  profiles = loader.load();
+} catch (e) {
+  if ((e as { code?: string })?.code !== 'CONFIG') throw e;
+  console.error('hikdevice-mcp unconfigured (no HIKDEVICE_HOST/USER/PASS, profiles or secret files): serving the full catalog, calls fail naming the missing vars until config is provided.');
+}
 console.error(`hikdevice-mcp: ${loader.describe()}`);
 if (profiles.length > 1) console.error(`hikdevice-mcp devices: ${profiles.map((p) => p.name).join(', ')}`);
 
@@ -28,7 +38,9 @@ const wrap = (name: string, shape: Record<string, z.ZodTypeAny>) =>
     return { content: [{ type: 'text', text: JSON.stringify(redact(await runTool(name, args, loader)), null, 2) }] };
   });
 
-const visible = new Set(visibleTools(profiles[0]));
+// Unconfigured boot serves the whole catalog (call-time loader + call-time
+// READONLY refusal in runTool keep the posture exact once config appears).
+const visible = new Set(profiles.length ? visibleTools(profiles[0]) : TOOL_DEFS.map((t) => t.name));
 if (visible.has('hd_device_info')) wrap('hd_device_info', { ...dev });
 if (visible.has('hd_system_info')) wrap('hd_system_info', { ...dev });
 if (visible.has('hd_storage_checks')) wrap('hd_storage_checks', { ...dev });
@@ -45,7 +57,7 @@ if (visible.has('hd_event_subscribe')) wrap('hd_event_subscribe', { ...eventSubs
 if (visible.has('hd_smart_test')) wrap('hd_smart_test', { ...smartBody.shape, ...dev });
 if (visible.has('hd_reboot')) wrap('hd_reboot', { ...rebootBody.shape, ...dev });
 
-if (profiles[0].readOnly) console.error(`hikdevice-mcp in READONLY mode: ${TOOL_DEFS.filter((t) => t.write).map((t) => t.name).join(', ')} disabled.`);
+if (profiles.length && profiles[0].readOnly) console.error(`hikdevice-mcp in READONLY mode: ${TOOL_DEFS.filter((t) => t.write).map((t) => t.name).join(', ')} disabled.`);
 
 export { TOOL_DEFS };
 

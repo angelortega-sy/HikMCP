@@ -11,13 +11,28 @@ import { TOOL_NAMES } from './toolNames.js';
 const envLoad = loadEnvFile(process.env, process.cwd(), process.env.HPP_ENV_FILE);
 if (envLoad.file) console.error(`hikpartnerpro-mcp: config .env loaded from ${envLoad.file} (${envLoad.loaded.length} vars, values hidden)`);
 
-const cfg = readHppConfig(process.env);
-const client: HppClient = createHppClient(cfg);
+const cfg = readHppConfigSafe(process.env);
+let client: HppClient | null = cfg ? createHppClient(cfg) : null;
+if (!client) console.error('hikpartnerpro-mcp unconfigured (no HPP_APP_KEY/HPP_APP_SECRET): serving the full catalog, calls fail naming the missing vars until env is provided.');
 const server = new McpServer({ name: 'hikpartnerpro-mcp', version: VERSION });
+
+// Boot must reach tools/list even with zero operator secrets (clients and CI
+// spawn us unconfigured). The client is built lazily and cached, so adding a
+// .env later works without restarting the client; the cached token is reused
+// across calls instead of re-authenticating every time.
+function readHppConfigSafe(env: NodeJS.ProcessEnv) {
+  try {
+    return readHppConfig(env);
+  } catch (e) {
+    if ((e as { code?: string })?.code !== 'AUTH') throw e;
+    return null;
+  }
+}
+const getClient = (): HppClient => (client ??= createHppClient(readHppConfig(process.env)));
 
 const wrap = (name: string, shape: Record<string, z.ZodTypeAny>, description: string) =>
   server.tool(name, description, shape, async (args) => ({
-    content: [{ type: 'text', text: JSON.stringify(redact(await runTool(name, args, { client })), null, 2) }],
+    content: [{ type: 'text', text: JSON.stringify(redact(await runTool(name, args, { client: getClient() })), null, 2) }],
   }));
 
 const paging = { pageNo: z.number().int().min(1).default(1), pageSize: z.number().int().min(1).max(500).default(50) };

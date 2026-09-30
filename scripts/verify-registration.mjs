@@ -18,8 +18,6 @@
 // No imprime ningun secreto: solo nombres de tool y conteos.
 
 import { spawn } from 'node:child_process';
-import { mkdtemp, writeFile, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -33,14 +31,9 @@ const EXPECTED = {
   hikpartnerpro: join(root, 'servers/hikpartnerpro-mcp/src/toolNames.ts'),
 };
 
-// Config minima para que cada server arranque hasta tools/list sin tocar
-// hardware real. Los hosts son literales sin resolucion: nunca se llama a ellos,
-// solo se responde el catalogo.
-const BOOT = {
-  hikcentral: ['HIKCENTRAL_HOST=127.0.0.1', 'HIKCENTRAL_APPKEY=k', 'HIKCENTRAL_APPSECRET=s'],
-  hikdevice: ['HIKDEVICE_HOST=127.0.0.1', 'HIKDEVICE_USER=u', 'HIKDEVICE_PASS=p'],
-  hikpartnerpro: ['HPP_APP_KEY=k', 'HPP_APP_SECRET=s'],
-};
+// Servers boot unconfigured (lazy config, 2026-10-01): no dummy env is needed,
+// the binary must reach tools/list with plain process env. A local .env, if
+// any, is harmless: it only selects profiles, the catalog is the same.
 
 // Lista lo que el codigo declara, leyendo los nombres del fuente. Evita
 // arrastrar el dist entero (y sus dependencias de workspace) a este script.
@@ -97,7 +90,6 @@ function ask(entry, env) {
 
 const only = process.argv[2];
 const targets = only ? [only] : Object.keys(EXPECTED);
-const dir = await mkdtemp(join(tmpdir(), 'hikmcp-verify-'));
 let failures = 0;
 
 console.log('\nVerificacion de registro MCP');
@@ -109,14 +101,8 @@ for (const name of targets) {
     failures++;
     continue;
   }
-  const envFile = join(dir, `${name}.env`);
-  await writeFile(envFile, BOOT[name].join('\n'));
   const entry = join(root, 'servers', `${name}-mcp`, 'dist', 'index.js');
-  const served = await ask(entry, {
-    ...process.env,
-    [`${name === 'hikcentral' ? 'HIKCENTRAL' : name === 'hikdevice' ? 'HIKDEVICE' : 'HPP'}_ENV_FILE`]: envFile,
-    ...(name === 'hikdevice' ? { HIKDEVICE_SECRET_DIR: join(dir, 'no-secrets') } : {}),
-  });
+  const served = await ask(entry, { ...process.env });
   const want = await declared(EXPECTED[name]);
 
   if (!served) {
@@ -145,5 +131,4 @@ if (failures) {
 }
 console.log('Este reporte no contiene valores de secreto.');
 console.log('');
-await rm(dir, { recursive: true, force: true });
 process.exit(failures ? 1 : 0);

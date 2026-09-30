@@ -20,5 +20,8 @@ jobs:
       - run: pnpm -r --if-present build
       - run: pnpm lint
       - run: pnpm check-versions
+      # Servers boot unconfigured (lazy config), so this asks each dist binary
+      # for its tools/list with zero secrets and compares it to TOOL_DEFS.
+      - run: pnpm verify-registration
       - run: pnpm typecheck
       - run: pnpm test
