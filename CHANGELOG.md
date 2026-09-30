@@ -3,7 +3,9 @@
 Formato: `añadido / cambiado / arreglado / seguridad` por versión.
 Versiones: un solo número para todo el monorepo.
 
-## [Unreleased]
+## [1.1.0] — 2026-10-01
+
+Funciones nuevas compatibles: know/ (piloto + lote 2) y config perezosa.
 
 ### Cambiado
 
