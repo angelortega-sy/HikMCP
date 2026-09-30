@@ -1,40 +1,165 @@
 # HikMCP
 
-Servidores MCP para operar Hikvision con agentes de IA — con seguridad de nivel integrador, no scripts sueltos.
+Servidores MCP para operar videovigilancia Hikvision desde un agente de IA
+(OpenCode, Claude, Cursor, cualquier cliente MCP). Tres servidores
+independientes, un paquete compartido, cero dependencias de runtime en el
+cliente de red.
 
-| Servidor | Plataforma | Tools | Estado |
-| -------- | ---------- | ----- | ------ |
-| `servers/hikcentral-mcp` | HikCentral Professional (on-prem) | 6 (`hc_*`) | Verificado en vivo contra V3.1.0.0 |
-| `servers/hikpartnerpro-mcp` | Hik-Partner Pro (cloud) | 8 (`hpp_*`) | Verificado en vivo contra gateway real |
-| `packages/shared` | Auth, paginación, audit, redacción PII | — | 41 tests |
+| Servidor | Plataforma | API | Tools | Verificado en vivo |
+| --- | --- | --- | --- | --- |
+| `servers/hikcentral-mcp` | HikCentral Professional (on-prem) | Artemis OpenAPI, HMAC | 24 `hc_*` (18 read + 6 write) | V3.1.0.0 |
+| `servers/hikpartnerpro-mcp` | Hik-Partner Pro (cloud) | OpenAPI V2.15.500, Bearer | 8 `hpp_*` (solo lectura) | gateway real |
+| `servers/hikdevice-mcp` | ISAPI nativa del grabador | Digest MD5, HTTP puerto 80 | 14 `hd_*` (11 read + 3 write) | V4.90.310 |
+| `packages/shared` | — | — | — | 316 tests en total |
 
-## Modelo de seguridad
+## Por qué tres servidores y no uno
 
-- **Solo lectura por defecto**: `HIKCENTRAL_READONLY=1` elimina las tools de escritura del servidor.
-- Toda escritura exige **confirmación explícita** (`confirmed:true`) y soporta **`dry_run`**.
-- Secretos solo por variables de entorno. El audit-trail redacta PII y puede anexarse a archivo (`HIKCENTRAL_AUDIT_FILE`).
-- Video = solo URLs (RTSP/WebSocket). El MCP nunca transporta binario.
-- Detalle por servidor: `servers/hikcentral-mcp/README.md`, `servers/hikpartnerpro-mcp/README.md`. Códigos de error: `servers/hikcentral-mcp/APENDICE-A.md`.
+Porque el **blast-radius** es distinto, y no es una decisión de gusto:
 
-## Uso rápido
+- `hc_*` mueve cosas de una **instalación**: puertas, PTZ, alarmas. La
+  credencial (`appKey`/`appSecret`) es de la plataforma de gestión.
+- `hpp_*` es una **cuenta cloud de partner**: no arma, no desarma, no manda
+  audio. Solo lectura por diseño.
+- `hd_*` habla con el **equipo**, con credenciales **admin del grabador**, y
+  puede ejecutar un SMART test o reiniciar el NVR. Es el único que puede
+  destruir hardware.
+
+Un solo proceso significaría que un bug en el cliente MCP —o una inyección de
+prompt— puede alcanzar las tres capacidades a la vez. Separados, un commit
+flojo en `packages/shared` no puede tocar un disco. Cada servidor se instala
+solo si el cliente tiene esa tecnología; no dependen entre sí.
+
+## Puesta en marcha
 
 ```sh
-pnpm install
+pnpm install                    # Node >= 22.12, pnpm 10.34.6
+pnpm -r --if-present build      # OBLIGATORIO antes de test o de arrancar
 pnpm lint && pnpm typecheck && pnpm test
 ```
 
-Configura tu `.env` (jamás se commitea; ver `scripts/check-no-secrets.mjs`):
+El `build` es el paso que casi todo el mundo se salta. Los servers resuelven
+`@hikmcp/shared` desde `dist/`, y el binario de cada server **es**
+`dist/index.js`: sin build no hay typecheck, no hay tests y no hay server que
+arranque. Repítelo después de cada cambio en `packages/shared`.
+
+Un test suelto:
 
 ```sh
-HIKCENTRAL_HOST=https://tu-servidor
-HIKCENTRAL_APPKEY=...
-HIKCENTRAL_APPSECRET=...
-HIKCENTRAL_READONLY=1        # recomendado para terceros
-HIKCENTRAL_TIMEOUT_MS=60000  # gateways on-prem lentos
-HIKCENTRAL_CA_FILE=/ruta/ca.pem  # + NODE_EXTRA_CA_CERTS al mismo PEM
+pnpm --filter @hikmcp/shared exec vitest run test/isapi.test.ts
 ```
 
-## Documentación relacionada
+`pnpm lint` es solo `scripts/check-no-secrets.mjs` (bloquea `.env`, `.pem` y
+`.key` trackeados). No hay eslint ni prettier.
 
-- Plan de endurecimiento: `docs/superpowers/plans/hikcentral-hardening.md`
-- Docs de referencia (SYSCOM): https://github.com/SYSCOM-Labs/API-DOCS
+## Configuración
+
+Copia `.env.example` a `.env` en la raíz. **Nunca se commitea**; el guard de
+secretos lo bloquea y `.gitignore` lo excluye.
+
+```sh
+HIKCENTRAL_HOST=https://tu-servidor   # sin /ISAPI, con https
+HIKCENTRAL_APPKEY=...
+HIKCENTRAL_APPSECRET=...
+HIKCENTRAL_USERID=...                # solo para algunos endpoints
+HIKCENTRAL_READONLY=1                # recomendado para terceros
+HIKCENTRAL_TIMEOUT_MS=60000          # gateways on-prem lentos (>10s)
+HIKCENTRAL_CA_FILE=/ruta/ca.pem      # + NODE_EXTRA_CA_CERTS al mismo PEM
+
+HPP_APP_KEY=...
+HPP_APP_SECRET=...
+
+HIKDEVICE_HOST=192.168.10.164        # sin https:// y sin /ISAPI
+HIKDEVICE_USER=...                   # admin DEL GRABADOR, no de HikCentral
+HIKDEVICE_PASS=...
+```
+
+Los servidores también aceptan `HIKCENTRAL_ENV_FILE`, `HPP_ENV_FILE` y
+`HIKDEVICE_ENV_FILE` para apuntar a otro `.env`. Busca en `cwd`, `..` y
+`../..`; **el ambiente real siempre gana** sobre el archivo.
+
+### Multi-equipo: un archivo de secretos por equipo
+
+Un `.env` con todas las credenciales significa que una sola fuga compromete
+toda la flota. Por eso hikdevice usa `secrets/<alias>.env`, git-ignored:
+
+```
+secrets/sucursal-norte.env   ->  hd_storage_checks { "device": "sucursal-norte" }
+secrets/matriz.env           ->  hd_storage_checks { "device": "matriz" }
+```
+
+Editar el archivo surte efecto en la **siguiente llamada** (el server cachea
+por `mtime`): no hay que reiniciar ni el cliente MCP ni el server. Detalle en
+`secrets/README.example.md`.
+
+### Cablear el cliente
+
+`opencode.jsonc` (en la raíz, commiteado) ya trae `hikcentral` y `hikdevice`
+listos. **No pongas credenciales ahí**: el servicio en background no hereda tu
+shell, así que las referencias `{env:VAR}` de la documentación de OpenCode no
+funcionan — el server las lee del `.env` y de `secrets/`.
+
+`hikpartnerpro` no está cableado porque requiere internet y credenciales
+cloud; añádelo tú cuando las tengas. Configuración equivalente para Claude
+Desktop en `servers/hikpartnerpro-mcp/README.md`.
+
+## Modelo de seguridad
+
+- **Solo lectura por defecto.** `HIKCENTRAL_READONLY=1` y `HIKDEVICE_READONLY=1`
+  desregistran las tools de escritura (enforcement, no cortesía: `runTool`
+  también las rechaza si se invocan directo).
+- Toda escritura exige **confirmación explícita** (`confirmed: true`) **y**
+  soporta `dry_run`, que por defecto no envía nada.
+- **Secretos solo por entorno.** Los errores listan nombres de variables, nunca
+  valores. Nada de credenciales en prompts, logs ni snapshots.
+- **Audit trail** a archivo (`HIKCENTRAL_AUDIT_FILE`, append) con redacción
+  de caras, matrículas y PII. Los headers `authorization` nunca llegan al log.
+- **Video = solo URLs** (RTSP / WebSocket / HLS). El MCP jamás transporta
+  binario ni hace streaming. `hc_view_camera` genera un player HTML
+  autocontenido sin escribir la autenticación a disco.
+- **Un fallo parcial nunca se disfraza de ausencia.** `hd_site_health` reporta
+  un 403 como `STORAGE_UNREPORTED`, nunca como "no hay discos" — un agente no
+  debe diagnosticar un sitio entero a partir de un permiso denegado.
+- **TLS real:** `HIKCENTRAL_CA_FILE` + `NODE_EXTRA_CA_CERTS` al mismo PEM.
+  `NODE_TLS_REJECT_UNAUTHORIZED=0` es solo para laboratorio.
+
+## Lo que estas tools saben de verdad
+
+El gateway manda, no la documentación del fabricante. Estas trampas están
+verificadas contra hardware real y son la razón de que el proyecto sea fiable:
+
+- ISAPI devuelve **XML aunque pidas `Accept: application/json`**. Por eso hay
+  un parser propio en `packages/shared/src/isapi.ts`.
+- `online` en `/ContentMgmt/InputProxy/channels/status` es el **string**
+  `"true"`/`"false"`, no un booleano. `if (c.online)` marca todas las cámaras
+  como conectadas.
+- El disco local se lee en `/ContentMgmt/Storage/hdd`. **No** en
+  `/ISAPI/Storage/checks` (da 403 y no está documentado). Los números vienen
+  en MB.
+- `/api/resource/v1/regions` devuelve claves en **minúsculas**, no como en el
+  YAML de ejemplo.
+- En HPP el header es `Authorization: Bearer`, no `Token:`.
+
+**No re-descubrir nada de esto.** Limitaciones completas con evidencia:
+`servers/hikcentral-mcp/LIMITACIONES.md` y `docs/LIMITACIONES-HIKVISION.md`.
+Códigos de error: `servers/hikcentral-mcp/APENDICE-A.md`.
+
+## Mapa del repo
+
+```
+packages/shared/            auth (HMAC, Digest), paging, audit, redacción, XML de ISAPI
+servers/hikcentral-mcp/     24 tools  · README + LIMITACIONES + APENDICE-A
+servers/hikpartnerpro-mcp/   8 tools  · solo lectura
+servers/hikdevice-mcp/      14 tools  · incluye SMART test y reboot
+secrets/                    credenciales por equipo (git-ignored)
+doc/                        PDFs del fabricante + el OpenAPI de HikCentral
+docs/superpowers/           specs y planes de implementación
+```
+
+## Empezar por aquí
+
+1. `hc_version` y `hc_camera_list` — confirma que el gateway responde.
+2. `hd_site_health` — el estado del grabador en una llamada, con findings que
+   dicen qué tool responde cada pregunta.
+3. `hc_ptz_control` con `dry_run: true` — prueba el camino de escritura sin
+   mover nada.
+4. `hpp_events_poll` — el único server que necesita internet.
