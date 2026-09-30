@@ -7,10 +7,10 @@ cliente de red.
 
 | Servidor | Plataforma | API | Tools | Verificado en vivo |
 | --- | --- | --- | --- | --- |
-| `servers/hikcentral-mcp` | HikCentral Professional (on-prem) | Artemis OpenAPI, HMAC | 24 `hc_*` (18 read + 6 write) | V3.1.0.0 |
+| `servers/hikcentral-mcp` | HikCentral Professional (on-prem) | Artemis OpenAPI, HMAC | 25 `hc_*` (19 read + 6 write) | V3.1.0.0 |
 | `servers/hikpartnerpro-mcp` | Hik-Partner Pro (cloud) | OpenAPI V2.15.500, Bearer | 8 `hpp_*` (solo lectura) | gateway real |
 | `servers/hikdevice-mcp` | ISAPI nativa del grabador | Digest MD5, HTTP puerto 80 | 14 `hd_*` (11 read + 3 write) | V4.90.310 |
-| `packages/shared` | — | — | — | 316 tests en total |
+| `packages/shared` | — | — | — | 345 tests en total |
 
 ## Por qué tres servidores y no uno
 
@@ -116,9 +116,11 @@ Desktop en `servers/hikpartnerpro-mcp/README.md`.
 - **Video = solo URLs** (RTSP / WebSocket / HLS). El MCP jamás transporta
   binario ni hace streaming. `hc_view_camera` genera un player HTML
   autocontenido sin escribir la autenticación a disco.
-- **Un fallo parcial nunca se disfraza de ausencia.** `hd_site_health` reporta
-  un 403 como `STORAGE_UNREPORTED`, nunca como "no hay discos" — un agente no
-  debe diagnosticar un sitio entero a partir de un permiso denegado.
+- **Un fallo parcial nunca se disfraza de ausencia.** Las tools de salud
+  (`hc_site_health`, `hd_site_health`) reportan un 403 como
+  `CAMERAS_UNREPORTED` / `STORAGE_UNREPORTED`, nunca como "no hay cámaras" o
+  "no hay discos" — un agente no debe diagnosticar un sitio entero a partir de
+  un permiso denegado.
 - **TLS real:** `HIKCENTRAL_CA_FILE` + `NODE_EXTRA_CA_CERTS` al mismo PEM.
   `NODE_TLS_REJECT_UNAUTHORIZED=0` es solo para laboratorio.
 
@@ -132,11 +134,17 @@ verificadas contra hardware real y son la razón de que el proyecto sea fiable:
 - `online` en `/ContentMgmt/InputProxy/channels/status` es el **string**
   `"true"`/`"false"`, no un booleano. `if (c.online)` marca todas las cámaras
   como conectadas.
+- En la lista de cámaras del gateway, `status: 2` significa **CAÍDA**, no
+  "mejor que online". Además el mismo YAML usa la convención opuesta
+  (`0-online, 1-offline`) para los dispositivos móviles: mismo nombre de
+  campo, semántica invertida. Los servidores lo hardcodean con la lectura
+  verificada, no con un `status > 0`.
 - El disco local se lee en `/ContentMgmt/Storage/hdd`. **No** en
   `/ISAPI/Storage/checks` (da 403 y no está documentado). Los números vienen
-  en MB.
+  en MB. El gateway **no** expone ese espacio en absoluto.
 - `/api/resource/v1/regions` devuelve claves en **minúsculas**, no como en el
   YAML de ejemplo.
+- `/api/resource/v1/cameras` **ignora `pageSize`**. Pides 3 y devuelve 16.
 - En HPP el header es `Authorization: Bearer`, no `Token:`.
 
 **No re-descubrir nada de esto.** Limitaciones completas con evidencia:
@@ -147,7 +155,7 @@ Códigos de error: `servers/hikcentral-mcp/APENDICE-A.md`.
 
 ```
 packages/shared/            auth (HMAC, Digest), paging, audit, redacción, XML de ISAPI
-servers/hikcentral-mcp/     24 tools  · README + LIMITACIONES + APENDICE-A
+servers/hikcentral-mcp/     25 tools  · README + LIMITACIONES + APENDICE-A
 servers/hikpartnerpro-mcp/   8 tools  · solo lectura
 servers/hikdevice-mcp/      14 tools  · incluye SMART test y reboot
 secrets/                    credenciales por equipo (git-ignored)
@@ -157,9 +165,19 @@ docs/superpowers/           specs y planes de implementación
 
 ## Empezar por aquí
 
-1. `hc_version` y `hc_camera_list` — confirma que el gateway responde.
-2. `hd_site_health` — el estado del grabador en una llamada, con findings que
-   dicen qué tool responde cada pregunta.
-3. `hc_ptz_control` con `dry_run: true` — prueba el camino de escritura sin
+Las dos primeras tools de la lista son las que dan la respuesta completa con
+una sola llamada, y cada finding dice qué tool hay que usar para profundizar.
+
+1. `hc_site_health` — el estado del sitio **visto desde el gateway**: versión
+   de la plataforma, grabadores, cámaras en línea o caídas, y una advertencia
+   explícita cuando el gateway no puede dar el espacio en disco.
+2. `hd_site_health` — el mismo grabador **visto por ISAPI**: espacio real en
+   disco, SMART, causas por cámara cuando algo cae, y alarmas si se piden.
+3. `hc_version` y `hc_camera_list` — para confirmar la conexión a pelo.
+4. `hc_ptz_control` con `dry_run: true` — prueba el camino de escritura sin
    mover nada.
-4. `hpp_events_poll` — el único server que necesita internet.
+5. `hpp_events_poll` — el único server que necesita internet.
+
+Las dos de salud se complementan: el gateway sabe cuántas cámaras hay y cuáles
+caen, pero **no ve el disco**; ISAPI ve el disco y la causa de cada caída, pero
+solo si ya sabes su IP. `hc_site_health` te da esa IP.
