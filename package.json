@@ -8,6 +8,7 @@
     "bootstrap": "pnpm -r --if-present build && pnpm selfcheck",
     "check-versions": "node scripts/check-versions.mjs",
     "selfcheck": "node scripts/doctor.mjs",
+    "add-device": "node scripts/add-device.mjs",
     "verify-registration": "node scripts/verify-registration.mjs",
     "lint": "node scripts/check-no-secrets.mjs",
     "typecheck": "pnpm -r --if-present typecheck",

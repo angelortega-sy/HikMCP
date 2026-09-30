@@ -17,6 +17,12 @@ Versiones: un solo número para todo el monorepo.
   tokenizador que conserva códigos/modelos/IPs, chunking por párrafos, boost
   de encabezado, dedupe por contenido e índice cacheado por mtime del
   manifiesto. Cero dependencias, sin red.
+- `pnpm add-device` (`scripts/add-device.mjs`): asistente de alta o rotación de
+  las credenciales de un equipo ISAPI. Pide la contraseña **por terminal, sin
+  eco**, prueba la conexión contra el equipo antes de guardar y escribe
+  `secrets/<alias>.env` con permisos 600. Es un **script y no una tool MCP** a
+  propósito: un secreto tecleado en el chat viaja al proveedor del modelo y
+  queda en el log de la sesión. `--list` muestra los equipos dados de alta.
 
 ## [1.1.0] — 2026-10-01
 

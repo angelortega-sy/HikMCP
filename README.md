@@ -51,6 +51,19 @@ pnpm --filter @hikmcp/shared exec vitest run test/isapi.test.ts
 `pnpm lint` es solo `scripts/check-no-secrets.mjs` (bloquea `.env`, `.pem` y
 `.key` trackeados). No hay eslint ni prettier.
 
+## Dar de alta un equipo (credenciales)
+
+```sh
+pnpm add-device                 # interactivo: alias, host, usuario, contraseña
+pnpm add-device --list          # ver los equipos ya dados de alta
+```
+
+Pide la contraseña **por terminal y sin mostrarla**; nunca pasa por el chat ni
+por el modelo. Antes de guardar prueba la conexión contra el equipo, y deja el
+resultado en `secrets/<alias>.env` (git-ignored, permisos 600). Surte efecto en
+la siguiente llamada, sin reiniciar nada. Para rotar una contraseña o una IP que
+cambió, se ejecuta otra vez con el mismo alias.
+
 ## Diagnóstico: `pnpm selfcheck`
 
 Si algo no arranca, **no adivines**. Este comando revisa la instalación y dice

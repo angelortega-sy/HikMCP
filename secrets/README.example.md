@@ -36,9 +36,27 @@ hd_storage_checks { }                              // usa el primero
 
 ## Rotación y altas
 
-Edita el archivo y el server lo detecta por `mtime`: surte efecto en la
-**siguiente llamada**, sin reiniciar el cliente MCP ni el server. Dar de alta un
-equipo nuevo es crear un `.env` más — tampoco hay que reiniciar nada.
+**Lo normal: no edites el archivo a mano, usa el asistente.**
+
+```sh
+pnpm add-device --alias sucursal-norte --host 192.168.10.164
+pnpm add-device --list                      # alias, host y usuario (nunca la contraseña)
+```
+
+Pide la contraseña por la terminal sin eco, **prueba la conexión contra el
+equipo antes de guardar** (te dice modelo y número de serie) y escribe el
+archivo con permisos 600. Si el NVR cambió de IP, vuelve a correrlo con el mismo
+alias y la IP nueva.
+
+Editar el archivo a mano también vale: el server lo detecta por `mtime` y surte
+efecto en la **siguiente llamada**, sin reiniciar el cliente MCP ni el server.
+Dar de alta un equipo nuevo es crear un `.env` más — tampoco hay que reiniciar
+nada.
+
+**Por qué esto es un comando de terminal y no algo que le pides a la IA**: todo
+lo que escribes en el chat viaja al proveedor del modelo y queda en el log de la
+sesión. Una contraseña tecleada ahí ya está expuesta. La IA puede decirte *qué*
+comando ejecutar; el secreto nunca pasa por ella.
 
 ## Lo que va en el `.env` raíz (no es secreto)
 
