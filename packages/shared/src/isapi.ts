@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { readdirSync, readFileSync, statSync } from 'node:fs';
-import { isAbsolute, join } from 'node:path';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { isAbsolute, join, resolve } from 'node:path';
 import { HcError, normalizeHost } from './hcClient.js';
 
 // ISAPI is the native REST API every Hikvision device speaks (NVR, camera, ACS,
@@ -601,9 +601,24 @@ export interface DeviceProfileLoader {
  * alias, and hot-reload: edit a file and the next tool call picks it up, with no
  * client restart.
  */
+/**
+ * Where a secrets/ dir may live, in the same upward order envFileCandidates()
+ * uses for the .env. First one that exists wins; callers fall back to cwd.
+ */
+export function secretDirCandidates(cwd: string): string[] {
+  return [resolve(cwd, 'secrets'), resolve(cwd, '../secrets'), resolve(cwd, '../../secrets')];
+}
+
 export function createDeviceProfileLoader(env: NodeJS.ProcessEnv, cwd: string = process.cwd()): DeviceProfileLoader {
   const dirEnv = env.HIKDEVICE_SECRET_DIR;
-  const dir = dirEnv ? (isAbsolute(dirEnv) ? dirEnv : join(cwd, dirEnv)) : join(cwd, 'secrets');
+  // Without an override, walk up looking for a real secrets/ dir, mirroring
+  // envFileCandidates() (cwd, .., ../..). The .env is found upward but the
+  // secret dir was not, so a server started from a subdirectory found the root
+  // .env and silently reported "alias desconocido" for every device. Falls back
+  // to <cwd>/secrets so the diagnostic still points at a sensible path.
+  const dir = dirEnv
+    ? (isAbsolute(dirEnv) ? dirEnv : join(cwd, dirEnv))
+    : (secretDirCandidates(cwd).find((p) => existsSync(p)) ?? join(cwd, 'secrets'));
   const hasDirOverride = Boolean(dirEnv);
   let cache: { snapshot: DeviceSecretDir; profiles: DeviceProfile[] } | null = null;
 

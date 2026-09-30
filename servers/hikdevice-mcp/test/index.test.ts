@@ -686,11 +686,35 @@ describe('hd_site_health: alarms are opt-in', () => {
 
   it('a failed alarm read degrades the report instead of failing it', async () => {
     mockDevice();
-    vi.mocked(isapiStream).mockRejectedValue(new Error('socket hang up'));
+    vi.mocked(isapiStream).mockRejectedValue(new Error('Device HTTP 403 on GET /ISAPI/Event/notification/alertStream'));
     const h = (await runTool('hd_site_health', { includeEvents: true }, cfg)) as Health;
     expect(h.degraded.map((d) => d.endpoint)).toContain('/Event/notification/alertStream');
     // Storage and channels still reported.
     expect(h.disks.total).toBe(1);
+  });
+
+  it('raises a finding when the alarm stream was requested and refused', async () => {
+    // Regression: a 403 on a limited account only landed in `degraded`, so the
+    // agent could read "no events" and repeat it. A requested source that
+    // fails must never look like a source that is quiet.
+    mockDevice();
+    vi.mocked(isapiStream).mockRejectedValue(new Error('Device HTTP 403 on GET /ISAPI/Event/notification/alertStream'));
+    const h = (await runTool('hd_site_health', { includeEvents: true }, cfg)) as Health;
+    const f = h.findings.find((x) => x.code === 'EVENT_STREAM_UNREPORTED');
+    expect(f).toBeDefined();
+    expect(f?.severity).toBe('warning');
+    expect(f?.drill_into).toBe('hd_event_stream');
+    expect(f?.message).toContain('403');
+    // And the report still carries the rest of the site.
+    expect(h.channels.total).toBe(2);
+    expect(codes(h)).not.toContain('ACTIVE_EVENTS');
+  });
+
+  it('does not raise that finding when the caller never asked for events', async () => {
+    mockDevice();
+    vi.mocked(isapiStream).mockRejectedValue(new Error('boom'));
+    const h = (await runTool('hd_site_health', {}, cfg)) as Health;
+    expect(codes(h)).not.toContain('EVENT_STREAM_UNREPORTED');
   });
 
   it('rejects an unbounded alarm window before opening a socket', async () => {

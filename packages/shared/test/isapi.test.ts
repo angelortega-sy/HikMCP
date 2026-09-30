@@ -351,6 +351,66 @@ describe('createDeviceProfileLoader (per-device blast radius + hot reload)', () 
     expect(createDeviceProfileLoader(env, dir).load()[0].host).toBe('172.16.0.5');
   });
 
+  // Regression: envFileCandidates() walks up for the .env but the secret dir
+  // used to be <cwd>/secrets only, so a server started from a subdirectory
+  // found the root .env and then reported every device as an unknown alias.
+  it('finds the secrets dir one level up, the way the .env is found', () => {
+    const root = join(tmpdir(), `hikmcp-up-${randomUUID()}`);
+    const sub = join(root, 'servers');
+    mkdirSync(join(root, 'secrets'), { recursive: true });
+    mkdirSync(sub, { recursive: true });
+    writeFileSync(join(root, 'secrets', 'lab.env'), 'HIKDEVICE_HOST=10.0.0.1\nHIKDEVICE_USER=u\nHIKDEVICE_PASS=p', 'utf8');
+    try {
+      const profiles = createDeviceProfileLoader({}, sub).load();
+      expect(profiles.map((p) => p.name)).toEqual(['lab']);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('finds the secrets dir two levels up, which is where the servers actually run', () => {
+    const root = join(tmpdir(), `hikmcp-up2-${randomUUID()}`);
+    const sub = join(root, 'servers', 'hikdevice-mcp');
+    mkdirSync(join(root, 'secrets'), { recursive: true });
+    mkdirSync(sub, { recursive: true });
+    writeFileSync(join(root, 'secrets', 'lab-ro.env'), 'HIKDEVICE_HOST=10.0.0.1\nHIKDEVICE_USER=op\nHIKDEVICE_PASS=p', 'utf8');
+    try {
+      expect(createDeviceProfileLoader({}, sub).load().map((p) => p.name)).toEqual(['lab-ro']);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('prefers the nearest secrets dir when more than one exists', () => {
+    const root = join(tmpdir(), `hikmcp-near-${randomUUID()}`);
+    const sub = join(root, 'servers');
+    mkdirSync(join(root, 'secrets'), { recursive: true });
+    mkdirSync(join(sub, 'secrets'), { recursive: true });
+    writeFileSync(join(root, 'secrets', 'far.env'), 'HIKDEVICE_HOST=10.0.0.1\nHIKDEVICE_USER=u\nHIKDEVICE_PASS=p', 'utf8');
+    writeFileSync(join(sub, 'secrets', 'near.env'), 'HIKDEVICE_HOST=10.0.0.2\nHIKDEVICE_USER=u\nHIKDEVICE_PASS=p', 'utf8');
+    try {
+      expect(createDeviceProfileLoader({}, sub).load().map((p) => p.name)).toEqual(['near']);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('lets HIKDEVICE_SECRET_DIR override the upward search', () => {
+    const root = join(tmpdir(), `hikmcp-ovr-${randomUUID()}`);
+    const sub = join(root, 'servers');
+    const forced = join(root, 'elsewhere');
+    mkdirSync(join(root, 'secrets'), { recursive: true });
+    mkdirSync(sub, { recursive: true });
+    mkdirSync(forced, { recursive: true });
+    writeFileSync(join(root, 'secrets', 'far.env'), 'HIKDEVICE_HOST=10.0.0.1\nHIKDEVICE_USER=u\nHIKDEVICE_PASS=p', 'utf8');
+    writeFileSync(join(forced, 'forced.env'), 'HIKDEVICE_HOST=10.0.0.2\nHIKDEVICE_USER=u\nHIKDEVICE_PASS=p', 'utf8');
+    try {
+      expect(createDeviceProfileLoader({ HIKDEVICE_SECRET_DIR: forced }, sub).load().map((p) => p.name)).toEqual(['forced']);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it('explains a device file that has no host anywhere', async () => {
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, 'lab.env'), 'HIKDEVICE_USER=u\nHIKDEVICE_PASS=p', 'utf8');

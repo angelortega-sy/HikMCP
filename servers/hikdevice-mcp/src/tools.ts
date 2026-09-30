@@ -466,6 +466,16 @@ async function runInner(name: string, args: Record<string, unknown>, cfg: Device
           }
         } catch (e) {
           degraded.push({ endpoint: '/Event/notification/alertStream', error: (e as Error).message });
+          // Same rule as every other endpoint here: a failure the caller asked
+          // for must surface as a finding, not only as a note in `degraded`. A
+          // 403 on a limited account is the single most likely reason, and
+          // silently returning "no events" would be a lie the agent repeats.
+          findings.push({
+            severity: 'warning',
+            code: 'EVENT_STREAM_UNREPORTED',
+            message: `The alarm stream was requested but the device refused it: ${(e as Error).message}`,
+            drill_into: 'hd_event_stream',
+          });
         }
       }
 

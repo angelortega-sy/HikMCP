@@ -69,6 +69,50 @@ Multi-equipo: un `secrets/<alias>.env` por equipo, selector `device` por
 llamada. Ver `secrets/README.example.md`. El hot-reload es por `mtime`: editar
 el archivo aplica en la **siguiente llamada**, sin reiniciar nada.
 
+## No uses la cuenta admin: `Operator` basta (medido)
+
+El warning de arriba ("admin DEL GRABADOR") es el peor caso. La guía de ISAPI
+§3.2 define tres niveles y **`Operator` es suficiente para diagnosticar el
+sitio entero**. Medido el 2026-09-30 contra el lab con una cuenta real creada
+en la web del grabador (con *Actualizar/Formatear*, *Apagado/Reinicio* y
+*Configuración de parámetros* denegados):
+
+```
+[OK] hd_device_info  hd_system_info  hd_storage_checks  hd_input_channels
+[OK] hd_channel_status  hd_network_interfaces  hd_storage_mounts
+[OK] hd_record_tracks  hd_event_capabilities  hd_site_health
+[DENIED] hd_event_stream   -> 403
+[DENIED] hd_smart_test     -> 403
+Lectura: 10/12 tools accesibles con esta cuenta.
+```
+
+`hd_smart_test` está denegada **incluso en lectura**, y es justo la tool cuyo
+`action:'start'` gira el disco a tope. O sea: **el daño al disco es imposible
+por diseño de la cuenta**, no solo por `HIKDEVICE_READONLY=1`.
+
+Lo único que se pierde es el stream de alarmas. Y `hd_site_health` lo dice en
+vez de mentir: con `includeEvents:true` y esa cuenta devuelve
+`warning/EVENT_STREAM_UNREPORTED` y el resto del informe completo.
+
+**Lo que NO se puede medir:** la escritura. `hd_reboot` y `hd_event_subscribe`
+usan `dry_run`, que devuelve el PUT sin enviarlo, así que nunca prueban
+permisos. El rol que ves en la UI del NVR es la respuesta fiable, no un
+sondeo. Por eso la postura de dos capas: **cuenta `Operator` + `READONLY=1`**.
+
+### Comprobar una cuenta antes de entregarla
+
+```sh
+node scripts/probe-privileges.mjs <alias>
+```
+
+Mide qué puede hacer de verdad la cuenta con la que se llama, y no imprime
+ningún valor de secreto (se puede pegar en un ticket). Contrasta
+`DENIED` (límite de la cuenta) con `ERROR`/`MISSING` (recurso o firmware que no
+responde): son cosas distintas y el script no las mezcla.
+
+Si el equipo es un NVR normal, `HIKDEVICE_PROFILES` no hace falta: basta un
+archivo por cuenta en `secrets/`.
+
 ## Cablear el cliente
 
 `opencode.jsonc` (raíz del repo) ya lo trae listo. Si lo haces a mano:
