@@ -723,3 +723,61 @@ describe('hd_site_health: alarms are opt-in', () => {
     expect(isapiStream).not.toHaveBeenCalled();
   });
 });
+
+// The raw ISAPI row is a trap for an agent: `online` is the STRING "false",
+// which is truthy, so `if (c.online)` reports every camera online. These tests
+// pin that hd_channel_status resolves it, and says so in words.
+describe('hd_channel_status speaks in words, not firmware codes', () => {
+  type Chan = { id: number; ip?: string; state: string; detect?: string; advice?: string };
+  type Status = { total: number; online: number; offline: number; unknown: number; channels: Chan[]; hint: string };
+
+  it('resolves the string online into counts', async () => {
+    mockDevice();
+    const r = (await runTool('hd_channel_status', {}, cfg)) as Status;
+    expect(r.total).toBe(2);
+    expect(r.online).toBe(1);
+    expect(r.offline).toBe(1);
+    expect(r.unknown).toBe(0);
+  });
+
+  it('an offline channel carries the cause and what to do about it', async () => {
+    mockDevice();
+    const r = (await runTool('hd_channel_status', {}, cfg)) as Status;
+    const down = r.channels.find((c) => c.state === 'offline');
+    expect(down?.detect).toBe('notExist');
+    expect(down?.advice).toMatch(/cannot reach the camera/i);
+  });
+
+  it('does not hand back the raw "false" string where an agent would read it as truthy', async () => {
+    mockDevice();
+    const r = (await runTool('hd_channel_status', {}, cfg)) as Status;
+    for (const c of r.channels) expect(c).not.toHaveProperty('online');
+  });
+
+  it('an absent online field is unknown, never offline', async () => {
+    mockDevice({
+      '/ContentMgmt/InputProxy/channels/status': { InputProxyChannelStatus: [{ id: 9, chanDetectResult: 'notExist' }] },
+    });
+    const r = (await runTool('hd_channel_status', {}, cfg)) as Status;
+    expect(r.unknown).toBe(1);
+    expect(r.offline).toBe(0);
+  });
+
+  it('the hint tells the agent the states are already translated', async () => {
+    mockDevice();
+    const r = (await runTool('hd_channel_status', {}, cfg)) as Status;
+    expect(r.hint).toMatch(/online \| offline \| unknown/);
+  });
+
+  it('speaks the same vocabulary as hd_site_health', async () => {
+    mockDevice();
+    const r = (await runTool('hd_channel_status', {}, cfg)) as Status;
+    const h = (await runTool('hd_site_health', {}, cfg)) as { channels: { total: number; online: number; offline: number; unknown: number } };
+    expect({ total: r.total, online: r.online, offline: r.offline, unknown: r.unknown }).toEqual({
+      total: h.channels.total,
+      online: h.channels.online,
+      offline: h.channels.offline,
+      unknown: h.channels.unknown,
+    });
+  });
+});

@@ -50,7 +50,11 @@ const str = (v: unknown): string => (typeof v === 'string' ? v : v == null ? '' 
  * same YAML uses the opposite convention (0-online, 1-offline), so this cannot
  * be generalised either. Treat an unrecognised value as unknown, never offline.
  */
-const gatewayState = (status: unknown): 'online' | 'offline' | 'unknown' => {
+// Shared with hc_camera_list / hc_device_list. The gateway's `status` is a bare
+// number with no label: 1=online, 2=OFFLINE (verified against the live recorder
+// and cross-checked with ISAPI). Anything else is `unknown`, never guessed.
+// The raw value is kept in the response next to this one; never overwrite it.
+export const gatewayState = (status: unknown): 'online' | 'offline' | 'unknown' => {
   const n = typeof status === 'number' ? status : Number(status);
   if (n === 1) return 'online';
   if (n === 2) return 'offline';

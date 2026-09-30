@@ -157,6 +157,31 @@ const DETECT_ADVICE: Record<string, string> = {
   connect: 'Connected.',
 };
 
+/**
+ * One vocabulary for a channel, shared by hd_channel_status and hd_site_health.
+ *
+ * The raw ISAPI row is unreadable for an agent: `online` is the STRING "true" or
+ * "false" (a bare `if (c.online)` marks every camera online), and
+ * `chanDetectResult` is a bare code. Both get translated here so the caller never
+ * has to know the firmware's encoding. The raw row is not returned: this shape
+ * is the tool's own contract and is deliberately self-describing.
+ */
+function describeChannel(c: Record<string, unknown>) {
+  const port = asRecord(c.sourceInputPortDescriptor);
+  const detect = c.chanDetectResult as string | undefined;
+  const state = channelState(c.online);
+  return {
+    id: c.id,
+    ip: port?.ipAddress as string | undefined,
+    managePort: port?.managePortNo as number | undefined,
+    protocol: port?.proxyProtocol as string | undefined,
+    connMode: port?.connMode as string | undefined,
+    state,
+    detect,
+    advice: state === 'online' ? DETECT_ADVICE.connect : detect ? DETECT_ADVICE[detect] : undefined,
+  };
+}
+
 /** Alarm types that mean "act now" rather than "log it". Anything else is info. */
 const URGENT_EVENT = /diskfull|diskerror|illaccess|videoloss|fireDetection|temperature|IOexception/i;
 
@@ -249,8 +274,28 @@ async function runInner(name: string, args: Record<string, unknown>, cfg: Device
     case 'hd_channel_status': {
       // `online` lives here, not in /channels (verified live). Also carries
       // chanDetectResult and SecurityStatus.
+      //
+      // Returned through describeChannel so this tool and hd_site_health speak one
+      // vocabulary: `state` is resolved from the STRING "true"/"false" the firmware
+      // sends, and `advice` explains the detect code in words. An agent that reads
+      // the raw row sees `online: "false"` (a non-empty string, which is truthy!)
+      // and `chanDetectResult: "notExist"` with nothing to interpret them.
       infoBody.parse(args);
-      return isapiGet(cfg, '/ContentMgmt/InputProxy/channels/status');
+      const raw = asRecord(await isapiGet(cfg, '/ContentMgmt/InputProxy/channels/status'));
+      const channels = listOf(raw, 'InputProxyChannelStatus').map((c) => describeChannel(c));
+      const online = channels.filter((c) => c.state === 'online');
+      const offline = channels.filter((c) => c.state === 'offline');
+      const unknown = channels.filter((c) => c.state === 'unknown');
+      return {
+        total: channels.length,
+        online: online.length,
+        offline: offline.length,
+        unknown: unknown.length,
+        channels,
+        hint:
+          'state is resolved for you: online | offline | unknown. An absent field is unknown, never offline. ' +
+          'Each offline channel carries `detect` (why) and `advice` (what to check). Run hd_site_health for the whole-recorder verdict.',
+      };
     }
     case 'hd_network_interfaces': {
       infoBody.parse(args);
@@ -392,21 +437,7 @@ async function runInner(name: string, args: Record<string, unknown>, cfg: Device
       }
 
       // --- channels: `online` only exists on the /status resource.
-      const channels = listOf(chan, 'InputProxyChannelStatus').map((c) => {
-        const port = asRecord(c.sourceInputPortDescriptor);
-        const detect = c.chanDetectResult as string | undefined;
-        const state = channelState(c.online);
-        return {
-          id: c.id,
-          ip: port?.ipAddress as string | undefined,
-          managePort: port?.managePortNo as number | undefined,
-          protocol: port?.proxyProtocol as string | undefined,
-          connMode: port?.connMode as string | undefined,
-          state,
-          detect,
-          advice: state === 'online' ? DETECT_ADVICE.connect : detect ? DETECT_ADVICE[detect] : undefined,
-        };
-      });
+      const channels = listOf(chan, 'InputProxyChannelStatus').map((c) => describeChannel(c));
       const online = channels.filter((c) => c.state === 'online');
       const offline = channels.filter((c) => c.state === 'offline');
       const unknown = channels.filter((c) => c.state === 'unknown');

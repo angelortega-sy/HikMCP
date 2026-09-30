@@ -37,7 +37,7 @@ gestor esté vivo.
 | `hd_storage_mounts` | dónde está montado el video |
 | `hd_record_tracks` | pistas de grabación |
 | `hd_input_channels` | inventario por cámara: IP, puerto de gestión, modelo, serial, firmware |
-| `hd_channel_status` | estado real de cada canal: `online`, `chanDetectResult`, `SecurityStatus` |
+| `hd_channel_status` | estado de cada canal ya traducido: `state` (`online`/`offline`/`unknown`), la causa (`detect`) y **qué revisar** (`advice`) |
 | `hd_network_interfaces` | interfaces de red del equipo |
 | `hd_event_capabilities` | qué tipos de evento soporta el equipo (el del laboratorio reporta 53) |
 | `hd_event_stream` | ventana de eventos en vivo (Arming Mode). `truncated: true` es el resultado **normal** |
@@ -68,6 +68,28 @@ HIKDEVICE_ENV_FILE=             # otro .env en vez del de la raíz
 Multi-equipo: un `secrets/<alias>.env` por equipo, selector `device` por
 llamada. Ver `secrets/README.example.md`. El hot-reload es por `mtime`: editar
 el archivo aplica en la **siguiente llamada**, sin reiniciar nada.
+
+## Las tools hablan en palabras, no en códigos del firmware
+
+Un agente que conecta este MCP **no lee la documentación**. Si `hd_channel_status`
+devolviera el XML crudo de ISAPI, vería `online: "false"` — un **string**, y en
+JavaScript cualquier string es *truthy* — y concluiría que la cámara está
+encendida. Lo mismo con `status: 2` del gateway, que significa **caída**.
+
+Por eso las tools traducen, y **conservan el valor crudo al lado** (el del
+dispositivo manda; la traducción se suma):
+
+```json
+{"id":1,"ip":"192.168.254.16","managePort":8000,
+ "state":"offline","detect":"notExist",
+ "advice":"Recorder cannot reach the camera at all: check power,
+           cabling/switch port, and that ipAddress still belongs to it."}
+```
+
+Un campo ausente o ilegible se marca `unknown`, **nunca `offline`**: es preferible
+"no lo sé" a afirmar una caída que nadie midió. `hd_channel_status` y
+`hd_site_health` comparten el mismo traductor a propósito, para que el agente no
+aprenda dos verdades distintas.
 
 ## No uses la cuenta admin: `Operator` basta (medido)
 

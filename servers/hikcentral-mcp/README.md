@@ -13,8 +13,8 @@ Verificado en vivo contra **HikCentral Professional V3.1.0.0**.
 | --- | --- |
 | `hc_site_health` | **empieza por aquí.** Veredicto compuesto del sitio: versión de plataforma, grabadores, cámaras y el aviso de que este gateway no ve el disco local. |
 | `hc_version` | versión del servidor |
-| `hc_device_list` | grabadores: nombre, IP, puerto, modelo, serial, estado |
-| `hc_camera_list` | cámaras del sitio |
+| `hc_device_list` | grabadores: nombre, IP, puerto, modelo, serial y `state` ya traducido (`online`/`offline`/`unknown`) junto al `status` crudo |
+| `hc_camera_list` | cámaras del sitio, cada una con `state` traducido al lado del `status` crudo |
 | `hc_site_list` | sitios |
 | `hc_region_list` | zonas / regiones |
 | `hc_region_cameras` | cámaras de una zona |
@@ -134,6 +134,22 @@ Carga el `.env` de la raíz. Con credenciales reales y **nunca en CI**. Pide
 - `HISTORIAL-ACTUALIZACIONES.md` — qué cambió con cada versión.
 - `../../docs/LIMITACIONES-HIKVISION.md` — limitaciones de plataforma.
 - `../../AGENTS.md` — el contrato verificado, para quien programe aquí.
+
+## El agente no lee este README
+
+Un cliente que conecta el MCP no lee la documentación, así que el significado de
+los códigos del firmware viaja **en la respuesta**, no en un archivo aparte.
+`hc_camera_list` y `hc_device_list` añaden `state` (`online`/`offline`/`unknown`)
+al lado del `status` crudo del grabador, porque `2` significa **caída** y un
+valor mayor se lee como "mejor" cuando es justo lo contrario:
+
+```
+status=1 state=online   Camara de conteo
+status=2 state=offline  Camera 01
+```
+
+Un estado ilegible se marca `unknown`, nunca `offline`. El valor crudo se
+conserva: el del dispositivo manda, la traducción se suma.
 
 ## Handoff con hikdevice
 

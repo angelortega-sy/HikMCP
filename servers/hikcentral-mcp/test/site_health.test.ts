@@ -329,3 +329,59 @@ describe('hc_site_health: escalation and truncation', () => {
     expect(searched).toHaveLength(0);
   });
 });
+
+// An agent connecting this MCP never reads AGENTS.md, so a bare `status: 2` is
+// unreadable: it means OFFLINE here and the OPPOSITE for mobile devices in the
+// same manual. These tests pin the translation that removes that trap.
+describe('the plain list tools also speak in words, not codes', () => {
+  const CAMERAS = [
+    { cameraIndexCode: '193', cameraName: 'online one', status: 1 },
+    { cameraIndexCode: '178', cameraName: 'fallen one', status: 2 },
+    { cameraIndexCode: '179', cameraName: 'strange one', status: 7 },
+    { cameraIndexCode: '180', cameraName: 'no status at all' },
+  ];
+  type Row = { cameraIndexCode: string; cameraName: string; status?: number; state?: string };
+
+  it('hc_camera_list labels every row and keeps the raw status', async () => {
+    mockGateway({ '/api/resource/v1/cameras': CAMERAS });
+    const rows = (await runTool('hc_camera_list', {}, dummyCfg)) as Row[];
+    expect(rows.map((r) => r.state)).toEqual(['online', 'offline', 'unknown', undefined]);
+  });
+
+  it('never turns a status it cannot read into "offline"', async () => {
+    // The key is present but carries no usable value: say so, do not guess.
+    mockGateway({ '/api/resource/v1/cameras': [{ cameraIndexCode: '180', status: undefined }] });
+    const rows = (await runTool('hc_camera_list', {}, dummyCfg)) as Row[];
+    expect(rows[0].state).toBe('unknown');
+  });
+
+  it('does not mutate the raw device value', async () => {
+    mockGateway({ '/api/resource/v1/cameras': CAMERAS });
+    const rows = (await runTool('hc_camera_list', {}, dummyCfg)) as Row[];
+    expect(rows[1].status).toBe(2);
+    expect(rows[1].cameraName).toBe('fallen one');
+  });
+
+  it('accepts status as a string too, because the gateway is inconsistent', async () => {
+    mockGateway({ '/api/resource/v1/cameras': [{ cameraIndexCode: '193', status: '1' }, { cameraIndexCode: '178', status: '2' }] });
+    const rows = (await runTool('hc_camera_list', {}, dummyCfg)) as Row[];
+    expect(rows.map((r) => r.state)).toEqual(['online', 'offline']);
+  });
+
+  it('hc_device_list gets the same treatment, so a recorder that is down says so', async () => {
+    mockGateway({
+      '/api/resource/v1/encodeDevice/encodeDeviceList': [
+        { encodeDevIndexCode: '30', encodeDevName: 'Chihuahua', status: 1 },
+        { encodeDevIndexCode: '31', encodeDevName: 'Caido', status: 2 },
+      ],
+    });
+    const rows = (await runTool('hc_device_list', {}, dummyCfg)) as { encodeDevName: string; state: string }[];
+    expect(rows.map((r) => r.state)).toEqual(['online', 'offline']);
+  });
+
+  it('leaves rows alone when the gateway sends no status field at all', async () => {
+    mockGateway({ '/api/resource/v1/cameras': [{ cameraIndexCode: '193', capabilitySet: '' }] });
+    const rows = (await runTool('hc_camera_list', {}, dummyCfg)) as Record<string, unknown>[];
+    expect(rows[0]).toEqual({ cameraIndexCode: '193', capabilitySet: '' });
+  });
+});

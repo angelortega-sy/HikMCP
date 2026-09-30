@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { z } from 'zod';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { auditLog, hcPost, hcPostPaged, isOrderedWindow, normalizeGatewayTime, renderPlayerHtml, resolveProfile, type HcConfig, type HcProfile } from '@hikmcp/shared';
-import { runSiteHealth, siteHealthBody } from './siteHealth.js';
+import { runSiteHealth, siteHealthBody, gatewayState } from './siteHealth.js';
 
 export { siteHealthBody };
 
@@ -47,6 +47,21 @@ export function visibleTools(cfg: HcConfig): ToolName[] {
   const names = TOOL_DEFS.map((t) => t.name);
   return ((cfg.readOnly ? names.filter((n) => !(WRITE_TOOL_NAMES as readonly string[]).includes(n)) : names)) as ToolName[];
 }
+
+// The gateway reports liveness as a bare `status` number with no label, and the
+// same field name means the OPPOSITE thing for mobile devices (0=online there).
+// An agent reading `status: 2` has no way to know that means "offline" unless it
+// read AGENTS.md, which a client connecting this MCP will never see. So every
+// row gets a self-describing `state`. The raw `status` is preserved untouched:
+// an agent may need it, and hiding the device's own value would be its own lie.
+const withState = (rows: unknown): unknown => {
+  if (!Array.isArray(rows)) return rows;
+  return rows.map((row) => {
+    if (row === null || typeof row !== 'object' || Array.isArray(row)) return row;
+    if (!('status' in row)) return row;
+    return { ...(row as Record<string, unknown>), state: gatewayState((row as Record<string, unknown>).status) };
+  });
+};
 
 const DIRECTIONS = ['up', 'down', 'left', 'right', 'zoomIn', 'zoomOut'] as const;
 const COMMANDS: Record<(typeof DIRECTIONS)[number], string> = {
@@ -275,11 +290,11 @@ async function runInner(name: string, args: Record<string, unknown>, cfg: HcConf
       // Physical inventory: NVRs/encoders, not cameras. Returns the whole inventory
       // (pageNo/pageSize bound the per-page request only; pages are aggregated).
       const { pageNo = 1, pageSize = 100 } = args as { pageNo?: number; pageSize?: number };
-      return hcPostPaged(cfg, '/api/resource/v1/encodeDevice/encodeDeviceList', { pageNo, pageSize });
+      return withState(await hcPostPaged(cfg, '/api/resource/v1/encodeDevice/encodeDeviceList', { pageNo, pageSize }));
     }
     case 'hc_camera_list': {
       const { pageNo = 1, pageSize = 100 } = args as { pageNo?: number; pageSize?: number };
-      return hcPostPaged(cfg, '/api/resource/v1/cameras', { pageNo, pageSize });
+      return withState(await hcPostPaged(cfg, '/api/resource/v1/cameras', { pageNo, pageSize }));
     }
     case 'hc_preview_urls': {
       // YAML contract is single-camera per request: fan out client-side.
