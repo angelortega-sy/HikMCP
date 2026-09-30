@@ -24,4 +24,11 @@ describe('error knowledge (first batch)', () => {
       expect(lookupError(d, c)?.source.length).toBeGreaterThan(0);
     }
   });
+  it('second batch: key, rate-limit and binding codes resolve', () => {
+    expect(lookupError('hpp', 'LAP300002')?.fix_by).toBe('agent');
+    expect(lookupError('hpp', 'LAP500007')?.meaning).toContain('limit');
+    expect(lookupError('hpp', 'EVZ20008')?.drill_into).toBe('hd_net_check');
+    expect(lookupError('hpp', 'EVZ20013')?.fix_by).toBe('operator');
+    expect(lookupError('hpp', 'VMS022554')?.fix_by).toBe('agent');
+  });
 });

@@ -11,7 +11,7 @@ Monorepo pnpm: **3 servidores MCP independientes** + `packages/shared/` (auth, a
 **No unificar**: auth, red y blast-radius son distintos (on-prem vs cloud vs device). Cada server se instala solo si el cliente tiene esa tecnología; no dependen entre sí. Prefijos `hc_*` / `hpp_*` / `hd_*`.
 
 ## Comandos (verificados 2026-09-30, Node >=22.12, pnpm 10.34.6)
-- Gates raíz (orden): `pnpm lint` → `pnpm typecheck` → `pnpm test` (**389 tests**: shared 174, hikcentral 99, hikdevice 92, hpp 24). Central expone **25 tools** (19 read + 6 write); hikdevice **15 tools** (12 read + 3 write); hpp **8 tools** (solo lectura).
+- Gates raíz (orden): `pnpm lint` → `pnpm typecheck` → `pnpm test` (**390 tests**: shared 175, hikcentral 99, hikdevice 92, hpp 24). Central expone **25 tools** (19 read + 6 write); hikdevice **15 tools** (12 read + 3 write); hpp **8 tools** (solo lectura).
 - Foco por paquete: `pnpm --filter @hikmcp/shared exec vitest run test/<file>.test.ts` (igual para `@hikmcp/hikcentral-mcp`, `@hikmcp/hikpartnerpro-mcp`, `@hikmcp/hikdevice-mcp`).
 - Build server: `pnpm --filter @hikmcp/hikpartnerpro-mcp build` (emite `dist/index.js`, el `bin`).
 - `pnpm lint` = solo `scripts/check-no-secrets.mjs` (bloquea `.env`, `config.local.json`, `.pem`, `.key` trackeados). No hay eslint/prettier. CI: `.github/workflows/ci.yml` (build → lint → typecheck → test).

@@ -31,6 +31,9 @@ Versiones: un solo número para todo el monorepo.
   / `host_down` correlacionados con el estado del canal: separa cable caído de
   cámara viva no adoptada. Sin credenciales, sin env vars nuevas.
   Verificado en vivo 2026-09-30: 17 targets, 2 up, 15 down (el sitio conocido).
+- know/ lote 2 (20 entradas HPP del Apéndice A.1, `live: false`): auth de
+  llave, cuenta, token, rate limit, vínculo de equipo y red (los de red con
+  `drill_into: hd_net_check`).
 
 ## [1.0.0] — 2026-09-30
 
