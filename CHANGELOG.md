@@ -3,7 +3,10 @@
 Formato: `añadido / cambiado / arreglado / seguridad` por versión.
 Versiones: un solo número para todo el monorepo.
 
-## [Unreleased]
+## [1.2.0] — 2026-10-01
+
+Funciones nuevas compatibles: RAG léxico offline (piloto en hikdevice) y alta
+de credenciales sin pasar por el chat.
 
 ### Añadido
 
