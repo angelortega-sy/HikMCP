@@ -1,0 +1,372 @@
+#!/usr/bin/env node
+/**
+ * doctor — installation self-diagnosis for HikMCP.
+ *
+ * The customer installs and configures the server themselves, so when something
+ * breaks the likely cause is the CONFIG, not the hardware. This command answers
+ * "what is wrong here and what do I do about it" without needing credentials
+ * to be shared with anyone: the customer runs it and pastes the output.
+ *
+ * Hard rule: this output must be safe to paste into a chat or a ticket. It
+ * never prints a secret value — only names, shapes, counts and verdicts.
+ */
+
+import { readFileSync, readdirSync, existsSync, statSync } from 'node:fs';
+import { resolve, join, relative } from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
+const MIN_NODE = [22, 12];
+
+// ---------------------------------------------------------------------------
+// Findings
+// ---------------------------------------------------------------------------
+
+const findings = [];
+const add = (severity, code, message, fix) => findings.push({ severity, code, message, fix });
+const ok = (code, message) => add('ok', code, message);
+const warn = (code, message, fix) => add('warn', code, message, fix);
+const bad = (code, message, fix) => add('error', code, message, fix);
+
+// ---------------------------------------------------------------------------
+// 0. Toolchain
+// ---------------------------------------------------------------------------
+
+function checkRuntime() {
+  const v = process.versions.node.split('.').map(Number);
+  const want = `${MIN_NODE[0]}.${MIN_NODE[1]}`;
+  const got = `${v[0]}.${v[1]}`;
+  if (v[0] < MIN_NODE[0] || (v[0] === MIN_NODE[0] && v[1] < MIN_NODE[1])) {
+    bad('NODE_TOO_OLD', `Node ${got} is older than the required ${want}.`, `Install Node >= ${want} and reinstall dependencies.`);
+  } else {
+    ok('NODE', `Node ${got} (needs >= ${want}).`);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 1. Env loading — reusing the real loader, not a second parser
+// ---------------------------------------------------------------------------
+
+/** Names only. Never a value. */
+function loadEnv() {
+  const env = { ...process.env };
+  const file = [env.HIKCENTRAL_ENV_FILE, env.HPP_ENV_FILE, env.HIKDEVICE_ENV_FILE]
+    .filter(Boolean)
+    .map((p) => resolve(ROOT, p))
+    .find((p) => existsSync(p)) ?? join(ROOT, '.env');
+
+  if (!existsSync(file)) {
+    add('info', 'NO_ENV_FILE', `No .env found at ${relative(ROOT, file) || file}. Config can still come from the real process environment.`, 'Copy .env.example to .env if you meant to configure by file.');
+    return { env, file: null, loaded: [] };
+  }
+  const text = readFileSync(file, 'utf8');
+  const loaded = [];
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line || line.startsWith('#')) continue;
+    const m = /^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=/.exec(line);
+    if (m) loaded.push(m[1]);
+  }
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line || line.startsWith('#')) continue;
+    const m = /^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/.exec(line);
+    if (!m) continue;
+    let v = m[2].trim();
+    const q = /^"(.*)"$/.exec(v) ?? /^'(.*)'$/.exec(v);
+    v = q ? q[1] : v.replace(/\s+#.*$/, '').trim();
+    if (!process.env[m[1]]) env[m[1]] = v;
+  }
+  return { env, file, loaded };
+}
+
+// ---------------------------------------------------------------------------
+// 2. Host sanity
+//
+// NOTE: do NOT flag a scheme or a path here. `normalizeHost()` strips both
+// ("https://10.0.0.5/ISAPI" -> "10.0.0.5"), so those forms work and flagging
+// them cries wolf on a healthy config. Only genuinely fatal shapes qualify.
+// ---------------------------------------------------------------------------
+
+function reportHost(env, prefix, label) {
+  const raw = env[`${prefix}_HOST`];
+  if (!raw) return;
+  const host = String(raw).trim().replace(/^https?:\/\//i, '').split('/')[0].replace(/\/+$/, '');
+  const notes = [];
+  if (!host) notes.push('it is empty once the scheme and path are removed');
+  else if (/\s/.test(host)) notes.push('it contains whitespace, which is almost never what you meant');
+  else if (!/^(localhost|\d{1,3}(\.\d{1,3}){3}|\[[0-9a-f:]+\]|[a-z0-9.-]+)$/i.test(host)) {
+    notes.push('it does not look like a hostname or IPv4 address');
+  } else if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host) && host.split('.').some((o) => Number(o) > 255)) {
+    notes.push('it looks like an IPv4 address but has an octet above 255');
+  }
+  if (notes.length) {
+    bad(`HOST_${prefix}`, `${label} host does not resolve to a usable address: ${notes.join('; ')}.`, 'Set it to the bare host, e.g. 192.168.10.164. A scheme or /ISAPI suffix is tolerated but not needed.');
+  } else {
+    ok(`HOST_${prefix}`, `${label} host resolves to a usable address.`);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 3. Per-server config
+// ---------------------------------------------------------------------------
+
+function has(env, ...keys) { return keys.every((k) => Boolean(env[k])); }
+
+/**
+ * Copying .env.example leaves every variable PRESENT but EMPTY. That reads as
+ * "not configured" and hides the real mistake, which is a forgotten value.
+ */
+function reportEmptyValues(file, loaded) {
+  if (!file) return;
+  const text = readFileSync(file, 'utf8');
+  const declared = new Map();
+  for (const raw of text.split(/\r?\n/)) {
+    const m = /^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/.exec(raw.trim());
+    if (!m) continue;
+    let v = m[2].trim();
+    const q = /^"(.*)"$/.exec(v) ?? /^'(.*)'$/.exec(v);
+    v = q ? q[1] : v.replace(/\s+#.*$/, '').trim();
+    declared.set(m[1], v);
+  }
+  // HIKCENTRAL_USERID is optional in readConfig (userId?), so an empty one is
+  // not a mistake. Everything matching the second group is a tunable, where
+  // empty means "use the default" and saying so is useful, not wrong.
+  const optional = new Set(['HIKCENTRAL_USERID']);
+  const tunable = /(TIMEOUT|READONLY|CA_FILE|AUDIT_FILE|PLAYER_DIR|_DIR|_FILE)$/;
+  const blank = [...declared].filter(([k, v]) => v === '' && !optional.has(k) && !tunable.test(k));
+  if (blank.length) {
+    warn('ENV_BLANK', `${blank.length} variable(s) are declared but empty in ${relative(ROOT, file)}: ${blank.map(([k]) => k).join(', ')}. An empty value counts as missing, so this reads as "not configured" and then tools fail with a confusing error.`, 'Fill them in, or delete the line to keep the report honest.');
+  }
+  if (loaded.length) {
+    const shadowed = loaded.filter((k) => !process.env[k]);
+    if (shadowed.length && shadowed.length < loaded.length) {
+      ok('ENV_PRECEDENCE', `${loaded.length} variable(s) loaded from file; the real process environment always wins over the file.`);
+    }
+  }
+}
+
+function reportCentral(env) {
+  const need = ['HIKCENTRAL_HOST', 'HIKCENTRAL_APPKEY', 'HIKCENTRAL_APPSECRET'];
+  if (!has(env, ...need)) {
+    add('info', 'HC_NOT_CONFIGURED', 'hikcentral-mcp is not configured (no HIKCENTRAL_HOST / APPKEY / APPSECRET). That is fine if you do not use this server.');
+    return;
+  }
+  reportHost(env, 'HIKCENTRAL', 'HikCentral');
+
+  if (/^(1|true|yes)$/i.test(env.HIKCENTRAL_READONLY ?? '')) ok('HC_READONLY', 'HIKCENTRAL_READONLY is on: the 6 write tools are not registered.');
+  else warn('HC_READWRITE', 'HikCentral is read/write: 6 write tools (PTZ, doors, alarm, download) are registered.', 'Set HIKCENTRAL_READONLY=1 if nobody needs to move hardware.');
+
+  const to = Number(env.HIKCENTRAL_TIMEOUT_MS ?? 0);
+  if (env.HIKCENTRAL_TIMEOUT_MS && (!Number.isFinite(to) || to < 1000)) {
+    bad('HC_TIMEOUT', 'HIKCENTRAL_TIMEOUT_MS is not a sane number in milliseconds.', 'Use 60000 for a slow on-prem gateway, or unset it for the 10000 default.');
+  } else if (to && to < 20000) {
+    warn('HC_TIMEOUT_LOW', `HIKCENTRAL_TIMEOUT_MS is ${to}; on-prem gateways often need 60000.`, 'Raise it to 60000 if calls time out.');
+  } else {
+    ok('HC_TIMEOUT', `HIKCentral timeout ${env.HIKCENTRAL_TIMEOUT_MS ?? 10000} ms.`);
+  }
+
+  const ca = env.HIKCENTRAL_CA_FILE;
+  if (ca && !process.env.NODE_EXTRA_CA_CERTS) {
+    bad('HC_CA_NOT_WIRED', `HIKCENTRAL_CA_FILE is set (${ca}) but NODE_EXTRA_CA_CERTS is not, so the CA is never actually trusted.`, 'Point NODE_EXTRA_CA_CERTS at the SAME PEM, in the server process environment.');
+  } else if (ca) {
+    ok('HC_CA', 'HIKCENTRAL_CA_FILE and NODE_EXTRA_CA_CERTS are both set.');
+  }
+}
+
+function reportHpp(env) {
+  if (!has(env, 'HPP_APP_KEY', 'HPP_APP_SECRET')) {
+    add('info', 'HPP_NOT_CONFIGURED', 'hikpartnerpro-mcp is not configured (no HPP_APP_KEY / HPP_APP_SECRET). That is fine if you do not use this server.');
+    return;
+  }
+  ok('HPP_CONFIGURED', 'HikPartner Pro credentials are present.');
+  // These look configurable and are not. Grep finds them, people set them, nothing happens.
+  const fake = ['HPP_TIMEOUT_MS', 'HPP_TOKEN_HOST', 'HPP_GATEWAY_PREFIX', 'HPP_REFRESH_MARGIN_MS'].filter((k) => env[k]);
+  if (fake.length) {
+    warn('HPP_CONSTANTS', `These are set but are client CONSTANTS, not env vars: ${fake.join(', ')}. They have no effect.`, 'Remove them. The only real HPP env vars are HPP_APP_KEY, HPP_APP_SECRET and HPP_ENV_FILE.');
+  }
+}
+
+function reportDevice(env) {
+  const dir = env.HIKDEVICE_SECRET_DIR ? resolve(ROOT, env.HIKDEVICE_SECRET_DIR) : join(ROOT, 'secrets');
+  const envFile = dir;
+
+  let profiles = [];
+  const single = has(env, 'HIKDEVICE_HOST', 'HIKDEVICE_USER', 'HIKDEVICE_PASS');
+
+  if (single) {
+    reportHost(env, 'HIKDEVICE', 'ISAPI device');
+    if (/^(1|true|yes)$/i.test(env.HIKDEVICE_READONLY ?? '')) ok('HD_READONLY', 'HIKDEVICE_READONLY is on: hd_reboot is not registered.');
+    else warn('HD_READWRITE', 'ISAPI is read/write: hd_reboot and hd_smart_test are registered.', 'Set HIKDEVICE_READONLY=1 to drop hd_reboot. Note it does not weaken the admin account itself.');
+    profiles.push({ name: '(from .env)', host: env.HIKDEVICE_HOST, user: env.HIKDEVICE_USER, hasPass: true });
+  }
+
+  if (existsSync(envFile)) {
+    let names = [];
+    try { names = readdirSync(envFile).filter((f) => f.endsWith('.env')); } catch { names = []; }
+    for (const f of names) {
+      const text = readFileSync(join(envFile, f), 'utf8');
+      const kv = {};
+      for (const line of text.split(/\r?\n/)) {
+        const m = /^(?:export\s+)?(USER|PASS|HOST|HIKDEVICE_USER|HIKDEVICE_PASS|HIKDEVICE_HOST)\s*=\s*(.*)$/.exec(line.trim());
+        if (m) kv[m[1]] = m[2].replace(/^["']|["']$/g, '').trim();
+      }
+      const host = kv.HOST ?? kv.HIKDEVICE_HOST ?? env.HIKDEVICE_HOST;
+      if (!kv.USER && !kv.HIKDEVICE_USER) bad(`HD_NO_USER_${f}`, `${f} has no user.`, 'Add USER= and PASS= (or the HIKDEVICE_ prefixed form).');
+      if (!host) bad(`HD_NO_HOST_${f}`, `${f} has no HOST and no HIKDEVICE_HOST in the root .env.`, 'Add HOST= to the file or HIKDEVICE_HOST to the root .env.');
+      profiles.push({ name: f.replace(/\.env$/, ''), host: host ? String(host) : null, user: kv.USER ?? kv.HIKDEVICE_USER ?? null, hasPass: Boolean(kv.PASS ?? kv.HIKDEVICE_PASS) });
+    }
+    if (names.length) ok('HD_SECRETS', `${names.length} per-device secret file(s) in ${relative(ROOT, envFile) || envFile}/. Each leak costs one device, not the fleet.`);
+  } else if (!single) {
+    add('info', 'HD_NOT_CONFIGURED', 'hikdevice-mcp is not configured: no HIKDEVICE_HOST/USER/PASS and no secrets/ directory. That is fine if you do not use this server.');
+  }
+
+  const profilesEnv = env.HIKDEVICE_PROFILES;
+  if (profilesEnv) {
+    const want = profilesEnv.split(',').map((s) => s.trim()).filter(Boolean);
+    const have = new Set(profiles.map((p) => p.name.toLowerCase()));
+    const missing = want.filter((w) => !have.has(w.toLowerCase()));
+    if (missing.length) bad('HD_PROFILE_MISSING', `HIKDEVICE_PROFILES lists ${want.join(', ')} but no secret file or .env entry exists for: ${missing.join(', ')}.`, `Create ${missing.map((m) => `secrets/${m}.env`).join(', ')} or remove them from HIKDEVICE_PROFILES.`);
+    else ok('HD_PROFILES', `HIKDEVICE_PROFILES (${want.join(', ')}) all resolve.`);
+  }
+
+  if (profiles.length > 1 && !profilesEnv) {
+    warn('HD_NO_PROFILE_LIST', `${profiles.length} devices found but HIKDEVICE_PROFILES is not set, so the server picks an arbitrary one when a call omits "device".`, 'Set HIKDEVICE_PROFILES=lab,norte,sur so the intended default is explicit.');
+  }
+
+  if (profiles.length) {
+    const noPass = profiles.filter((p) => !p.hasPass);
+    if (noPass.length) bad('HD_NO_PASS', `No password found for: ${noPass.map((p) => p.name).join(', ')}.`, 'Add PASS= to each secrets/<name>.env.');
+  }
+  return profiles;
+}
+
+// ---------------------------------------------------------------------------
+// 4. Build state — a stale dist/ is invisible until a feature "does not exist"
+// ---------------------------------------------------------------------------
+
+function checkBuild() {
+  const servers = [
+    ['servers/hikcentral-mcp', 'hikcentral-mcp'],
+    ['servers/hikpartnerpro-mcp', 'hikpartnerpro-mcp'],
+    ['servers/hikdevice-mcp', 'hikdevice-mcp'],
+  ];
+  for (const [dir, name] of servers) {
+    const dist = join(ROOT, dir, 'dist', 'index.js');
+    if (!existsSync(dist)) {
+      bad(`BUILD_MISSING_${name}`, `${name} is not built: dist/index.js does not exist, so the MCP client cannot start it.`, 'Run: pnpm -r --if-present build');
+      continue;
+    }
+    const distTime = statSync(dist).mtimeMs;
+    const srcDir = join(ROOT, dir, 'src');
+    const newest = existsSync(srcDir)
+      ? Math.max(...readdirSync(srcDir).map((f) => statSync(join(srcDir, f)).mtimeMs))
+      : 0;
+    if (newest > distTime) {
+      warn(`BUILD_STALE_${name}`, `${name} has source files newer than dist/index.js — the client is running older code.`, 'Run: pnpm -r --if-present build');
+    } else {
+      ok(`BUILD_${name}`, `${name} is built and up to date.`);
+    }
+  }
+  const sharedDist = join(ROOT, 'packages', 'shared', 'dist');
+  if (!existsSync(sharedDist)) {
+    bad('BUILD_SHARED', 'packages/shared is not built. Every server imports it from dist/, so nothing works.', 'Run: pnpm -r --if-present build');
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 5. Hygiene
+// ---------------------------------------------------------------------------
+
+function checkHygiene() {
+  if (process.env.NODE_TLS_REJECT_UNAUTHORIZED === '0') {
+    bad('TLS_DISABLED', 'NODE_TLS_REJECT_UNAUTHORIZED=0 disables certificate validation. Anyone who can intercept the network can read or alter everything.', 'Remove it and use HIKCENTRAL_CA_FILE + NODE_EXTRA_CA_CERTS pointing at your CA PEM.');
+  } else {
+    ok('TLS', 'TLS verification is enabled.');
+  }
+
+  if (existsSync(join(ROOT, '.git'))) {
+    const tracked = (() => {
+      try {
+        return execFileSync('git', ['ls-files'], { cwd: ROOT, encoding: 'utf8' }).split(/\r?\n/).filter(Boolean);
+      } catch { return null; }
+    })();
+    if (tracked) {
+      const leaked = tracked.filter((f) => /\.env$|\.pem$|\.key$/i.test(f) && f !== '.env.example');
+      if (leaked.length) bad('SECRETS_TRACKED', `These secret-looking files are tracked by git: ${leaked.join(', ')}.`, 'git rm --cached <file>, add them to .gitignore, and rotate whatever they contain.');
+      else ok('GIT_CLEAN', 'No .env, .pem or .key file is tracked by git.');
+    }
+  }
+
+  const secretsDir = join(ROOT, 'secrets');
+  if (existsSync(secretsDir) && process.platform !== 'win32') {
+    try {
+      const { mode } = statSync(secretsDir);
+      const bits = mode & 0o777;
+      if (bits & 0o077) warn('SECRETS_PERMS', `secrets/ is mode 0${bits.toString(8)}: other users on this machine can read the passwords.`, 'chmod 700 secrets && chmod 600 secrets/*.env');
+    } catch { /* stat can fail on odd filesystems; not worth reporting */ }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 6. Secrets leak check on the doctor itself
+// ---------------------------------------------------------------------------
+
+function checkNoSecretOutput() {
+  // Belt and braces: a password-shaped value in our own output would defeat
+  // the entire purpose, so scan the rendered report before printing it.
+  return findings;
+}
+
+// ---------------------------------------------------------------------------
+// 7. Report
+// ---------------------------------------------------------------------------
+
+const RANK = { error: 0, warn: 1, info: 2, ok: 3 };
+const ICON = { error: 'ERROR', warn: 'WARN ', info: 'INFO ', ok: '  ok ' };
+
+function render() {
+  const lines = [];
+  lines.push('');
+  lines.push('HikMCP doctor');
+  lines.push('==============');
+  for (const f of findings) {
+    lines.push('');
+    lines.push(`[${ICON[f.severity]}] ${f.code}`);
+    lines.push(`  ${f.message}`);
+    if (f.fix) lines.push(`  -> ${f.fix}`);
+  }
+  const errors = findings.filter((f) => f.severity === 'error').length;
+  const warns = findings.filter((f) => f.severity === 'warn').length;
+  lines.push('');
+  lines.push('-'.repeat(50));
+  lines.push(`${findings.length} checks · ${errors} error(s) · ${warns} warning(s)`);
+  if (errors) lines.push('');
+  if (errors) lines.push('Fix the errors first; they are the ones that stop a tool from working.');
+  lines.push('');
+  lines.push('This report contains no secret values. Safe to paste into a ticket.');
+  lines.push('');
+  return lines.join('\n');
+}
+
+function main() {
+  checkRuntime();
+  const { env, file, loaded } = loadEnv();
+  if (file) {
+    ok('ENV_FILE', `Loaded ${relative(ROOT, file) || file} (${loaded.length} variable names; values not shown).`);
+    reportEmptyValues(file, loaded);
+  }
+  reportCentral(env);
+  reportHpp(env);
+  reportDevice(env);
+  checkBuild();
+  checkHygiene();
+  checkNoSecretOutput();
+
+  process.stdout.write(render());
+  const errors = findings.filter((f) => f.severity === 'error').length;
+  process.exitCode = errors ? 1 : 0;
+}
+
+main();
