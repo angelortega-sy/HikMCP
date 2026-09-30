@@ -3,9 +3,10 @@
 Formato: `añadido / cambiado / arreglado / seguridad` por versión.
 Versiones: un solo número para todo el monorepo.
 
-## [Unreleased]
+## [1.3.0] — 2026-10-01
 
-Funciones nuevas compatibles: RAG léxico offline en los tres dominios.
+Funciones nuevas compatibles: RAG léxico offline en los tres dominios y el alta
+de credenciales en el navegador.
 
 ### Añadido
 
