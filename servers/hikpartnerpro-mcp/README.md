@@ -1,33 +1,43 @@
 # hikpartnerpro-mcp
 
-Servidor MCP **solo lectura** para HikPartner Pro (HPP OpenAPI V2.15.500). Expone 8 tools: sitios, equipos, canales, firmware, estado de upgrade, eventos MQ y URL de foto de alarma. **Ninguna tool escribe** — no arma, no desarma, no manda audio, no crea sitios.
+Servidor MCP **solo lectura** para HikPartner Pro (HPP OpenAPI V2.15.500).
+Expone 8 tools: sitios, equipos, canales, firmware, estado de upgrade, eventos
+MQ y URL de foto de alarma. **Ninguna tool escribe** — no arma, no desarma, no
+manda audio, no crea sitios.
+
+Es el único server que necesita **internet**: habla con la nube de Hik-Partner,
+no con tu red local.
 
 ## Requisitos
 
 - Node >= 22.12
-- Credenciales HPP: en HikPartner Pro, **Site & Device -> My Service -> API Integration**
+- Credenciales HPP: en HikPartner Pro, **Site & Device → My Service → API
+  Integration** (`appKey` + `secretKey`)
 
 ## Variables de entorno
 
-| Variable | Descripcion |
+| Variable | Descripción |
 | --- | --- |
-| `HPP_APP_KEY` | AppKey de la integracion (obligatoria) |
-| `HPP_APP_SECRET` | SecretKey de la integracion (obligatoria) |
+| `HPP_APP_KEY` | AppKey de la integración (obligatoria) |
+| `HPP_APP_SECRET` | SecretKey de la integración (obligatoria) |
+| `HPP_ENV_FILE` | otro `.env` en vez del de la raíz (opcional) |
 
-## Configuracion
+El `accessToken` que se obtiene con ellas dura **7 días** y se refresca solo
+(margen de 24 h). El host del token está fijo en `https://api.hik-partner.com`;
+el resto de hosts se resuelven del `areaDomain` que devuelve la respuesta, y
+nunca están hardcodeados.
+
+## Configuración
 
 ### OpenCode
 
-```json
+```jsonc
 {
   "mcp": {
     "hikpartnerpro": {
       "type": "local",
       "command": ["node", "C:\\ruta\\a\\HikMCP\\servers\\hikpartnerpro-mcp\\dist\\index.js"],
-      "environment": {
-        "HPP_APP_KEY": "...",
-        "HPP_APP_SECRET": "..."
-      },
+      "cwd": ".",
       "enabled": true
     }
   }
@@ -38,57 +48,77 @@ Servidor MCP **solo lectura** para HikPartner Pro (HPP OpenAPI V2.15.500). Expon
 
 `%APPDATA%\Claude\claude_desktop_config.json`:
 
-```json
+```jsonc
 {
   "mcpServers": {
     "hikpartnerpro": {
       "command": "node",
-      "args": ["C:\\ruta\\a\\HikMCP\\servers\\hikpartnerpro-mcp\\dist\\index.js"],
-      "env": {
-        "HPP_APP_KEY": "...",
-        "HPP_APP_SECRET": "..."
-      }
+      "args": ["C:\\ruta\\a\\HikMCP\\servers\\hikpartnerpro-mcp\\dist\\index.js"]
     }
   }
 }
 ```
 
+Las credenciales **no van en ninguno de los dos**. Estos archivos de config se
+commitean (en este repo, `opencode.jsonc` está versionado), así que ponlas en
+un `.env` git-ignored en la raíz; el server las lee de ahí y el ambiente real
+siempre gana sobre el archivo.
+
 ## Build
 
-```bash
+```sh
 pnpm install
 pnpm --filter @hikmcp/hikpartnerpro-mcp build
 ```
 
 ## Tools
 
-| Tool | Que hace |
+| Tool | Qué hace |
 | --- | --- |
-| `hpp_whoami` | areaDomain del token, validez restante, cuenta |
-| `hpp_site_list` | Sitios del partner, paginado (`total`/`returned`/`has_more`) |
+| `hpp_whoami` | `areaDomain` del token, validez restante, cuenta |
+| `hpp_site_list` | Sitios del partner, paginado (`total` / `returned` / `has_more`) |
 | `hpp_device_list` | Equipos, con filtro por `siteID` y `onlineOnly` |
 | `hpp_camera_list` | Canales de un grabador por `deviceSerial` (solo los suscritos) |
-| `hpp_device_info` | Firmware, categoria, modelo, fecha de alta |
-| `hpp_upgrade_state` | Estado y progreso de upgrade de firmware |
+| `hpp_device_info` | Firmware, categoría, modelo, fecha de alta |
+| `hpp_upgrade_state` | Estado y progreso del upgrade de firmware |
 | `hpp_events_poll` | Drena la cola MQ y hace el ACK; tope 100 eventos por llamada |
 | `hpp_alarm_picture` | URL de la foto de evidencia (**puede ir cifrada**) |
 
 ## Seguridad
 
-- Solo lectura. Ningun endpoint de escritura se expone.
-- El token (7 dias de validez) nunca aparece en logs, en la salida de las tools ni en los errores.
-- `hpp_events_poll` hace el ACK del lote siempre; si falla, devuelve `duplicate_risk: true` en vez de tragarselo.
-- Audit-log JSON por llamada a **stderr** (stdout queda limpio para el protocolo MCP).
-- `.env` con credenciales nunca se commitea.
+- Solo lectura. Ningún endpoint de escritura se expone, ni siquiera detrás de un
+  flag.
+- El token nunca aparece en logs, en la salida de las tools ni en los errores.
+- `hpp_events_poll` hace el ACK del lote siempre; si el ACK falla devuelve
+  `duplicate_risk: true` en vez de tragárselo. Es preferible que el agente sepa
+  que puede recibir duplicados a que se pierdan eventos en silencio.
+- Audit-log JSON por llamada a **stderr** (stdout queda limpio para el protocolo
+  MCP).
+- El `.env` con credenciales nunca se commitea; `scripts/check-no-secrets.mjs`
+  bloquea eso en CI.
 
-## Verificacion live (manual, fuera de la suite)
+## Verificación en vivo (manual, fuera de la suite)
 
-```bash
+```sh
 node servers/hikpartnerpro-mcp/scripts/live-verify.mjs
 ```
 
-Imprime los resultados con seriales enmascarados. Requiere credenciales reales en el entorno.
+Imprime los resultados con seriales enmascarados. Requiere credenciales reales
+en el entorno. **Nunca en CI.**
 
-## TLS
+## Trampas verificadas contra un gateway real
 
-Se verifica el certificado por defecto. En demos con certificado autofirmado hace falta `NODE_TLS_REJECT_UNAUTHORIZED=0` **solo para esa sesion** — no lo pongas en produccion.
+- El header es **`Authorization: Bearer {token}`**, no `Token:`.
+- `Content-Type: application/json;charset=UTF-8`.
+- `errorCode` es **string** (`"0"` = éxito), no número.
+- `device/camera/list` devuelve un **array plano** (no `{total, rows}`) y pide
+  `deviceSerial` en el body, no `serialNo`. El serial del equipo es
+  `deviceSerial`.
+- `mq/subscribe` exige `subType` + `subMode`, y se cierra con `mq/subscribe` +
+  `subType: 0`. **No existe** `/v1/mq/unsubscribe`.
+- Paginación: `pageSize` por defecto 50, máximo 500, tope de 50 páginas.
+
+## Ver también
+
+- `../../AGENTS.md` — el contrato verificado, para quien programe aquí.
+- `../../README.md` — los tres servidores y por qué están separados.
