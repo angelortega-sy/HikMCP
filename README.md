@@ -55,6 +55,7 @@ pnpm --filter @hikmcp/shared exec vitest run test/isapi.test.ts
 
 ```sh
 pnpm add-device                 # interactivo: alias, host, usuario, contraseña
+pnpm add-device --web           # lo mismo, en un formulario del navegador
 pnpm add-device --list          # ver los equipos ya dados de alta
 ```
 
@@ -63,6 +64,12 @@ por el modelo. Antes de guardar prueba la conexión contra el equipo, y deja el
 resultado en `secrets/<alias>.env` (git-ignored, permisos 600). Surte efecto en
 la siguiente llamada, sin reiniciar nada. Para rotar una contraseña o una IP que
 cambió, se ejecuta otra vez con el mismo alias.
+
+`--web` abre la misma operación en el navegador para quien prefiera un
+formulario. El servidor efímero escucha **solo en `127.0.0.1`**, con puerto
+aleatorio y un **token de un solo uso** en la URL (sin token responde 403); se
+cierra al guardar o al agotar `--timeout` (300 s por defecto), así que no queda
+nada escuchando. `--no-open` evita que se lance el navegador solo.
 
 ## Diagnóstico: `pnpm selfcheck`
 

@@ -21,6 +21,11 @@ Funciones nuevas compatibles: RAG léxico offline en los tres dominios.
 - El helper `wrapLocal` de hikcentral y hpp registra estas tools sin resolver
   gateway ni cliente, que es lo que las hace utilizables en una instalación
   todavía sin configurar.
+- `pnpm add-device --web` (scripts/add-device.mjs): la misma alta de credenciales
+  en un formulario del navegador. El listener es efímero, escucha **solo en
+  `127.0.0.1`** con puerto aleatorio y un **token de un solo uso**, y se cierra
+  al guardar o al agotar `--timeout` (300 s). No añade ninguna tool al catálogo
+  MCP: la contraseña sigue sin pasar por el chat.
 
 ## [1.2.0] — 2026-10-01
 

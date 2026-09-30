@@ -12,6 +12,7 @@
 //   pnpm add-device                          # interactivo
 //   pnpm add-device --alias lab --host 192.168.10.164
 //   pnpm add-device --list                   # ver los equipos dados de alta
+//   pnpm add-device --web                    # formulario en el navegador
 //   pnpm add-device --alias lab --host X --no-verify --yes
 //
 // No imprime nunca la contrasena, ni en errores ni en el resumen.
@@ -40,9 +41,13 @@ if (flag('help') || flag('h')) {
   --no-verify        no probar la conexion antes de guardar
   --yes              no preguntar confirmaciones (para automatizar)
   --list             listar los equipos dados de alta y salir
+  --web              abre un formulario en el navegador (solo 127.0.0.1) en vez de pedir por terminal
+  --no-open          con --web, no abrir el navegador automaticamente
+  --timeout <seg>    segundos que espera el formulario web (por defecto 300)
   --help             esta ayuda
 
-La contrasena se pide por terminal y NO se muestra. Nunca se envia al modelo.`);
+La contrasena se pide por terminal o en el formulario local y NO se muestra ni
+se registra. Nunca se envia al modelo ni a ningun servicio remoto.`);
   process.exit(0);
 }
 
@@ -233,6 +238,181 @@ async function verify(host, user, pass) {
   };
 }
 
+// --- guardado (nucleo compartido por terminal y --web) ----------------------
+
+/** Escribe secrets/<alias>.env con permisos 600. Misma cabecera en los dos
+ *  modos: un secreto guardado por formulario y uno guardado por terminal son
+ *  indistinguibles despues. Devuelve la ruta. */
+function saveSecret(dir, alias, host, user, pass) {
+  mkdirSync(dir, { recursive: true });
+  const file = join(dir, `${alias}.env`);
+  const content = `# Credenciales del equipo '${alias}'. Generado por scripts/add-device.mjs
+# Este archivo esta git-ignored. No lo pegues en un chat ni en un issue.
+HIKDEVICE_USER=${user}
+HIKDEVICE_PASS=${pass}
+HIKDEVICE_HOST=${host}
+`;
+  writeFileSync(file, content, { mode: 0o600 });
+  return file;
+}
+
+// --- modo web (opcion B) ----------------------------------------------------
+//
+// Mismo nucleo de guardado, otra puerta de entrada: en vez de teclear en la
+// terminal, el operador rellena un formulario en el navegador. El listener
+// existe solo lo que dura el formulario:
+//   - escucha SOLO en 127.0.0.1 (nunca en la LAN),
+//   - exige un token aleatorio de un solo uso que va en la propia URL,
+//   - se cierra solo al guardar o al agotar el tiempo.
+// Sigue siendo un script y no una tool: la contrasena no cruza nunca al modelo.
+
+function openBrowser(url) {
+  const [cmd, args] = process.platform === 'win32'
+    ? ['cmd', ['/c', 'start', '', url]]
+    : process.platform === 'darwin'
+      ? ['open', [url]]
+      : ['xdg-open', [url]];
+  return import('node:child_process').then(({ spawn }) => {
+    try {
+      spawn(cmd, args, { stdio: 'ignore', detached: true }).unref();
+    } catch {
+      /* si no hay navegador, la URL ya se ha impreso */
+    }
+  }).catch(() => {});
+}
+
+function webPage(preset) {
+  return `<!doctype html>
+<html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>HikMCP — alta de equipo</title>
+<style>body{font:15px/1.5 system-ui,sans-serif;max-width:34rem;margin:2.5rem auto;padding:0 1rem}label{display:block;margin:.9rem 0 .25rem}input[type=text],input[type=password]{width:100%;padding:.5rem;font:inherit;box-sizing:border-box}button{margin-top:1.2rem;padding:.6rem 1.3rem;font:inherit;cursor:pointer}.m{margin-top:1rem;padding:.75rem;border-radius:.4rem;white-space:pre-wrap}.err{background:#fee;color:#900}.ok{background:#efe;color:#060}.warn{background:#ffd;color:#640}small{color:#555}h1{font-size:1.3rem}</style>
+<h1>Alta de equipo</h1>
+<p><small>La contrasena va solo a este proceso local (127.0.0.1). No pasa por el chat, ni por el modelo, ni por ningun servicio remoto.</small></p>
+<form id="f">
+<label>Alias <small>(nombre del archivo de credenciales)</small></label><input type="text" name="alias" required pattern="[a-z0-9][a-z0-9._-]*" value="${preset.alias ?? ''}">
+<label>IP o host del equipo</label><input type="text" name="host" required value="${preset.host ?? ''}">
+<label>Usuario ISAPI</label><input type="text" name="user" value="${preset.user ?? 'admin'}">
+<label>Contrasena</label><input type="password" name="pass" required>
+<label>Repite la contrasena</label><input type="password" name="pass2" required>
+<label><input type="checkbox" name="verify" checked style="width:auto"> Probar la conexion antes de guardar</label>
+<button type="submit">Guardar</button>
+</form><div id="m" class="m" hidden></div>
+<script>
+const f=document.getElementById('f'),m=document.getElementById('m');
+f.addEventListener('submit',async(e)=>{e.preventDefault();m.hidden=false;m.className='m';m.textContent='Trabajando...';
+const d=Object.fromEntries(new FormData(f));d.verify=d.verify==='on';
+if(f.dataset.force)d.force=true;
+const r=await fetch(location.href,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(d)});
+const j=await r.json().catch(()=>({ok:false,error:'Respuesta ilegible'}));
+if(j.ok){m.className='m ok';m.textContent='Guardado: '+j.path+(j.verified&&j.verified.model?'\\n'+j.verified.model:'')+'\\n\\nYa puedes cerrar esta pestana.';f.querySelectorAll('input,button').forEach(x=>x.disabled=true);}
+else if(j.needsConfirm){m.className='m warn';m.textContent=j.error+'\\n\\nPulsa Guardar otra vez para guardar igualmente.';f.dataset.force='1';}
+else{m.className='m err';m.textContent=j.error||'Error inesperado';}});
+</script></html>`;
+}
+
+async function runWeb(dir) {
+  const { createServer } = await import('node:http');
+  const { randomBytes, timingSafeEqual } = await import('node:crypto');
+
+  const token = randomBytes(24).toString('hex');
+  const tokenBuf = Buffer.from(token);
+  const timeoutMs = Math.max(30, Number(opt('timeout') ?? 300)) * 1000;
+  const preset = { alias: (opt('alias') ?? '').toLowerCase(), host: opt('host') ?? '', user: opt('user') ?? 'admin' };
+
+  let done = false;
+  let timer;
+  const finish = (code) => {
+    if (done) return;
+    done = true;
+    clearTimeout(timer);
+    server.close();
+    closeLineReader();
+    setTimeout(() => process.exit(code), 250);
+  };
+
+  const json = (res, code, obj) => {
+    res.writeHead(code, { 'content-type': 'application/json; charset=utf-8' });
+    res.end(JSON.stringify(obj));
+  };
+
+  const server = createServer((req, res) => {
+    const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+    const given = url.searchParams.get('t') ?? '';
+    const ok = given.length === token.length && timingSafeEqual(Buffer.from(given), tokenBuf);
+    if (!ok) {
+      res.writeHead(403, { 'content-type': 'text/plain; charset=utf-8' });
+      res.end('Forbidden');
+      return;
+    }
+    if (req.method === 'GET') {
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+      res.end(webPage(preset));
+      return;
+    }
+    if (req.method !== 'POST') {
+      res.writeHead(405);
+      res.end();
+      return;
+    }
+    let body = '';
+    req.on('data', (c) => {
+      body += c;
+      if (body.length > 65536) req.destroy();
+    });
+    req.on('end', async () => {
+      let p = {};
+      try { p = JSON.parse(body || '{}'); } catch { /* validacion abajo */ }
+      const alias = String(p.alias ?? '').trim().toLowerCase();
+      const user = String(p.user ?? '').trim() || 'admin';
+      const pass = String(p.pass ?? '');
+      const pass2 = String(p.pass2 ?? '');
+      const hostRaw = String(p.host ?? '').trim();
+
+      if (!ALIAS_RE.test(alias)) return json(res, 400, { ok: false, error: 'Alias invalido: usa minusculas, numeros, punto, guion o guion bajo.' });
+      if (!hostRaw) return json(res, 400, { ok: false, error: 'Falta la IP o el host del equipo.' });
+      if (!pass) return json(res, 400, { ok: false, error: 'La contrasena no puede estar vacia.' });
+      if (pass !== pass2) return json(res, 400, { ok: false, error: 'Las contrasenas no coinciden.' });
+
+      const { host, warned } = cleanHost(hostRaw);
+
+      let verified = null;
+      let verifyError = '';
+      if (p.verify !== false) {
+        try {
+          verified = await verify(host, user, pass);
+        } catch (e) {
+          verifyError = e instanceof Error ? e.message : String(e);
+        }
+      }
+      if (verifyError && !p.force) {
+        return json(res, 200, { ok: false, needsConfirm: true, error: `No se pudo conectar con el equipo: ${verifyError}` });
+      }
+
+      const file = saveSecret(dir, alias, host, user, pass);
+      json(res, 200, { ok: true, path: file, alias, host, user, verified, warned: warned || undefined });
+      finish(0);
+    });
+  });
+
+  server.on('error', (e) => {
+    console.error(`No se pudo abrir el formulario local: ${e.message}`);
+    finish(1);
+  });
+
+  timer = setTimeout(() => {
+    console.error(`\nTiempo agotado (${timeoutMs / 1000}s) esperando el formulario. Nada guardado.`);
+    finish(1);
+  }, timeoutMs);
+
+  server.listen(0, '127.0.0.1', () => {
+    const { port } = server.address();
+    const url = `http://127.0.0.1:${port}/?t=${token}`;
+    console.log(`Formulario local: ${url}`);
+    console.log('Se abre en el navegador. El enlace vale una sola vez y solo funciona desde este equipo.');
+    if (!flag('no-open')) void openBrowser(url);
+  });
+}
+
 // --- flujo principal --------------------------------------------------------
 
 async function main() {
@@ -240,6 +420,11 @@ async function main() {
 
   if (flag('list')) {
     listDevices(dir);
+    return;
+  }
+
+  if (flag('web')) {
+    await runWeb(dir);
     return;
   }
 
@@ -341,15 +526,7 @@ async function main() {
     }
   }
 
-  mkdirSync(dir, { recursive: true });
-  const file = join(dir, `${alias}.env`);
-  const content = `# Credenciales del equipo '${alias}'. Generado por scripts/add-device.mjs
-# Este archivo esta git-ignored. No lo pegues en un chat ni en un issue.
-HIKDEVICE_USER=${user}
-HIKDEVICE_PASS=${pass}
-HIKDEVICE_HOST=${host}
-`;
-  writeFileSync(file, content, { mode: 0o600 });
+  const file = saveSecret(dir, alias, host, user, pass);
 
   console.log(`\nGuardado: ${file}`);
   if (process.platform !== 'win32') console.log('Permisos: 600 (solo el propietario).');

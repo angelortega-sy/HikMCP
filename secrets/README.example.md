@@ -40,6 +40,7 @@ hd_storage_checks { }                              // usa el primero
 
 ```sh
 pnpm add-device --alias sucursal-norte --host 192.168.10.164
+pnpm add-device --web                       # lo mismo, en el navegador (127.0.0.1)
 pnpm add-device --list                      # alias, host y usuario (nunca la contraseña)
 ```
 
@@ -47,6 +48,11 @@ Pide la contraseña por la terminal sin eco, **prueba la conexión contra el
 equipo antes de guardar** (te dice modelo y número de serie) y escribe el
 archivo con permisos 600. Si el NVR cambió de IP, vuelve a correrlo con el mismo
 alias y la IP nueva.
+
+Con `--web` el mismo asistente sirve un formulario en el navegador. El listener
+es efímero y **solo de `127.0.0.1`**, con puerto aleatorio y un token de un solo
+uso en la URL (403 sin él); muere al guardar o al agotar `--timeout` (300 s).
+Tampoco aquí el secreto pasa por el chat.
 
 Editar el archivo a mano también vale: el server lo detecta por `mtime` y surte
 efecto en la **siguiente llamada**, sin reiniciar el cliente MCP ni el server.
