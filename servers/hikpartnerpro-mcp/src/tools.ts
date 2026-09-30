@@ -1,15 +1,32 @@
 import { z } from 'zod';
-import { auditLog, HppError, fetchPage, type HppClient } from '@hikmcp/shared';
+import { auditLog, HppError, fetchPage, searchManuals, type HppClient } from '@hikmcp/shared';
 import { pollEvents } from './events.js';
 
-export interface RunToolDeps { client: HppClient; }
+export interface RunToolDeps { client: HppClient | null; }
 
 export const cameraListBody = z.object({ deviceSerial: z.string().min(1) });
 export const deviceBody = z.object({ deviceSerial: z.string().min(1) });
 
+// Offline lexical search over the local HPP manual corpus (.knowledge/raw,
+// built by scripts/extract-manuals.py). No cloud call, no credentials, scoped
+// to the HPP docs so the agent gets HPP answers (error codes, endpoints).
+export const knowledgeBody = z.object({
+  query: z.string().min(2).max(300),
+  topK: z.number().int().min(1).max(20).default(5),
+});
+
 export async function runTool(name: string, args: Record<string, unknown>, deps: RunToolDeps): Promise<unknown> {
   const start = Date.now();
   try {
+    // Knowledge search answers from the local corpus, not the cloud: it must
+    // work with zero credentials, so it never needs a client.
+    if (name === 'hpp_knowledge_search') {
+      const p = knowledgeBody.parse(args);
+      const data = searchManuals(p.query, { docPrefix: 'HikPartnerPro', topK: p.topK });
+      auditLog({ tool: name, ok: true, ms: Date.now() - start, args });
+      return data;
+    }
+    if (!deps.client) throw new HppError('AUTH', 'HPP client not configured (set HPP_APP_KEY and HPP_APP_SECRET).');
     const data = await runInner(name, args, deps.client);
     auditLog({ tool: name, ok: true, ms: Date.now() - start, args });
     return data;

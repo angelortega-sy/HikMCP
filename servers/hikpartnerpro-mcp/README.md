@@ -1,7 +1,7 @@
 # hikpartnerpro-mcp
 
 Servidor MCP **solo lectura** para HikPartner Pro (HPP OpenAPI V2.15.500).
-Expone 8 tools: sitios, equipos, canales, firmware, estado de upgrade, eventos
+Expone 9 tools: sitios, equipos, canales, firmware, estado de upgrade, eventos
 MQ y URL de foto de alarma. **Ninguna tool escribe** — no arma, no desarma, no
 manda audio, no crea sitios.
 
@@ -83,6 +83,7 @@ pnpm --filter @hikmcp/hikpartnerpro-mcp build
 | `hpp_upgrade_state` | Estado y progreso del upgrade de firmware |
 | `hpp_events_poll` | Drena la cola MQ y hace el ACK; tope 100 eventos por llamada |
 | `hpp_alarm_picture` | URL de la foto de evidencia (**puede ir cifrada**) |
+| `hpp_knowledge_search` | busca en el corpus local de manuales de HPP (`.knowledge/raw`). **No toca la nube ni pide credenciales** |
 
 ## Seguridad
 

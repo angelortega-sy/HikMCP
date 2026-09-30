@@ -3,7 +3,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
 import { createHppClient, loadEnvFile, readHppConfig, redact, VERSION, type HppClient } from '@hikmcp/shared';
-import { runTool } from './tools.js';
+import { runTool, knowledgeBody } from './tools.js';
 import { TOOL_NAMES } from './toolNames.js';
 
 // See hikcentral-mcp: clients spawn us without operator secrets, so a .env
@@ -35,6 +35,14 @@ const wrap = (name: string, shape: Record<string, z.ZodTypeAny>, description: st
     content: [{ type: 'text', text: JSON.stringify(redact(await runTool(name, args, { client: getClient() })), null, 2) }],
   }));
 
+// Offline manual search: no HPP client and no credentials, so it must not call
+// getClient() (which throws when HPP_APP_KEY/SECRET are absent). runTool
+// early-returns for it, so the null client is never used.
+const wrapLocal = (name: string, shape: Record<string, z.ZodTypeAny>, description: string) =>
+  server.tool(name, description, shape, async (args) => ({
+    content: [{ type: 'text', text: JSON.stringify(redact(await runTool(name, args, { client: null })), null, 2) }],
+  }));
+
 const paging = { pageNo: z.number().int().min(1).default(1), pageSize: z.number().int().min(1).max(500).default(50) };
 const deviceSerial = { deviceSerial: z.string().min(1) };
 
@@ -46,6 +54,7 @@ wrap('hpp_device_info', deviceSerial, 'hpp_device_info (HikPartner Pro) — firm
 wrap('hpp_upgrade_state', deviceSerial, 'hpp_upgrade_state (HikPartner Pro) — estado y progreso de actualizacion de firmware de un equipo.');
 wrap('hpp_events_poll', {}, 'hpp_events_poll (HikPartner Pro) — drena la cola de eventos de alarma (subscribe -> messages -> offset) y devuelve hasta 100 eventos. duplicate_risk=true significa que el ACK fallo y el lote puede repetirse.');
 wrap('hpp_alarm_picture', { deviceSerial: z.string().min(1), channelNo: z.number().int().min(1) }, 'hpp_alarm_picture (HikPartner Pro) — URL de la foto de evidencia de una alarma. La imagen puede venir cifrada (isEncrypt); devuelve la URL, no la imagen.');
+wrapLocal('hpp_knowledge_search', knowledgeBody.shape, 'hpp_knowledge_search (HikPartner Pro) — offline lexical search over the local HPP manual corpus (.knowledge/raw). No cloud, no credentials. Answers error codes, endpoint names and field contracts from the official docs.');
 
 export { TOOL_NAMES };
 

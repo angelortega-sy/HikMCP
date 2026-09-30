@@ -7,7 +7,7 @@ Verificado en vivo contra **HikCentral Professional V3.1.0.0**.
 
 ## Tools
 
-### Lectura (19)
+### Lectura (20)
 
 | Tool | Qué responde |
 | --- | --- |
@@ -30,6 +30,7 @@ Verificado en vivo contra **HikCentral Professional V3.1.0.0**.
 | `hc_video_playback_urls` | URLs de un rango de video |
 | `hc_video_download_status` | estado de una descarga en curso |
 | `hc_event_search` | búsqueda de eventos (**exige `eventTypes` explícitos; no hay query de "todos"**) |
+| `hc_knowledge_search` | busca en el corpus local de manuales de HikCentral (`.knowledge/raw`). **No toca el gateway ni pide credenciales**, así que responde aunque no haya gateway a mano |
 
 ### Escritura (6) — doble gate
 

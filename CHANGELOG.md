@@ -3,6 +3,25 @@
 Formato: `añadido / cambiado / arreglado / seguridad` por versión.
 Versiones: un solo número para todo el monorepo.
 
+## [Unreleased]
+
+Funciones nuevas compatibles: RAG léxico offline en los tres dominios.
+
+### Añadido
+
+- `hc_knowledge_search` (hikcentral, lectura): búsqueda léxica offline sobre el
+  corpus local de manuales de HikCentral (`.knowledge/raw`). **No toca el
+  gateway ni pide credenciales**, así que responde conceptos de plataforma,
+  menús, endpoints y códigos de error de la documentación oficial incluso sin
+  gateway alcanzable.
+- `hpp_knowledge_search` (hikpartnerpro, lectura): lo mismo para el corpus de
+  HPP (OpenAPI Developer Guide y manuales). **No toca la nube ni pide
+  credenciales**. Con esto el motor `know/search.ts` queda expuesto en los tres
+  servers.
+- El helper `wrapLocal` de hikcentral y hpp registra estas tools sin resolver
+  gateway ni cliente, que es lo que las hace utilizables en una instalación
+  todavía sin configurar.
+
 ## [1.2.0] — 2026-10-01
 
 Funciones nuevas compatibles: RAG léxico offline (piloto en hikdevice) y alta

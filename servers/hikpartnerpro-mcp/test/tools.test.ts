@@ -137,6 +137,20 @@ describe('hpp_alarm_picture', () => {
   });
 });
 
+describe('hpp_knowledge_search', () => {
+  it('answers offline from the local corpus without an HPP client', async () => {
+    // The package cwd has no .knowledge corpus, so the engine reports the hint
+    // instead of throwing — and no client was ever needed to get there.
+    const out = await runTool('hpp_knowledge_search', { query: 'errorCode' }, { client: null }) as Record<string, unknown>;
+    expect(Array.isArray(out.hits)).toBe(true);
+    expect(out.corpus_hint).toMatch(/extract-manuals/);
+  });
+
+  it('rejects a query that is too short', async () => {
+    await expect(runTool('hpp_knowledge_search', { query: 'a' }, { client: null })).rejects.toThrow();
+  });
+});
+
 describe('cross-cutting', () => {
   it('rejects an unknown tool name', async () => {
     const d = deps(byPath({}));

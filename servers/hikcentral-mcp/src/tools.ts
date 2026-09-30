@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { z } from 'zod';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
-import { auditLog, hcPost, hcPostPaged, isOrderedWindow, normalizeGatewayTime, renderPlayerHtml, resolveProfile, type HcConfig, type HcProfile } from '@hikmcp/shared';
+import { auditLog, hcPost, hcPostPaged, isOrderedWindow, normalizeGatewayTime, renderPlayerHtml, resolveProfile, searchManuals, type HcConfig, type HcProfile } from '@hikmcp/shared';
 import { runSiteHealth, siteHealthBody, gatewayState } from './siteHealth.js';
 
 export { siteHealthBody };
@@ -37,6 +37,7 @@ export const TOOL_DEFS = [
   { name: 'hc_event_search', write: false },
   { name: 'hc_event_subscribe', write: true },
   { name: 'hc_event_unsubscribe', write: true },
+  { name: 'hc_knowledge_search', write: false },
 ] as const;
 
 export type ToolName = (typeof TOOL_DEFS)[number]['name'];
@@ -266,9 +267,27 @@ export function formatSnapshot(data: unknown): CallToolResult {
   return { content: [{ type: 'text', text: JSON.stringify(data) }] };
 }
 
+// hc_knowledge_search: offline lexical search over the local HikCentral manual
+// corpus (.knowledge/raw, built by scripts/extract-manuals.py). It does NOT
+// touch the gateway, so unlike every other tool it works with zero credentials.
+// Scoped to the HikCentral docs so the agent gets platform answers.
+export const knowledgeBody = z.object({
+  query: z.string().min(2).max(300),
+  topK: z.number().int().min(1).max(20).default(5),
+});
+
 export async function runTool(name: string, args: Record<string, unknown>, cfg: HcConfig | HcProfile[]): Promise<unknown> {
   const start = Date.now();
   try {
+    // hc_knowledge_search answers from the local manual corpus, not from the
+    // gateway: it must work with zero credentials (docs are useful before any
+    // gateway is even reachable), so it never resolves a profile.
+    if (name === 'hc_knowledge_search') {
+      const p = knowledgeBody.parse(args);
+      const data = searchManuals(p.query, { docPrefix: 'Hikcentral', topK: p.topK });
+      auditLog({ tool: name, ok: true, ms: Date.now() - start, args });
+      return data;
+    }
     const target = Array.isArray(cfg) ? resolveProfile(cfg, args.gateway as string | undefined) : { ...cfg, name: 'default' };
     if (target.readOnly && (WRITE_TOOL_NAMES as readonly string[]).includes(name)) {
       throw new Error(`Refused: server runs with HIKCENTRAL_READONLY=1, write tool '${name}' is disabled.`);

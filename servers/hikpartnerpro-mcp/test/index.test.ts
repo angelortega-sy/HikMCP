@@ -2,10 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { TOOL_NAMES } from '../src/toolNames.js';
 
 describe('tool registry', () => {
-  it('exposes exactly the 8 read-only tools, no writes', () => {
+  it('exposes exactly the 9 read-only tools, no writes', () => {
     expect(TOOL_NAMES).toEqual([
       'hpp_whoami', 'hpp_site_list', 'hpp_device_list', 'hpp_camera_list',
       'hpp_device_info', 'hpp_upgrade_state', 'hpp_events_poll', 'hpp_alarm_picture',
+      'hpp_knowledge_search',
     ]);
   });
   it('has no tool whose name implies a write', () => {

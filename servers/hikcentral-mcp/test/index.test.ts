@@ -4,7 +4,7 @@ import { TOOL_DEFS, WRITE_TOOL_NAMES, runTool, visibleTools } from '../src/tools
 // Gate: TOOL_DEFS is the single source of truth. Adding a tool without
 // listing it here (with its write flag) fails CI.
 describe('tool gate', () => {
-  it('exposes exactly the 25 Fase A+B tools', () => {
+  it('exposes exactly the 26 Fase A+B tools', () => {
     expect(TOOL_DEFS.map((t) => t.name)).toEqual([
       'hc_version',
       'hc_device_list',
@@ -31,6 +31,7 @@ describe('tool gate', () => {
       'hc_event_search',
       'hc_event_subscribe',
       'hc_event_unsubscribe',
+      'hc_knowledge_search',
     ]);
   });
   it('registers every tool, so a tool cannot exist without being reachable', async () => {
@@ -154,8 +155,9 @@ describe('tool gate', () => {
       'hc_site_list',
       'hc_record_server_list',
       'hc_event_search',
+      'hc_knowledge_search',
     ]);
-    expect(visibleTools({ host: 'h', appKey: 'k', appSecret: 's' })).toHaveLength(25);
+    expect(visibleTools({ host: 'h', appKey: 'k', appSecret: 's' })).toHaveLength(26);
   });
   it('runTool refuses writes in readonly without touching the network', async () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch');
@@ -167,5 +169,27 @@ describe('tool gate', () => {
     await expect(runTool('hc_event_unsubscribe', { eventTypes: [131331], confirmed: true }, { host: 'h', appKey: 'k', appSecret: 's', readOnly: true })).rejects.toThrow(/READONLY/);
     expect(fetchSpy).not.toHaveBeenCalled();
     fetchSpy.mockRestore();
+  });
+});
+
+describe('hc_knowledge_search: offline docs, no gateway needed', () => {
+  type Know = { hits: unknown[]; indexed_docs: number; corpus_hint?: string };
+
+  it('answers from the local corpus without resolving a gateway profile', async () => {
+    // The package cwd has no .knowledge corpus, so the engine reports the hint
+    // instead of throwing — and it never reached the gateway to get there.
+    const out = (await runTool('hc_knowledge_search', { query: 'recording schedule', topK: 3 }, { host: 'h', appKey: 'k', appSecret: 's' })) as Know;
+    expect(Array.isArray(out.hits)).toBe(true);
+    expect(typeof out.indexed_docs).toBe('number');
+    expect(out.corpus_hint).toMatch(/extract-manuals/);
+  });
+
+  it('works with an empty profile list (no credentials at all)', async () => {
+    const out = (await runTool('hc_knowledge_search', { query: 'storage' }, [])) as Know;
+    expect(out.corpus_hint).toMatch(/extract-manuals/);
+  });
+
+  it('rejects a query that is too short before doing anything', async () => {
+    await expect(runTool('hc_knowledge_search', { query: 'a' }, [])).rejects.toThrow();
   });
 });

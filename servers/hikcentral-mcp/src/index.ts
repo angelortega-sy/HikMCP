@@ -4,7 +4,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
 import { loadEnvFile, readProfiles, redact, VERSION, type HcProfile } from '@hikmcp/shared';
-import { TOOL_DEFS, formatSnapshot, runTool, siteHealthBody, visibleTools } from './tools.js';
+import { TOOL_DEFS, formatSnapshot, knowledgeBody, runTool, siteHealthBody, visibleTools } from './tools.js';
 
 // MCP clients spawn us with their own environment, which usually lacks operator
 // secrets. Fall back to a .env file; real process env always wins.
@@ -53,6 +53,14 @@ const wrap = (name: string, shape: Record<string, z.ZodTypeAny>) =>
   server.tool(name, `${name} (HikCentral)`, shape, async (args) => ({
     content: [{ type: 'text', text: JSON.stringify(redact(await runTool(name, args, resolveProfiles())), null, 2) }],
   }));
+// Offline manual search needs no gateway, so it must not resolve a profile:
+// registering it through `wrap` would make it fail alongside the gateway tools
+// on an unconfigured install, which defeats its purpose. runTool early-returns
+// for it, so the empty profile list is never resolved.
+const wrapLocal = (name: string, description: string, shape: Record<string, z.ZodTypeAny>) =>
+  server.tool(name, description, shape, async (args) => ({
+    content: [{ type: 'text', text: JSON.stringify(redact(await runTool(name, args, [])), null, 2) }],
+  }));
 
 // Unconfigured boot serves the whole catalog (call-time config + call-time
 // READONLY refusal in runTool keep the posture exact once env appears).
@@ -91,6 +99,7 @@ if (visible.has('hc_record_server_list')) wrap('hc_record_server_list', { pageNo
 if (visible.has('hc_event_search')) wrap('hc_event_search', { eventTypes: z.string().min(1), srcType: z.enum(['region', 'acsDevice', 'door', 'encodeDevice', 'camera']), srcIndexs: z.string().min(1).optional(), startTime: z.string(), endTime: z.string(), pageNo: z.number().int().min(1).default(1), pageSize: z.number().int().min(1).max(500).default(100), sortField: z.enum(['TriggeringTime']).default('TriggeringTime'), orderType: z.union([z.literal(0), z.literal(1)]).default(1), subSrcType: z.string().optional(), subSrcIndexs: z.string().optional(), ...gw });
 if (visible.has('hc_event_subscribe')) wrap('hc_event_subscribe', { eventTypes: z.array(z.number().int().min(100000).max(2147483647)).min(1).max(256), eventDest: z.string().url(), token: z.string().min(1), passBack: z.number().int().min(0).max(1).default(0), confirmed: z.boolean(), dry_run: z.boolean().default(false), ...gw });
 if (visible.has('hc_event_unsubscribe')) wrap('hc_event_unsubscribe', { eventTypes: z.array(z.number().int().min(100000).max(2147483647)).min(1).max(256), confirmed: z.boolean(), dry_run: z.boolean().default(false), ...gw });
+if (visible.has('hc_knowledge_search')) wrapLocal('hc_knowledge_search', 'hc_knowledge_search (HikCentral) — offline lexical search over the local HikCentral manual corpus (.knowledge/raw). No gateway, no credentials. Answers platform concepts, menus, endpoint names and error codes from the official docs.', knowledgeBody.shape);
 
 if (profiles.length > 1) console.error(`hikcentral-mcp gateways: ${profiles.map((p) => p.name).join(', ')}`);
 if (profiles.length && profiles[0].readOnly) console.error(`hikcentral-mcp in READONLY mode: ${TOOL_DEFS.filter((t) => t.write).map((t) => t.name).join(', ')} disabled.`);
