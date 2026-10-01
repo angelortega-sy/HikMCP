@@ -6,7 +6,7 @@ Monorepo pnpm: 3 servidores MCP independientes + `packages/shared/`.
 |---|---|---|---|
 | `servers/hikcentral-mcp/` | `hc_*` (26) | gateway Artemis OpenAPI (HMAC) | puertas/PTZ/alarmas de un sitio |
 | `servers/hikpartnerpro-mcp/` | `hpp_*` (16) | HPP OpenAPI cloud (Bearer) | cuenta partner cloud |
-| `servers/hikdevice-mcp/` | `hd_*` (24) | ISAPI nativa del equipo (Digest, puerto 80) | disco/firmware: puede formatear |
+| `servers/hikdevice-mcp/` | `hd_*` (25) | ISAPI nativa del equipo (Digest, puerto 80) | disco/firmware: puede formatear |
 
 No unificar: auth, red y blast-radius distintos (on-prem vs cloud vs device). Cada server se instala solo si el cliente tiene esa tecnología.
 
@@ -26,7 +26,7 @@ pnpm lint                       # solo check-no-secrets (bloquea .env/.pem/.key)
 pnpm check-versions             # VERSION == 5 manifests
 pnpm verify-registration        # spawn real + tools/list vs TOOL_DEFS (sin creds)
 pnpm typecheck
-pnpm test                       # 515 tests (shared 201 + hpp 56 + hc 117 + hd 141)
+pnpm test                       # 533 tests (shared 213 + hpp 56 + hc 117 + hd 147)
 pnpm selfcheck                  # 17 checks, sin secretos, exit 1 si hay errores
 pnpm add-device                 # ISAPI -> secrets/<alias>.env (600), nunca vía chat
 pnpm add-device --central | --hpp | --web | --list

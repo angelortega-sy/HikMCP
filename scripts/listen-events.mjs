@@ -29,7 +29,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const { parseMultipart, xmlToObject } = await import(`file://${join(root, 'packages/shared/dist/index.js').replace(/\\/g, '/')}`);
+const { parseAlarmBody, summarizeAlarm } = await import(`file://${join(root, 'packages/shared/dist/index.js').replace(/\\/g, '/')}`);
 
 const argv = process.argv.slice(2);
 const flag = (name) => argv.includes(`--${name}`);
@@ -69,59 +69,10 @@ const jsonOnly = flag('json');
 if (imageDir) mkdirSync(imageDir, { recursive: true });
 
 /** Split a raw multipart body into parts, keeping binary bodies as bytes. */
-function splitMultipart(buf, boundary) {
-  const sep = Buffer.from(`--${boundary}`);
-  const parts = [];
-  let start = buf.indexOf(sep);
-  if (start < 0) return parts;
-  start += sep.length;
-  while (start < buf.length) {
-    const next = buf.indexOf(sep, start);
-    const end = next < 0 ? buf.length : next;
-    let chunk = buf.subarray(start, end);
-    // Strip the CRLF that precedes the next boundary, not the body's own bytes.
-    if (chunk.subarray(-2).toString('latin1') === '\r\n') chunk = chunk.subarray(0, chunk.length - 2);
-    const cut = chunk.indexOf('\r\n\r\n');
-    if (cut >= 0) {
-      parts.push({
-        headers: chunk.subarray(0, cut).toString('latin1').trim(),
-        body: chunk.subarray(cut + 4),
-      });
-    }
-    if (next < 0) break;
-    start = next + sep.length;
-  }
-  return parts;
-}
-
-const headerOf = (headers, name) => {
-  const m = headers.match(new RegExp(`${name}\\s*:\\s*([^;\\r\\n]+)`, 'i'));
-  return m ? m[1].trim() : '';
-};
-const dispositionName = (headers) => {
-  const m = headers.match(/name="([^"]+)"/i);
-  return m ? m[1] : '';
-};
-
-/** Pick the alarm fields an operator asks about first, keep the rest. */
-function summarize(node) {
-  if (!node || typeof node !== 'object') return {};
-  const g = (k) => node[k] ?? node[k.charAt(0).toUpperCase() + k.slice(1)];
-  const event = g('eventType') ?? g('EventType');
-  const state = g('eventState') ?? g('EventState');
-  const when = g('dateTime') ?? g('DateTime');
-  const channel = g('channelID') ?? g('ChannelID') ?? g('channelName');
-  const desc = g('eventDescription') ?? g('EventDescription');
-  return {
-    ...(event !== undefined ? { eventType: event } : {}),
-    ...(state !== undefined ? { eventState: state } : {}),
-    ...(when !== undefined ? { dateTime: when } : {}),
-    ...(channel !== undefined ? { channel: channel } : {}),
-    ...(desc !== undefined ? { eventDescription: desc } : {}),
-    ...(g('ipAddress') !== undefined ? { ipAddress: g('ipAddress') } : {}),
-    ...(g('uuid') !== undefined ? { uuid: g('uuid') } : {}),
-  };
-}
+// The multipart decoding, the alarm summary and the field picking live in
+// packages/shared/src/eventHttp.ts now, shared with the hd_event_watch tool:
+// one implementation, so the tool inherits the behaviour this script verified
+// against 43 real POSTs instead of a second copy that only looks the same.
 
 let received = 0;
 const server = createServer((req, res) => {
@@ -142,38 +93,11 @@ const server = createServer((req, res) => {
   req.on('end', () => {
     const raw = Buffer.concat(chunks);
     const type = String(req.headers['content-type'] ?? '');
-    let event;
-    let pictures = [];
-
-    if (type.includes('multipart/')) {
-      const boundary = (type.match(/boundary=([^;]+)/i) ?? [])[1]?.replace(/"/g, '') ?? '';
-      for (const part of splitMultipart(raw, boundary)) {
-        const name = dispositionName(part.headers);
-        if (name === 'Event_Type' || headerOf(part.headers, 'content-type').includes('xml')) {
-          const text = part.body.toString('utf8').trim();
-          if (text.startsWith('<')) {
-            try { event = xmlToObject(text); } catch { event = { raw: text }; }
-          } else if (text.startsWith('{')) {
-            try { event = JSON.parse(text); } catch { event = { raw: text }; }
-          }
-        } else if (part.body.length) {
-          pictures.push(part.body);
-        }
-      }
-    } else {
-      const text = raw.toString('utf8').trim();
-      if (text.startsWith('{') || text.startsWith('[')) {
-        try { event = JSON.parse(text); } catch { event = { raw: text }; }
-      } else if (text.startsWith('<')) {
-        try { event = xmlToObject(text); } catch { event = { raw: text }; }
-      } else if (text) {
-        event = { raw: text };
-      }
-    }
+    const { event, pictures } = parseAlarmBody(raw, type);
 
     received += 1;
     const stamp = new Date().toISOString();
-    const brief = summarize(event);
+    const brief = summarizeAlarm(event);
     const saved = [];
     if (imageDir) {
       pictures.forEach((buf, i) => {

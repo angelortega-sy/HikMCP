@@ -10,7 +10,7 @@ el `.env` de la raíz y en `secrets/*.env`, que nunca se commitean.
 cd C:\Users\angel\Documents\HikMCP
 pnpm install                    # Node >= 22.12
 pnpm bootstrap                  # build (el cliente corre dist/, no src/) + selfcheck
-pnpm verify-registration        # debe decir 26 hikcentral, 24 hikdevice, 16 hikpartnerpro
+pnpm verify-registration        # debe decir 26 hikcentral, 25 hikdevice, 16 hikpartnerpro
 ```
 
 Si `verify-registration` da 26/16/9, los binarios están sanos y el problema
@@ -57,7 +57,7 @@ Síntomas típicos:
 | --- | --- |
 | `hikcentral Connection closed` y `verify-registration` da ok | sesión vieja / cwd mal — restart desde la raíz |
 | `hikcentral tools=24` en vez de 26 | catálogo cacheado de antes de las tools nuevas — rebuild + restart |
-| `hikdevice tools=21` en vez de 24 | ídem, o un perfil con `HIKDEVICE_READONLY=1` (desregistra `hd_event_subscribe`) |
+| `hikdevice tools=21` en vez de 25 | ídem, o un perfil con `HIKDEVICE_READONLY=1` (desregistra `hd_event_subscribe`) |
 | Faltan tools que sí están en el repo | revisa `*_READONLY` en el `.env` que carga el cliente: el gate esconde las escrituras del `tools/list` a propósito |
 | Solo conecta `hikdevice` | lo mismo: los otros dos se cayeron en un rebuild y no reintentaron |
 

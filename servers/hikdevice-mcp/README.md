@@ -1,7 +1,7 @@
 # hikdevice-mcp
 
 Servidor MCP para hablar con el **grabador** por su API nativa (ISAPI), no con
-la plataforma de gestión. 24 tools: inventario real por cámara, espacio en disco
+la plataforma de gestión. 25 tools: inventario real por cámara, espacio en disco
 local, estado de cada canal, búsqueda de video grabado y eventos (push y poll).
 Verificado en vivo contra un
 `DS-7616NXI-K2/16P/VPro` con firmware `V4.90.310`.
@@ -27,7 +27,7 @@ gestor esté vivo.
 
 ## Tools
 
-### Lectura (17)
+### Lectura (18)
 
 | Tool | Qué responde |
 | --- | --- |
@@ -47,6 +47,7 @@ gestor esté vivo.
 | `hd_event_capabilities` | qué tipos de evento soporta el equipo (el del laboratorio reporta 53) |
 | `hd_event_stream` | ventana de eventos en vivo (Arming Mode). `truncated: true` es el resultado **normal** |
 | `hd_event_http_hosts` | listening servers configurados para eventos push (Listening Mode). Traduce cada slot a `state` (`configured`/`empty`) + `target` + `advice` |
+| `hd_event_watch` | **Escucha acotada**: bindea el `portNo` del slot httpHosts en `0.0.0.0` durante `budgetMs` (1–30 s, por defecto 15) y devuelve los eventos que lleguen, deduplicados, con `target_is_this_machine` para detectar el fallo silencioso nº1 (el grabador apuntan a otra IP). No reescribe la config del equipo ni devuelve los bytes de las fotos |
 | `hd_event_http_test` | `POST /Event/notification/httpHosts/<ID>/test`: comprueba que el equipo alcanza el listening server ya configurado |
 
 ### Escritura (7) — doble gate

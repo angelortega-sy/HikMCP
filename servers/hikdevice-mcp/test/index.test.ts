@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { isapiDelete, isapiGet, isapiPost, isapiPut, isapiStream, HcError, type DeviceConfig } from '@hikmcp/shared';
 import { TOOL_DEFS, runTool, trackIdForChannel, visibleTools } from '../src/tools.js';
 
@@ -127,8 +129,8 @@ describe('TOOL_DEFS gate', () => {
     }
   });
 
-  it('exposes exactly the 24 hd_* tools', () => {
-    expect(TOOL_DEFS.map((t) => t.name)).toHaveLength(24);
+  it('exposes exactly the 25 hd_* tools', () => {
+    expect(TOOL_DEFS.map((t) => t.name)).toHaveLength(25);
   });
 
   it('lists the same tool names an integrator would expect', () => {
@@ -136,7 +138,7 @@ describe('TOOL_DEFS gate', () => {
       'hd_device_info', 'hd_system_info', 'hd_storage_checks',
       'hd_input_channels', 'hd_channel_status', 'hd_channel_search', 'hd_network_interfaces',
       'hd_net_check', 'hd_knowledge_search', 'hd_storage_mounts', 'hd_record_tracks', 'hd_video_search',
-      'hd_event_capabilities', 'hd_event_stream', 'hd_event_http_hosts', 'hd_event_http_test',
+      'hd_event_capabilities', 'hd_event_stream', 'hd_event_http_hosts', 'hd_event_watch', 'hd_event_http_test',
       'hd_site_health', 'hd_event_subscribe', 'hd_event_http_set', 'hd_event_trigger_set', 'hd_channel_add',
       'hd_channel_remove', 'hd_smart_test', 'hd_reboot',
     ]);
@@ -163,13 +165,13 @@ describe('readonly enforcement', () => {
       'hd_device_info', 'hd_system_info', 'hd_storage_checks',
       'hd_input_channels', 'hd_channel_status', 'hd_channel_search', 'hd_network_interfaces',
       'hd_net_check', 'hd_knowledge_search', 'hd_storage_mounts', 'hd_record_tracks', 'hd_video_search',
-      'hd_event_capabilities', 'hd_event_stream', 'hd_event_http_hosts', 'hd_event_http_test',
+      'hd_event_capabilities', 'hd_event_stream', 'hd_event_http_hosts', 'hd_event_watch', 'hd_event_http_test',
       'hd_site_health',
     ]);
   });
 
   it('shows every tool when not readonly', () => {
-    expect(visibleTools(cfg)).toHaveLength(24);
+    expect(visibleTools(cfg)).toHaveLength(25);
   });
 
   it('refuses to run hd_reboot in readonly mode even if called directly', async () => {
@@ -790,11 +792,95 @@ describe('hd_event_http_*: Listening Mode, the push counterpart of Arming Mode',
     expect(out.configured).toBe(1);
   });
 
+  describe('hd_event_watch', () => {
+  // The receiver binds the port the RECORDER targets, so the slot decides the
+  // port. Port 0 is not usable (the device would have no fixed port to hit), so
+  // these tests use real high ports and let the OS confirm the bind.
+  const slot = (ip: string, port: number) => ({
+    HttpHostNotification: [{ id: 1, url: '/', ipAddress: ip, portNo: port, addressingFormatType: 'ipaddress', protocolType: 'HTTP' }],
+  });
+  const freePort = async (): Promise<number> => {
+    const s = createServer();
+    await new Promise<void>((ok) => s.listen(0, '127.0.0.1', ok));
+    const p = (s.address() as AddressInfo).port;
+    await new Promise<void>((ok) => s.close(() => ok()));
+    return p;
+  };
+  const alarmXml = (channel: number, at: string): string =>
+    `<?xml version="1.0" encoding="UTF-8"?><NotificationAlert><eventType>VMD</eventType><eventState>active</eventState><dateTime>${at}</dateTime><channelID>${channel}</channelID><eventDescription>Motion</eventDescription></NotificationAlert>`;
+
+  it('binds the port from the slot, not a random one, and returns what arrived', async () => {
+    const port = await freePort();
+    vi.mocked(isapiGet).mockResolvedValue(slot('127.0.0.1', port));
+    const watch = runTool('hd_event_watch', { budgetMs: 8000, maxEvents: 1 }, cfg);
+    // Give the listener a moment, then POST like the recorder does.
+    await new Promise((ok) => setTimeout(ok, 150));
+    const res = await fetch(`http://127.0.0.1:${port}/`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/xml' },
+      body: alarmXml(8, '2026-10-01T14:48:27-06:00'),
+    });
+    // 2xx is mandatory: a non-2xx makes the device treat the upload as failed
+    // and retry it forever.
+    expect(res.status).toBe(200);
+    const out = (await watch) as { listening: Record<string, unknown>; events_received: number; events: Record<string, unknown>[] };
+    expect(out.listening.port).toBe(port);
+    expect(out.events_received).toBe(1);
+    expect(out.events[0].brief).toMatchObject({ eventType: 'VMD', eventState: 'active', channel: 8 });
+  });
+
+  it('never mutates the recorder: it only reads the slot', async () => {
+    const port = await freePort();
+    vi.mocked(isapiGet).mockResolvedValue(slot('127.0.0.1', port));
+    await runTool('hd_event_watch', { budgetMs: 1000 }, cfg);
+    expect(isapiPut).not.toHaveBeenCalled();
+    expect(isapiPost).not.toHaveBeenCalled();
+    expect(isapiDelete).not.toHaveBeenCalled();
+  });
+
+  it('refuses when the slot id does not exist, and says what to do instead', async () => {
+    vi.mocked(isapiGet).mockResolvedValue(slot('127.0.0.1', 9999));
+    await expect(runTool('hd_event_watch', { id: 4 }, cfg)).rejects.toThrow(/hd_event_http_set/);
+  });
+
+  it('reports the silent failure of push mode: slot points at another machine', async () => {
+    const port = await freePort();
+    // 203.0.113.0/24 is TEST-NET-3 (RFC 5737): guaranteed never a local NIC.
+    vi.mocked(isapiGet).mockResolvedValue(slot('203.0.113.7', port));
+    const out = (await runTool('hd_event_watch', { budgetMs: 1000 }, cfg)) as {
+      events_received: number; finding: string; next_steps: string[]; target_is_this_machine: boolean;
+    };
+    expect(out.events_received).toBe(0);
+    expect(out.target_is_this_machine).toBe(false);
+    // An empty list is not a finding; these are the reasons it can be empty.
+    expect(out.finding).toMatch(/No POST/);
+    expect(String(out.next_steps.join(' '))).toMatch(/203\.0\.113\.7/);
+    expect(String(out.next_steps.join(' '))).toMatch(/hd_event_http_set/);
+  });
+
+  it('explains EADDRINUSE as the running receiver, not as a mystery', async () => {
+    const port = await freePort();
+    const hog = createServer();
+    await new Promise<void>((ok) => hog.listen(port, '0.0.0.0', ok));
+    try {
+      vi.mocked(isapiGet).mockResolvedValue(slot('127.0.0.1', port));
+      await expect(runTool('hd_event_watch', { budgetMs: 1000 }, cfg)).rejects.toThrow(new RegExp(`Port ${port} is already in use`));
+      await expect(runTool('hd_event_watch', { budgetMs: 1000 }, cfg)).rejects.toThrow(/pnpm listen-events/);
+    } finally {
+      await new Promise<void>((ok) => hog.close(() => ok()));
+    }
+  });
+
+    it('needs no confirmation: listening changes nothing', () => {
+      const w = TOOL_DEFS.find((t) => t.name === 'hd_event_watch');
+      expect(w?.write).toBe(false);
+    });
+  });
+
   it('refuses to configure a host without explicit approval and sends nothing', async () => {
     await expect(runTool('hd_event_http_set', { ipAddress: '10.0.0.5' }, cfg)).rejects.toThrow(/Refused/);
     expect(isapiPut).not.toHaveBeenCalled();
   });
-
   it('is dry_run by default, printing the exact XML the device would receive', async () => {
     const out = (await runTool('hd_event_http_set', { ipAddress: '10.0.0.5', confirmed: true }, cfg)) as {
       dry_run: boolean;

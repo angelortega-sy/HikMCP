@@ -1,5 +1,7 @@
 import { z } from 'zod';
-import { auditLog, HcError, isapiDelete, isapiGet, isapiPost, isapiPut, isapiStream, resolveDeviceProfile, searchManuals, tcpProbe, type DeviceConfig, type DeviceProfile, type DeviceProfileLoader } from '@hikmcp/shared';
+import { createServer } from 'node:http';
+import { networkInterfaces } from 'node:os';
+import { auditLog, HcError, isapiDelete, isapiGet, isapiPost, isapiPut, isapiStream, parseAlarmBody, resolveDeviceProfile, searchManuals, summarizeAlarm, tcpProbe, type AlarmBrief, type DeviceConfig, type DeviceProfile, type DeviceProfileLoader } from '@hikmcp/shared';
 
 // ISAPI (Hikvision's native REST API on the device itself) is a different API
 // from the HikCentral artemis gateway, and it is deliberately a different MCP
@@ -26,6 +28,7 @@ export const TOOL_DEFS = [
   { name: 'hd_event_capabilities', write: false },
   { name: 'hd_event_stream', write: false },
   { name: 'hd_event_http_hosts', write: false },
+  { name: 'hd_event_watch', write: false },
   { name: 'hd_event_http_test', write: false },
   { name: 'hd_site_health', write: false },
   { name: 'hd_event_subscribe', write: true },
@@ -90,6 +93,20 @@ export const httpHostsBody = z.object({
 
 export const httpHostTestBody = z.object({
   id: z.coerce.number().int().min(1).max(16).default(1),
+});
+
+// Bounded receiver. The budget is capped hard on purpose: this is the ONE case
+// in the repo where the server opens a port, and the promise to the caller is
+// "you get the next N seconds, then the socket closes", never "a daemon".
+// 30s is the ceiling because that is already longer than any agent turn should
+// block on a wall-clock wait.
+export const EVENT_WATCH_MAX_BUDGET_MS = 30_000;
+export const eventWatchBody = z.object({
+  // Which listening slot to listen FOR. The recorder POSTs to the address
+  // stored in that slot, so this decides the port we bind — not a free choice.
+  id: z.coerce.number().int().min(1).max(16).default(1),
+  budgetMs: z.coerce.number().int().min(1_000).max(EVENT_WATCH_MAX_BUDGET_MS).default(15_000),
+  maxEvents: z.coerce.number().int().min(1).max(200).default(20),
 });
 
 export const httpHostSetBody = z
@@ -675,6 +692,22 @@ function describeChannel(c: Record<string, unknown>) {
 /** Alarm types that mean "act now" rather than "log it". Anything else is info. */
 const URGENT_EVENT = /diskfull|diskerror|illaccess|videoloss|fireDetection|temperature|IOexception/i;
 
+/**
+ * IPv4 addresses of this machine, loopback excluded. `hd_event_watch` compares
+ * them against the address stored in the recorder's listening slot: if they do
+ * not match, the POST is going somewhere else and no amount of waiting helps.
+ * `external` only, because that is the only kind a recorder can reach.
+ */
+export function localAddresses(): string[] {
+  const out: string[] = [];
+  for (const list of Object.values(networkInterfaces())) {
+    for (const nic of list ?? []) {
+      if (nic.family === 'IPv4' && !nic.internal) out.push(nic.address);
+    }
+  }
+  return out;
+}
+
 function collect(source: PromiseSettledResult<unknown>, endpoint: string, degraded: { endpoint: string; error: string }[]): unknown {
   if (source.status === 'fulfilled') return source.value;
   degraded.push({ endpoint, error: (source.reason as Error)?.message ?? String(source.reason) });
@@ -1027,6 +1060,106 @@ async function runInner(name: string, args: Record<string, unknown>, cfg: Device
         configured: hosts.filter((h) => h.state === 'configured').length,
         hint: 'Listening Mode is push, so the device POSTs each alarm to `target`; that machine must be reachable from the device (a LAN/VPN address, never 127.0.0.1). Arming Mode (hd_event_stream) works without any of this.',
         note: 'Measured on a DS-7616NXI-K2/16P/VPro V4.90.310 (2026-10-01): GET httpHosts answers 200 with any account, but GET httpHosts/capabilities answers 403, so the machine-readable limits are unavailable on that firmware.',
+      };
+    }
+    // Bounded receiver for the address the recorder ALREADY has. It reads the
+    // slot instead of rewriting it on purpose: this tool must not mutate the
+    // device, so pointing the recorder somewhere is still hd_event_http_set's
+    // job (a write, with confirmed + dry_run).
+    //
+    // Why the port is not ours to pick: Listening Mode is push. The recorder
+    // POSTs to `ipAddress:portNo` as stored on the device, so binding a random
+    // free port would guarantee zero events. Read the slot, bind that port.
+    case 'hd_event_watch': {
+      const p = eventWatchBody.parse(args);
+      const slot = await isapiGet(cfg, '/Event/notification/httpHosts');
+      const host = listOf(slot, 'HttpHostNotification').find((h) => Number(h.id) === p.id);
+      if (!host) {
+        throw new Error(
+          `No listening host with id ${p.id} on this device, so there is nothing to receive. Configure one with hd_event_http_set (dry_run:true prints the exact body) — pointing the recorder at a receiver is a write and stays outside this tool.`,
+        );
+      }
+      const described = describeNotificationHost(host);
+      const port = Number(host.portNo);
+      if (!Number.isInteger(port) || port < 1 || port > 65535) {
+        throw new Error(`Listening host ${p.id} has no usable portNo (got ${JSON.stringify(host.portNo)}); cannot bind what the recorder will not POST to.`);
+      }
+      // The silent failure #1 of push mode: the slot points at an address that
+      // is not this machine, so the device POSTs into the void and the wait
+      // times out with nothing to show. Detected BEFORE waiting.
+      const localIps = localAddresses();
+      const target = String(host.ipAddress ?? '');
+      const targetReachable = target === '' ? null : localIps.includes(target);
+      const events: Array<{ brief: AlarmBrief; pictures: number; picture_bytes: number; at: string }> = [];
+      const seen = new Set<string>();
+      let bytes = 0;
+      let timer: NodeJS.Timeout | undefined;
+      const finish = (): void => { if (timer) clearTimeout(timer); server.close(); };
+      const server = createServer((req, res) => {
+        // POST only: a GET here means something else is on the port.
+        if (req.method !== 'POST') { res.writeHead(405, { 'content-type': 'text/plain' }); res.end('method not allowed'); return; }
+        const chunks: Buffer[] = [];
+        req.on('data', (c: Buffer) => { chunks.push(c); });
+        req.on('end', () => {
+          const raw = Buffer.concat(chunks);
+          bytes += raw.length;
+          const { event, pictures } = parseAlarmBody(raw, String(req.headers['content-type'] ?? ''));
+          const brief = summarizeAlarm(event);
+          // Fingerprint for dedup: a retried upload would otherwise fill the
+          // list with one logical event N times.
+          const key = JSON.stringify([brief.eventType, brief.eventState, brief.dateTime, brief.channel, brief.uuid]);
+          if (!seen.has(key)) {
+            seen.add(key);
+            events.push({ brief, pictures: pictures.length, picture_bytes: pictures.reduce((a, b) => a + b.length, 0), at: new Date().toISOString() });
+          }
+          // 2xx or the device treats it as a failed upload and retries.
+          res.writeHead(200, { 'content-type': 'text/plain' });
+          res.end('ok');
+          if (events.length >= p.maxEvents) finish();
+        });
+      });
+      timer = setTimeout(() => { server.close(); }, p.budgetMs);
+      try {
+        await new Promise<void>((ok, fail) => {
+          server.once('error', fail);
+          // 0.0.0.0, never 127.0.0.1: the recorder's POST arrives from the LAN,
+          // and a loopback bind is the classic push-mode mistake.
+          server.listen(port, '0.0.0.0', ok);
+        });
+      } catch (e) {
+        if (timer) clearTimeout(timer);
+        if ((e as NodeJS.ErrnoException).code === 'EADDRINUSE') {
+          throw new Error(
+            `Port ${port} is already in use, so the receiver could not start. That is the port this recorder POSTs to (slot ${p.id}: ${described.target}). Stop whatever holds it — usually a running pnpm listen-events — or point the recorder elsewhere with hd_event_http_set.`,
+          );
+        }
+        throw e;
+      }
+      // Let the requests accepted just before the deadline drain.
+      await new Promise((ok) => setTimeout(ok, 250));
+      finish();
+      return {
+        listening: { id: p.id, port, target: described.target, state: described.state },
+        listened_ms: p.budgetMs,
+        local_addresses: localIps,
+        target_is_this_machine: targetReachable,
+        events_received: events.length,
+        bytes_received: bytes,
+        events,
+        ...(events.length === 0 ? {
+          finding: 'No POST arrived within the budget.',
+          next_steps: targetReachable === false ? [
+            `The recorder POSTs to ${target}, which is not an address of this machine (${localIps.join(', ')}). That is the silent failure of push mode: fix the slot with hd_event_http_set (LAN/VPN address, never 127.0.0.1) and retry.`,
+            'If the address is right, the device may still not reach it: host firewall on that port, different VLAN, no route.',
+            'No trigger may be linked: hd_event_trigger_set binds a trigger to the listening host, otherwise the device has nothing to send.',
+            'A longer budgetMs cannot fix a link that is down; it only helps when events ARE being sent.',
+          ] : [
+            'The link is up but nothing triggered: link a trigger with hd_event_trigger_set, or check hd_event_capabilities for what this unit reports.',
+            'The device may have had nothing to report in that window; retry with a longer budgetMs.',
+          ],
+        } : {}),
+        note: 'Bounded receiver: it closed when the budget expired or maxEvents arrived. It never rewrote the recorder config — pointing it somewhere is hd_event_http_set (a write).',
+        pictures_note: 'Alarm snapshots are counted, not returned as bytes. For the JPEG run pnpm listen-events --save-images.',
       };
     }
     // POST <ID>/test asks the device to send one notification to the host it is
