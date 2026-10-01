@@ -22,6 +22,7 @@ export const TOOL_DEFS = [
   { name: 'hd_knowledge_search', write: false },
   { name: 'hd_storage_mounts', write: false },
   { name: 'hd_record_tracks', write: false },
+  { name: 'hd_video_search', write: false },
   { name: 'hd_event_capabilities', write: false },
   { name: 'hd_event_stream', write: false },
   { name: 'hd_event_http_hosts', write: false },
@@ -146,6 +147,132 @@ export const knowledgeBody = z.object({
 // account. An empty list is a valid answer — it means every camera the
 // recorder can reach is already on a channel — not a failure.
 export const channelSearchBody = z.object({});
+
+// ISAPI has NO event history. Verified on the General manual: all 378
+// references to /ISAPI/Event are push (httpHosts) or streaming
+// (alertStream/subscribeEvent) — there is no `event/changes` and no
+// `Event/notification/alarm` log to query. So "what happened at 14:48?"
+// cannot be answered from the alarm record; it has to be answered from the
+// VIDEO of that window. That is what this tool does: it finds the recorded
+// segments in a time range (manual §A.2.71, XML_VideoPic_CMSearchDescription)
+// and returns their playbackURIs, so an agent can reconstruct an incident
+// even when the event itself was never stored.
+//
+// TIME HANDLING — measured, not assumed (V4.90.310, 2026-10-01).
+// The manual says the TimeType query picks UTC or local. On this firmware it
+// does not: naive "13:40" and zoned "13:40Z" return the SAME segments, and a
+// window carrying an offset ("07:40-06:00", the same instant as 13:40Z)
+// returns ZERO. Conclusion, from four probes against a known segment:
+//   - the recorder compares the clock digits in the string against UTC,
+//   - it ignores the TimeType parameter,
+//   - it ignores the offset in the timestamp.
+// So the offset is not merely mishandled, it is a silent 6-hour miss that
+// looks exactly like "this channel was not recording". We therefore do NOT
+// hand the caller's string to the device: we normalize everything to UTC
+// here, and we learn the recorder's offset from the device itself.
+const ISO_LOCAL = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$/;
+const ISO_ZONED = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?(Z|[+-]\d{2}:?\d{2})$/;
+// Both notations are accepted; which one it is decides how it is read.
+// Validating against ISO_ZONED alone would reject the naive form, which is
+// the form a human actually types when they say "a las 14:48".
+const ISO_ANY = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?(Z|[+-]\d{2}:?\d{2})?$/;
+
+/** Canonical UTC form the device actually understands: seconds and a Z. */
+function toUtcStamp(ms: number): string {
+  return `${new Date(ms).toISOString().slice(0, 19)}Z`;
+}
+
+/** What /System/time reports, in the only field we can trust arithmetic on.
+ *  `timeZone` is POSIX-style ("CST+6:00:00", where + means WEST) and
+ *  `windowsZone` is prose; `localTime` carries a real offset, so the offset is
+ *  derived from it instead of being parsed out of either string. */
+interface RecorderClock { localTime: string; timeZone?: string; offsetMinutes: number | null }
+
+async function readRecorderClock(cfg: DeviceConfig): Promise<RecorderClock> {
+  try {
+    const t = await isapiGet(cfg, '/System/time') as { localTime?: string; timeZone?: string };
+    const ms = t?.localTime ? Date.parse(t.localTime) : NaN;
+    if (!Number.isFinite(ms)) return { localTime: t?.localTime ?? '', timeZone: t?.timeZone, offsetMinutes: null };
+    // JS getTimezoneOffset is UTC-minus-local, the opposite sign of the ISO
+    // offset, so it is negated here once and never again.
+    return { localTime: t.localTime!, timeZone: t.timeZone, offsetMinutes: -new Date(ms).getTimezoneOffset() };
+  } catch {
+    // Operator accounts can be refused /System/time. Not fatal: we say so and
+    // fall back to reading naive input as UTC, flagged in the reply.
+    return { localTime: '', offsetMinutes: null };
+  }
+}
+
+export const videoSearchBody = z
+  .object({
+    // NVR track ids are channel*100+1 (measured: 16 tracks 101..1601, and
+    // record/tracks maps id -> PSIA /Streaming/channels/<same id>). The
+    // channel number is what humans and hd_channel_status use, so we take that
+    // and translate; trackId is the escape hatch for a standalone camera,
+    // whose track is whatever the device says it is.
+    channelId: z.coerce.number().int().min(1).max(512).optional(),
+    trackId: z.coerce.number().int().min(1).max(65535).optional(),
+    startTime: z.string().regex(ISO_ANY, 'startTime must be ISO 8601, e.g. 2026-10-01T14:40:00 (recorder local) or 2026-10-01T14:40:00Z (UTC)'),
+    endTime: z.string().regex(ISO_ANY, 'endTime must be ISO 8601, same format as startTime'),
+    // The manual's example uses 40. 20 keeps the reply small enough for an
+    // agent to read; paginate with offset + total_matches when there are more.
+    maxResults: z.number().int().min(1).max(100).default(20),
+    offset: z.number().int().min(0).default(0),
+    timeZone: z.enum(['auto', 'UTC', 'local']).default('auto'),
+  })
+  .superRefine((v, ctx) => {
+    if (v.channelId === undefined && v.trackId === undefined) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['channelId'], message: 'channelId is required (or trackId for a standalone camera).' });
+    }
+    const zoned = (s: string) => ISO_ZONED.test(s);
+    if (zoned(v.startTime) !== zoned(v.endTime)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['endTime'],
+        message: 'startTime and endTime must agree on the timezone: either both without a zone (recorder local) or both with Z/offset (UTC). Mixing them is ambiguous.',
+      });
+      return;
+    }
+    // Naive timestamps compare lexicographically and that is correct here:
+    // every component is zero-padded, so string order is chronological order.
+    const a = zoned(v.startTime) ? Date.parse(v.startTime) : v.startTime;
+    const b = zoned(v.endTime) ? Date.parse(v.endTime) : v.endTime;
+    if (b <= a) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['endTime'], message: 'endTime must be after startTime.' });
+    }
+  });
+
+/** NVR channel N lives on track N*100+1. Verified on the lab unit: channel 8
+ *  is track 801, and sending 8 gets `400 statusCode 6: Invalid track id`. */
+export function trackIdForChannel(channelId: number): number {
+  return channelId * 100 + 1;
+}
+
+/** The request the manual documents, byte for byte in structure. Note the
+ *  element is `searchResultPostion` (one P) — that is the schema's real name,
+ *  not a typo of ours, and a corrected `searchResultPosition` is ignored. */
+function videoSearchXml(trackId: number, startTime: string, endTime: string, maxResults: number, offset: number): string {
+  return [
+    '<?xml version="1.0" encoding="utf-8"?>',
+    '<CMSearchDescription>',
+    `  <searchID>${crypto.randomUUID()}</searchID>`,
+    '  <trackIDList>',
+    `    <trackID>${trackId}</trackID>`,
+    '  </trackIDList>',
+    '  <timeSpanList>',
+    '    <timeSpan>',
+    `      <startTime>${xmlEscape(startTime)}</startTime>`,
+    `      <endTime>${xmlEscape(endTime)}</endTime>`,
+    '    </timeSpan>',
+    '  </timeSpanList>',
+    `  <maxResults>${maxResults}</maxResults>`,
+    `  <searchResultPostion>${offset}</searchResultPostion>`,
+    '  <metadataList>',
+    '    <metadataDescriptor>//recordType.meta.std-cgi.com</metadataDescriptor>',
+    '  </metadataList>',
+    '</CMSearchDescription>',
+  ].join('\n');
+}
 
 // hd_channel_add binds a network camera to one of the recorder's channels.
 // This firmware wants XML for writes (a JSON body is answered with
@@ -759,6 +886,104 @@ async function runInner(name: string, args: Record<string, unknown>, cfg: Device
     case 'hd_record_tracks': {
       infoBody.parse(args);
       return isapiGet(cfg, '/ContentMgmt/record/tracks?format=json');
+    }
+    // Find the recorded video of a time window. This is the tool that answers
+    // "what happened at 14:48?" when ISAPI has no event log to consult: the
+    // device returns one playbackURI per recorded segment, RTSP, scoped to the
+    // requested track and span.
+    case 'hd_video_search': {
+      const p = videoSearchBody.parse(args);
+      const trackId = p.trackId ?? trackIdForChannel(p.channelId!);
+      // Everything leaves here as UTC seconds, because this firmware reads the
+      // clock digits and ignores both TimeType and the offset (measured: a
+      // window with -06:00 returns 0 where the same instant in Z returns 3).
+      // So the offset is applied HERE, where we know the truth, and the reply
+      // reports the arithmetic in case the operator meant their own wall clock
+      // rather than the recorder's.
+      let clock: RecorderClock | null = null;
+      const naive = !ISO_ZONED.test(p.startTime);
+      const asLocal = p.timeZone === 'local' || (p.timeZone === 'auto' && naive);
+      if (asLocal) clock = await readRecorderClock(cfg);
+      const offset = clock?.offsetMinutes ?? 0;
+      const read = (s: string) => {
+        if (ISO_ZONED.test(s)) return Date.parse(s);
+        // Naive: read as the wall clock, then shift by the recorder's offset.
+        // With no clock available the offset is 0 and the note below says so.
+        return Date.parse(`${s.length === 16 ? `${s}:00` : s}Z`) - offset * 60_000;
+      };
+      const startUtc = toUtcStamp(read(p.startTime));
+      const endUtc = toUtcStamp(read(p.endTime));
+      if (endUtc <= startUtc) {
+        throw new HcError('BAD_ARG', `The window is empty once converted to UTC (${startUtc} -> ${endUtc}).`);
+      }
+      const raw = await isapiPost(
+        cfg,
+        // TimeType=UTC is sent because it is the truthful value after the
+        // conversion, not because this firmware reads it.
+        '/ContentMgmt/search?TimeType=UTC',
+        videoSearchXml(trackId, startUtc, endUtc, p.maxResults, p.offset),
+      );
+      const root = asRecord(raw);
+      if (!root) throw new HcError('PARSE', 'The recorder answered /ContentMgmt/search with something that is not a CMSearchResult (an empty container).');
+      // responseStatus is the string 'true', not a boolean — same trap as
+      // `online` in channels/status, where a truthiness check would accept 'false'.
+      if (String(root.responseStatus) !== 'true') {
+        const strg = typeof root.responseStatusStrg === 'string' ? root.responseStatusStrg : 'no message';
+        const sub = typeof root.subCode === 'string' ? ` (subCode ${root.subCode})` : '';
+        throw new HcError('DEVICE', `The recorder refused the search: responseStatus ${String(root.responseStatus)} ${strg}${sub}.`);
+      }
+      const total = typeof root.numOfMatches === 'number' ? root.numOfMatches : 0;
+      // matchList is a CONTAINER holding repeated searchMatchItem children, so
+      // listOf(root,'matchList') would read the container, not the items.
+      const items = listOf(asRecord(root.matchList), 'searchMatchItem');
+      const segments = items.map((it) => {
+        const span = asRecord(it.timeSpan);
+        const media = asRecord(it.mediaSegmentDescriptor);
+        return {
+          track_id: it.trackID ?? trackId,
+          start_time: span?.startTime ?? null,
+          end_time: span?.endTime ?? null,
+          content_type: media?.contentType ?? null,
+          codec: media?.codecType ?? null,
+          playback_uri: typeof media?.playbackURI === 'string' ? media.playbackURI : null,
+        };
+      });
+      return {
+        ...(p.channelId === undefined ? {} : { channel_id: p.channelId }),
+        // Both ids are echoed: a caller that guessed channel 8 needs to see
+        // that the device actually answered for track 801.
+        track_id: trackId,
+        ...(p.trackId === undefined ? { track_id_source: `channel ${p.channelId} x 100 + 1` } : { track_id_source: 'given as trackId' }),
+        requested_window: { start: p.startTime, end: p.endTime },
+        searched_window_utc: { start: startUtc, end: endUtc },
+        // Echo the interpretation with the arithmetic behind it. A 6-hour miss
+        // is otherwise invisible: it just looks like "nothing was recorded".
+        time_interpreted_as: asLocal
+          ? `recorder local time${clock?.offsetMinutes === null || clock?.offsetMinutes === undefined ? ' (recorder offset unknown, read as UTC)' : ` (recorder clock is UTC${clock.offsetMinutes < 0 ? '-' : '+'}${String(Math.floor(Math.abs(clock.offsetMinutes) / 60)).padStart(2, '0')}:${String(Math.abs(clock.offsetMinutes) % 60).padStart(2, '0')})`}`
+          : 'UTC as written',
+        ...(clock?.localTime ? { recorder_clock_at_query: clock.localTime } : {}),
+        total_matches: total,
+        returned: segments.length,
+        has_more: p.offset + segments.length < total,
+        next_offset: p.offset + segments.length < total ? p.offset + segments.length : null,
+        segments,
+        // Zero matches is a finding, not a failure: say what to check instead
+        // of returning an empty list the agent has to interpret alone.
+        ...(total === 0
+          ? {
+              finding: 'No recorded segment covers that window.',
+              next_steps: [
+                'Compare searched_window_utc against recorder_clock_at_query: a window in the future is a timezone guess, not missing video.',
+                'hd_record_tracks: lists the valid track ids. NOTE it reports Enable="false", Size=1 and Duration=P0DT0H on this firmware even while video IS being recorded, so it does not prove absence.',
+                'hd_storage_mounts: confirm there is a mounted disk.',
+                'The window may simply be older than the retention period.',
+                'If the times came from a chat message, retry with timeZone:"UTC" (or the explicit offset) — the guess is reported in time_interpreted_as.',
+              ],
+            }
+          : {}),
+        playback_note: 'playback_uri is RTSP: VLC, ffmpeg, VSPlayer or go2rtc/MediaMTX open it. No browser does. To watch it in a browser, feed the URI as a go2rtc/MediaMTX source and open that WebRTC output (see docs/CONEXION-CLIENTES.md).',
+        no_event_log_note: 'ISAPI stores no event history (the /ISAPI/Event chapter is push and streaming only), so this video search is how an incident gets reconstructed: ask for the window, not the alarm.',
+      };
     }
     // ISAPI chapter 12, "Receive Alarm/Event in Arming Mode": the platform asks
     // the device for the alarm stream with a plain GET and the device answers

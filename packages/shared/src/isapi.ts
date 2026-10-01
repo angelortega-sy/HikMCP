@@ -169,7 +169,26 @@ export async function isapiRequest(
     // the candidates without picking one.
     throw new HcError('FORBIDDEN', `Device refused this operation (HTTP 403) on ${method} ${uri}. The credentials were accepted, otherwise this would have been a 401, so do not go looking at the password. The device did not say why: the account may be below Administrator, this firmware or its configuration may not expose this endpoint, or the feature may be disabled on this model. Check the account level first, then whether the capability exists at all. Know: ${describeError('isapi', '403')}`);
   }
-  if (!res.ok) throw new HcError(`HTTP_${res.status}`, `Device HTTP ${res.status} on ${method} ${uri}`);
+  if (!res.ok) {
+    // A 400/500 on a write carries the ONLY useful diagnostic in the body: ISAPI
+    // answers <ResponseStatus><statusCode>4</statusCode><statusString>Invalid
+    // XML Format</statusString></ResponseStatus>. Dropping it turned "your XML is
+    // wrong" into "Device HTTP 400", which sends the caller hunting for a
+    // permission that was never the problem.
+    let detail = '';
+    try {
+      const text = await res.text();
+      if (text.trim()) {
+        const parsed = parseIsapiBody(text, `${method} ${uri}`) as Record<string, unknown> | null;
+        const code = parsed?.statusCode ?? parsed?.subCode;
+        const str = parsed?.statusString ?? parsed?.statusDescription;
+        if (typeof code === 'string' || typeof code === 'number') detail = ` statusCode ${String(code)}`;
+        if (typeof str === 'string' && str.trim()) detail += `: ${str.trim()}`;
+        if (!detail) detail = `: ${text.trim().slice(0, 200)}`;
+      }
+    } catch { /* a body we cannot read is not a reason to hide the status */ }
+    throw new HcError(`HTTP_${res.status}`, `Device HTTP ${res.status} on ${method} ${uri}${detail}`);
+  }
   const text = await res.text();
   if (!text.trim()) return null;
   return parseIsapiBody(text, `${method} ${uri}`);

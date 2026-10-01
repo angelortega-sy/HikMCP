@@ -5,7 +5,7 @@ real de `docs/CONEXION-CLIENTES.md`; lo que no está verificado se dice como tal
 
 ## Sí puede
 
-- **Los 65 tools de los 3 servers.** 26 `hc_*` + 23 `hd_*` + 16 `hpp_*`, en la
+- **Los 66 tools de los 3 servers.** 26 `hc_*` + 24 `hd_*` + 16 `hpp_*`, en la
   cuenta gratuita. No hace falta plan de pago: son MCP locales por stdio.
 - **Consultar todo el parque en una llamada.** `hc_site_health` (gateway: versión,
   grabadores, cámaras en línea/caídas) + `hd_site_health` (ISAPI: disco real,
@@ -21,6 +21,11 @@ real de `docs/CONEXION-CLIENTES.md`; lo que no está verificado se dice como tal
   el NVR del laboratorio: devolvió el `deviceInfo` real por la nube.
 - **Ver una cámara en el navegador.** `hc_view_camera` sirve un player en
   `127.0.0.1` con token de un solo uso.
+- **Investigar qué pasó a una hora dada, aunque no exista registro del evento.**
+  `hd_video_search` busca en el video grabado por ventana temporal. Es la
+  respuesta a "¿qué pasó a las 14:48?", porque ISAPI no guarda historial de
+  eventos: si no hay push configurado, el video es la única evidencia que
+  queda.
 
 ## No puede
 
@@ -59,7 +64,7 @@ HIKDEVICE_READONLY=1
 HPP_READONLY=1
 ```
 
-Quedan 55 tools de solo lectura. Desaparecen las 13 de escritura (6 + 7 + 3
+Quedan 56 tools de solo lectura. Desaparecen las 13 de escritura (6 + 7 + 3
 puras) y `hpp_isapi_passthrough` queda con `GET` únicamente. El gate es
 enforcement en `runTool`, no una anotación: aunque el cliente intente llamar
 una tool desregistrada por nombre, se rechaza sin tocar la red.

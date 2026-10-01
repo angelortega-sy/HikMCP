@@ -9,8 +9,8 @@ cliente de red.
 | --- | --- | --- | --- | --- |
 | `servers/hikcentral-mcp` | HikCentral Professional (on-prem) | Artemis OpenAPI, HMAC | 26 `hc_*` (20 read + 6 write) | V3.1.0.0 |
 | `servers/hikpartnerpro-mcp` | Hik-Partner Pro (cloud) | OpenAPI V2.15.500, Bearer | 16 `hpp_*` (12 read + 4 write) | gateway real |
-| `servers/hikdevice-mcp` | ISAPI nativa del grabador | Digest MD5, HTTP puerto 80 | 23 `hd_*` (16 read + 7 write) | V4.90.310 |
-| `packages/shared` | — | — | — | 499 tests en total |
+| `servers/hikdevice-mcp` | ISAPI nativa del grabador | Digest MD5, HTTP puerto 80 | 24 `hd_*` (17 read + 7 write) | V4.90.310 |
+| `packages/shared` | — | — | — | 515 tests en total |
 
 ## Por qué tres servidores y no uno
 
@@ -300,7 +300,7 @@ Códigos de error: `servers/hikcentral-mcp/APENDICE-A.md`.
 packages/shared/            auth (HMAC, Digest), paging, audit, redacción, XML de ISAPI
 servers/hikcentral-mcp/     26 tools  · README + LIMITACIONES + APENDICE-A
 servers/hikpartnerpro-mcp/  16 tools  · alta de equipo, armado, webhook, ISAPI remoto
-servers/hikdevice-mcp/      23 tools  · canales, eventos push y SMART test/reboot
+servers/hikdevice-mcp/      24 tools  · canales, eventos push, video grabado y SMART test/reboot
 secrets/                    credenciales por equipo (git-ignored)
 doc/                        PDFs del fabricante + el OpenAPI de HikCentral
 docs/superpowers/           specs y planes de implementación

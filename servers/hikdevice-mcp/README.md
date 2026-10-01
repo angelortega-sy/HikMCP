@@ -1,8 +1,9 @@
 # hikdevice-mcp
 
 Servidor MCP para hablar con el **grabador** por su API nativa (ISAPI), no con
-la plataforma de gestión. 23 tools: inventario real por cámara, espacio en disco
-local, estado de cada canal, y eventos (push y poll). Verificado en vivo contra un
+la plataforma de gestión. 24 tools: inventario real por cámara, espacio en disco
+local, estado de cada canal, búsqueda de video grabado y eventos (push y poll).
+Verificado en vivo contra un
 `DS-7616NXI-K2/16P/VPro` con firmware `V4.90.310`.
 
 ## Antes que nada: qué credenciales pide esto
@@ -26,7 +27,7 @@ gestor esté vivo.
 
 ## Tools
 
-### Lectura (16)
+### Lectura (17)
 
 | Tool | Qué responde |
 | --- | --- |
@@ -35,7 +36,8 @@ gestor esté vivo.
 | `hd_system_info` | hora y estado del sistema (con fallback: `/System/SystemInfo` da 403 con admin) |
 | `hd_storage_checks` | discos: capacidad, libre, % usado, salud. **Los números del firmware vienen en MB.** |
 | `hd_storage_mounts` | dónde está montado el video |
-| `hd_record_tracks` | pistas de grabación |
+| `hd_record_tracks` | pistas de grabación. **No prueba que no haya video**: en el firmware medido los 16 tracks devuelven `Enable="false"`, `Size=1`, `Duration=P0DT0H` y aun así `hd_video_search` sí encuentra segmentos |
+| `hd_video_search` | **busca el video grabado** de un canal en una ventana horaria (`POST /ContentMgmt/search`) y devuelve un `playback_uri` RTSP por segmento. Es la vía para investigar un incidente cuando no hay registro del evento, porque ISAPI **no guarda historial de alarmas** (su capítulo `/ISAPI/Event` es solo push y streaming). Tres cosas medidas en vivo que la tool resuelve por ti: el track de un canal es `canal x 100 + 1` (canal 8 = **801**; mandar el id crudo responde `400 Invalid track id`), el firmware **ignora el offset y el `TimeType`** (compara los dígitos contra UTC), así que un timestamp con `-06:00` enviado tal cual es un fallo silencioso de 6 horas, y un `0 matches` trae `finding` + `next_steps` porque un 0 por desfase horario es indistinguible de un 0 por falta de grabación. La respuesta incluye `searched_window_utc`, `time_interpreted_as` y `recorder_clock_at_query` con la aritmética a la vista. `playback_uri` es RTSP: lo abren VLC, ffmpeg, VSPlayer o go2rtc/MediaMTX, **ningún navegador** |
 | `hd_input_channels` | inventario por cámara: IP, puerto de gestión, modelo, serial, firmware |
 | `hd_channel_status` | estado de cada canal ya traducido: `state` (`online`/`offline`/`unknown`), la causa (`detect`) y **qué revisar** (`advice`) |
 | `hd_channel_search` | cámaras IP de la LAN que el grabador ve y aún no están en un canal (para adoptarlas con `hd_channel_add`). Lista vacía = respuesta válida, no error. **Tarda 6,4–7,5 s**: es el equipo quien reexplora la LAN, así que con el timeout por defecto (10 s) roza el límite; si caduca, sube `HIKDEVICE_TIMEOUT_MS` |

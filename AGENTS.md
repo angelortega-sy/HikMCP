@@ -6,7 +6,7 @@ Monorepo pnpm: 3 servidores MCP independientes + `packages/shared/`.
 |---|---|---|---|
 | `servers/hikcentral-mcp/` | `hc_*` (26) | gateway Artemis OpenAPI (HMAC) | puertas/PTZ/alarmas de un sitio |
 | `servers/hikpartnerpro-mcp/` | `hpp_*` (16) | HPP OpenAPI cloud (Bearer) | cuenta partner cloud |
-| `servers/hikdevice-mcp/` | `hd_*` (23) | ISAPI nativa del equipo (Digest, puerto 80) | disco/firmware: puede formatear |
+| `servers/hikdevice-mcp/` | `hd_*` (24) | ISAPI nativa del equipo (Digest, puerto 80) | disco/firmware: puede formatear |
 
 No unificar: auth, red y blast-radius distintos (on-prem vs cloud vs device). Cada server se instala solo si el cliente tiene esa tecnología.
 
@@ -26,7 +26,7 @@ pnpm lint                       # solo check-no-secrets (bloquea .env/.pem/.key)
 pnpm check-versions             # VERSION == 5 manifests
 pnpm verify-registration        # spawn real + tools/list vs TOOL_DEFS (sin creds)
 pnpm typecheck
-pnpm test                       # 499 tests (shared 201 + hpp 56 + hc 117 + hd 125)
+pnpm test                       # 515 tests (shared 201 + hpp 56 + hc 117 + hd 141)
 pnpm selfcheck                  # 17 checks, sin secretos, exit 1 si hay errores
 pnpm add-device                 # ISAPI -> secrets/<alias>.env (600), nunca vía chat
 pnpm add-device --central | --hpp | --web | --list
@@ -76,6 +76,7 @@ Fuente completa: `servers/hikcentral-mcp/LIMITACIONES.md`, `docs/LIMITACIONES-HI
 - `hd_event_http_set` va como `PUT` del wrapper `<HttpHostNotificationList>` (namespace `isapi.org/ver20`): nodo pelado o JSON = 400. `hd_event_http_test` da 403 con operator Y con admin (firmware, verificado): la prueba e2e es una alarma real con `pnpm listen-events` corriendo. `hd_event_trigger_set` hace merge (`GET` del trigger + conserva + suma): el `PUT` pela todo el trigger, mandar solo lo nuevo borraría el linkage existente.
 - **Push e2e VERIFICADO en vivo 2026-10-01**: con VMD-8 + center-8 armados, el NVR (`192.168.10.164`) hizo POST a `192.168.10.11:8899` 43 veces (`eventType: VMD`, `eventState: active`, `channelID: 8`, `dynChannelID: 8`, `targetType: human`), y `eventPush` trae `VMD&&<serial>,<ts>,8,1.0` = el linkage center-8. El receptor debe escuchar en `0.0.0.0` (nunca 127.0.0.1) y el slot ISAPI apunta a la IP LAN del PC, no a `localhost`.
 - `hc_site_health` (gateway) + `hd_site_health` (ISAPI) son complementarias: gateway no ve disco, ISAPI no sabe IPs. Handoff gateway → IPs → hikdevice.
+- **`hd_video_search` (`POST /ISAPI/ContentMgmt/search`), medido en V4.90.310**: el track de un canal es `canal x 100 + 1` (canal 8 = **801**; el id crudo da `400 statusCode 6: Invalid track id`). El firmware **ignora el offset y el `TimeType`**: compara los dígitos contra UTC (naive+`local` = naive+`UTC` = con `Z`; el mismo instante con `-06:00` da 0 matches) → todo timestamp se normaliza a UTC en la tool, leyendo antes `/System/time` para el offset (`localTime` lo tiene; `timeZone` es POSIX y `windowsZone` es prosa, no sirven). `matchList` es un CONTENEDOR: los items están en `matchList.searchMatchItem`. `responseStatus` es el **string** `'true'`. `record/tracks` miente (`Enable=false`, `Size=1`) aunque haya video. `playbackURI` es RTSP (formato compacto `20170314T103201Z`), ningún navegador lo reproduce. **ISAPI no tiene historial de eventos**: el cap. 12 es solo push y streaming, por eso se investiga por ventana de video y no por la alarma.
 - Knowledge es búsqueda **léxica**, no semántica: dale el código/endpoint exacto. Descubrimiento: `cwd` → `import.meta.url`, exige `manifest.json`, override `HIKMCP_KNOWLEDGE_DIR`.
 
 ## Fuentes de verdad

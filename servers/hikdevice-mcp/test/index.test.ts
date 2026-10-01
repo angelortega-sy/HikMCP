@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { isapiDelete, isapiGet, isapiPost, isapiPut, isapiStream, HcError, type DeviceConfig } from '@hikmcp/shared';
-import { TOOL_DEFS, runTool, visibleTools } from '../src/tools.js';
+import { TOOL_DEFS, runTool, trackIdForChannel, visibleTools } from '../src/tools.js';
 
 vi.mock('@hikmcp/shared', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@hikmcp/shared')>();
@@ -127,15 +127,15 @@ describe('TOOL_DEFS gate', () => {
     }
   });
 
-  it('exposes exactly the 23 hd_* tools', () => {
-    expect(TOOL_DEFS.map((t) => t.name)).toHaveLength(23);
+  it('exposes exactly the 24 hd_* tools', () => {
+    expect(TOOL_DEFS.map((t) => t.name)).toHaveLength(24);
   });
 
   it('lists the same tool names an integrator would expect', () => {
     expect(TOOL_DEFS.map((t) => t.name)).toEqual([
       'hd_device_info', 'hd_system_info', 'hd_storage_checks',
       'hd_input_channels', 'hd_channel_status', 'hd_channel_search', 'hd_network_interfaces',
-      'hd_net_check', 'hd_knowledge_search', 'hd_storage_mounts', 'hd_record_tracks',
+      'hd_net_check', 'hd_knowledge_search', 'hd_storage_mounts', 'hd_record_tracks', 'hd_video_search',
       'hd_event_capabilities', 'hd_event_stream', 'hd_event_http_hosts', 'hd_event_http_test',
       'hd_site_health', 'hd_event_subscribe', 'hd_event_http_set', 'hd_event_trigger_set', 'hd_channel_add',
       'hd_channel_remove', 'hd_smart_test', 'hd_reboot',
@@ -162,14 +162,14 @@ describe('readonly enforcement', () => {
     expect(visibleTools({ ...cfg, readOnly: true })).toEqual([
       'hd_device_info', 'hd_system_info', 'hd_storage_checks',
       'hd_input_channels', 'hd_channel_status', 'hd_channel_search', 'hd_network_interfaces',
-      'hd_net_check', 'hd_knowledge_search', 'hd_storage_mounts', 'hd_record_tracks',
+      'hd_net_check', 'hd_knowledge_search', 'hd_storage_mounts', 'hd_record_tracks', 'hd_video_search',
       'hd_event_capabilities', 'hd_event_stream', 'hd_event_http_hosts', 'hd_event_http_test',
       'hd_site_health',
     ]);
   });
 
   it('shows every tool when not readonly', () => {
-    expect(visibleTools(cfg)).toHaveLength(23);
+    expect(visibleTools(cfg)).toHaveLength(24);
   });
 
   it('refuses to run hd_reboot in readonly mode even if called directly', async () => {
@@ -277,6 +277,223 @@ describe('record locations', () => {
     await runTool('hd_record_tracks', {}, cfg);
     const last = vi.mocked(isapiGet).mock.calls.at(-1) as unknown as [unknown, string, unknown?];
     expect(last[1]).toBe('/ContentMgmt/record/tracks?format=json');
+  });
+});
+
+// The shapes below are the manual's own example (§A.2.71) with the track id
+// corrected to what the recorder actually uses, including the two details that
+// break naive parsers: responseStatus is the STRING 'true', and
+// searchMatchItem lives inside a matchList CONTAINER.
+const SEARCH_OK = {
+  searchID: '{C77384AD-66A0-0001-E7C2-1151F04F90B0}',
+  responseStatus: 'true',
+  responseStatusStrg: 'OK',
+  numOfMatches: 2,
+  matchList: { searchMatchItem: [
+    {
+      sourceID: '{0000000000-0000-0000-0000-000000000000}',
+      trackID: 801,
+      timeSpan: { startTime: '2017-03-14T10:32:01Z', endTime: '2017-03-14T10:40:42Z' },
+      mediaSegmentDescriptor: {
+        contentType: 'video', codecType: 'H.264-BP',
+        playbackURI: 'rtsp://10.17.132.49/Streaming/tracks/801/?starttime=20170314T103201Z&endtime=20170314T104042Z&name=ch01&size=260358144',
+      },
+    },
+    {
+      sourceID: '{0000000000-0000-0000-0000-000000000001}',
+      trackID: 801,
+      timeSpan: { startTime: '2017-03-14T11:00:00Z', endTime: '2017-03-14T11:10:00Z' },
+      mediaSegmentDescriptor: {
+        contentType: 'video', codecType: 'H.264-BP',
+        playbackURI: 'rtsp://10.17.132.49/Streaming/tracks/801/?starttime=20170314T110000Z&endtime=20170314T111000Z&name=ch01&size=1',
+      },
+    },
+  ] },
+};
+
+// Live measurement on the lab NVR (V4.90.310, UTC-6): /System/time answers with
+// this shape. The offset comes from localTime, NOT from timeZone (POSIX style,
+// where + means WEST) nor from windowsZone (prose).
+const CLOCK_UTC_MINUS_6 = {
+  timeMode: 'platform', platformType: 'EZVIZ',
+  localTime: '2017-03-14T05:00:00-06:00',
+  timeZone: 'CST+6:00:00', windowsZone: 'Central Standard Time (Mexico)',
+};
+
+describe('trackIdForChannel', () => {
+  // Measured: <trackID>8</trackID> against a real NVR answers
+  // "400 statusCode 6: Invalid track id"; 801 returns real segments. An NVR
+  // track is <channel> x 100 + 1, which is NOT the channel id.
+  it('maps channel 8 to track 801, the way the recorder numbers its tracks', () => {
+    expect(trackIdForChannel(8)).toBe(801);
+    expect(trackIdForChannel(1)).toBe(101);
+    expect(trackIdForChannel(16)).toBe(1601);
+  });
+});
+
+describe('hd_video_search', () => {
+  // Zoned window: no clock read, no conversion, the literal stamps are sent.
+  const win = { channelId: 8, startTime: '2017-03-14T10:00:00Z', endTime: '2017-03-14T12:00:00Z' };
+  const lastPost = () => {
+    const calls = vi.mocked(isapiPost).mock.calls;
+    return calls[calls.length - 1] as unknown as [unknown, string, string];
+  };
+
+  it('POSTs the documented XML and reads both segments out of matchList', async () => {
+    vi.mocked(isapiPost).mockResolvedValue(SEARCH_OK);
+    const out = await runTool('hd_video_search', win, cfg) as Record<string, unknown>;
+    const [_, path, body] = lastPost();
+    expect(path).toBe('/ContentMgmt/search?TimeType=UTC');
+    // The schema's real element name has one P: "searchResultPostion".
+    expect(body).toContain('<searchResultPostion>0</searchResultPostion>');
+    // channelId 8 becomes track 801. Sending 8 raw is what the device rejects.
+    expect(body).toContain('<trackID>801</trackID>');
+    expect(body).toContain('<startTime>2017-03-14T10:00:00Z</startTime>');
+    expect(out.channel_id).toBe(8);
+    expect(out.track_id).toBe(801);
+    expect(out.track_id_source).toMatch(/8 x 100 \+ 1/);
+    expect(out.total_matches).toBe(2);
+    expect(out.returned).toBe(2);
+    expect(out.has_more).toBe(false);
+    const segs = out.segments as Array<Record<string, unknown>>;
+    expect(segs).toHaveLength(2);
+    expect(segs[0].playback_uri).toContain('rtsp://');
+    expect(segs[0].start_time).toBe('2017-03-14T10:32:01Z');
+    expect(segs[0].codec).toBe('H.264-BP');
+    expect(segs[0].track_id).toBe(801);
+  });
+
+  it('accepts an explicit trackId for a standalone camera, and says where it came from', async () => {
+    vi.mocked(isapiPost).mockResolvedValue(SEARCH_OK);
+    const out = await runTool('hd_video_search', { ...win, channelId: undefined, trackId: 101 }, cfg) as Record<string, unknown>;
+    expect(lastPost()[2]).toContain('<trackID>101</trackID>');
+    expect(out.track_id).toBe(101);
+    expect(out.track_id_source).toBe('given as trackId');
+    expect(out.channel_id).toBeUndefined();
+  });
+
+  it('requires at least one of channelId or trackId before any request', async () => {
+    await expect(runTool('hd_video_search', { startTime: win.startTime, endTime: win.endTime }, cfg))
+      .rejects.toThrow(/channelId is required/);
+    expect(isapiPost).not.toHaveBeenCalled();
+  });
+
+  it('a single match is not an array of one that gets dropped', async () => {
+    // xmlToObject collapses a single repeated tag to a bare object, not a list.
+    const one = { ...SEARCH_OK, numOfMatches: 1, matchList: { searchMatchItem: SEARCH_OK.matchList.searchMatchItem[0] } };
+    vi.mocked(isapiPost).mockResolvedValue(one);
+    const out = await runTool('hd_video_search', win, cfg) as Record<string, unknown>;
+    expect(out.returned).toBe(1);
+    expect((out.segments as unknown[])).toHaveLength(1);
+  });
+
+  it('converts a naive window from recorder local time to UTC using the device clock', async () => {
+    // The firmware IGNORES both TimeType and the offset (measured: a naive
+    // window and the same window with -06:00 return different results, and
+    // TimeType=local vs UTC return identical ones). So the conversion has to
+    // happen here or the search silently lands 6 hours off.
+    vi.mocked(isapiGet).mockResolvedValue(CLOCK_UTC_MINUS_6);
+    vi.mocked(isapiPost).mockResolvedValue(SEARCH_OK);
+    const out = await runTool('hd_video_search',
+      { channelId: 8, startTime: '2017-03-14T05:00:00', endTime: '2017-03-14T06:00:00' }, cfg) as Record<string, unknown>;
+    expect(lastGet()?.[1]).toBe('/System/time');
+    expect(lastPost()[2]).toContain('<startTime>2017-03-14T11:00:00Z</startTime>');
+    expect(lastPost()[2]).toContain('<endTime>2017-03-14T12:00:00Z</endTime>');
+    expect(out.searched_window_utc).toEqual({ start: '2017-03-14T11:00:00Z', end: '2017-03-14T12:00:00Z' });
+    expect(out.recorder_clock_at_query).toMatch(/-06:00/);
+    expect(String(out.time_interpreted_as)).toBe('recorder local time (recorder clock is UTC-06:00)');
+  });
+
+  it('normalises an offset timestamp to UTC too, instead of sending it raw', async () => {
+    // Same instant, written with an explicit offset. Sent verbatim this is the
+    // silent 6-hour miss: measured 0 matches for the one that should hit.
+    vi.mocked(isapiGet).mockResolvedValue(CLOCK_UTC_MINUS_6);
+    vi.mocked(isapiPost).mockResolvedValue(SEARCH_OK);
+    await runTool('hd_video_search',
+      { channelId: 8, startTime: '2017-03-14T05:00:00-06:00', endTime: '2017-03-14T06:00:00-06:00' }, cfg);
+    expect(lastPost()[2]).toContain('<startTime>2017-03-14T11:00:00Z</startTime>');
+    expect(lastPost()[2]).not.toContain('-06:00');
+  });
+
+  it('says the offset is unknown when the device refuses /System/time', async () => {
+    // Operator accounts get 403 here. Degrade honestly instead of guessing six
+    // hours in the wrong direction.
+    vi.mocked(isapiGet).mockRejectedValue(new HcError('FORBIDDEN', 'Device HTTP 403 on GET /System/time'));
+    vi.mocked(isapiPost).mockResolvedValue(SEARCH_OK);
+    const out = await runTool('hd_video_search',
+      { channelId: 8, startTime: '2017-03-14T05:00:00', endTime: '2017-03-14T06:00:00' }, cfg) as Record<string, unknown>;
+    expect(String(out.time_interpreted_as)).toMatch(/offset unknown/);
+    // Read as UTC, which is what the firmware would have done anyway.
+    expect(lastPost()[2]).toContain('<startTime>2017-03-14T05:00:00Z</startTime>');
+  });
+
+  it('does not read the clock for a window that is already zoned', async () => {
+    vi.mocked(isapiPost).mockResolvedValue(SEARCH_OK);
+    await runTool('hd_video_search', win, cfg);
+    expect(vi.mocked(isapiGet)).not.toHaveBeenCalled();
+  });
+
+  it('lets timeZone force the reading of a naive window', async () => {
+    vi.mocked(isapiGet).mockResolvedValue(CLOCK_UTC_MINUS_6);
+    vi.mocked(isapiPost).mockResolvedValue(SEARCH_OK);
+    await runTool('hd_video_search',
+      { channelId: 8, startTime: '2017-03-14T05:00:00', endTime: '2017-03-14T06:00:00', timeZone: 'UTC' }, cfg);
+    // timeZone UTC = take the digits at face value, and skip the clock read.
+    expect(vi.mocked(isapiGet)).not.toHaveBeenCalled();
+    expect(lastPost()[2]).toContain('<startTime>2017-03-14T05:00:00Z</startTime>');
+  });
+
+  it('rejects a window that collapses to nothing once converted', async () => {
+    vi.mocked(isapiGet).mockResolvedValue(CLOCK_UTC_MINUS_6);
+    await expect(runTool('hd_video_search',
+      { channelId: 8, startTime: '2017-03-14T06:00:00', endTime: '2017-03-14T05:00:00' }, cfg))
+      .rejects.toThrow(/after startTime/);
+    expect(isapiPost).not.toHaveBeenCalled();
+  });
+
+  it('rejects a non-ISO timestamp', async () => {
+    await expect(runTool('hd_video_search', { ...win, startTime: '14:00' }, cfg)).rejects.toThrow();
+    expect(isapiPost).not.toHaveBeenCalled();
+  });
+
+  it('zero matches is a finding with next steps, not an empty failure', async () => {
+    vi.mocked(isapiPost).mockResolvedValue({ responseStatus: 'true', responseStatusStrg: 'OK', numOfMatches: 0 });
+    const out = await runTool('hd_video_search', win, cfg) as Record<string, unknown>;
+    expect(out.total_matches).toBe(0);
+    expect(out.segments).toEqual([]);
+    expect(String(out.finding)).toMatch(/No recorded segment/);
+    const steps = (out.next_steps as unknown[]).map(String).join(' ');
+    expect(steps).toMatch(/hd_record_tracks/);
+    // Measured: record/tracks reports Enable=false/Size=1 for every track even
+    // when video exists, so the hint must not treat it as proof of absence.
+    expect(steps).toMatch(/Enable="false"/);
+  });
+
+  it('honours offset for pagination and reports the next one', async () => {
+    // 5 matches exist but this page only returns 2: has_more must be true and
+    // next_offset must point past what was actually returned, not past maxResults.
+    vi.mocked(isapiPost).mockResolvedValue({ ...SEARCH_OK, numOfMatches: 5 });
+    const out = await runTool('hd_video_search', { ...win, offset: 2 }, cfg) as Record<string, unknown>;
+    expect(lastPost()[2]).toContain('<searchResultPostion>2</searchResultPostion>');
+    expect(out.total_matches).toBe(5);
+    expect(out.returned).toBe(2);
+    expect(out.has_more).toBe(true);
+    expect(out.next_offset).toBe(4);
+    // Last page: 2 returned of 5 with offset 4 would be 1 left, so no more.
+    const done = await runTool('hd_video_search', { ...win, offset: 4 }, cfg) as Record<string, unknown>;
+    expect(done.has_more).toBe(false);
+    expect(done.next_offset).toBeNull();
+  });
+
+  it('raises a device error when responseStatus is the string false', async () => {
+    // The trap: `if (root.responseStatus)` is truthy for 'false'.
+    vi.mocked(isapiPost).mockResolvedValue({ responseStatus: 'false', responseStatusStrg: 'Invalid search condition', subCode: '4' });
+    await expect(runTool('hd_video_search', win, cfg)).rejects.toThrow(/Invalid search condition/);
+  });
+
+  it('needs no confirmation: it is a read', async () => {
+    vi.mocked(isapiPost).mockResolvedValue(SEARCH_OK);
+    await expect(runTool('hd_video_search', win, cfg)).resolves.toBeTruthy();
   });
 });
 
