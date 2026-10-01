@@ -1,8 +1,8 @@
 # hikdevice-mcp
 
 Servidor MCP para hablar con el **grabador** por su API nativa (ISAPI), no con
-la plataforma de gestión. 15 tools: inventario real por cámara, espacio en disco
-local, estado de cada canal, y eventos. Verificado en vivo contra un
+la plataforma de gestión. 19 tools: inventario real por cámara, espacio en disco
+local, estado de cada canal, y eventos (push y poll). Verificado en vivo contra un
 `DS-7616NXI-K2/16P/VPro` con firmware `V4.90.310`.
 
 ## Antes que nada: qué credenciales pide esto
@@ -10,7 +10,7 @@ local, estado de cada canal, y eventos. Verificado en vivo contra un
 `HIKDEVICE_USER` / `HIKDEVICE_PASS` son **cuenta admin del grabador**, no de
 HikCentral. No son equivalentes y no se pueden intercambiar. Quien conecte este
 server entrega **control total del equipo**: puede leer el video, ver las
-cámaras que tienen, y reiniciar el NVR. `HIKDEVICE_READONLY=1` desregistra las 3
+cámaras que tienen, y reiniciar el NVR. `HIKDEVICE_READONLY=1` desregistra las 4
 tools de escritura, pero el resto de la cuenta admin sigue dando mucho poder.
 
 No lo pongas en un cliente MCP compartido o accesible desde internet.
@@ -26,7 +26,7 @@ gestor esté vivo.
 
 ## Tools
 
-### Lectura (13)
+### Lectura (15)
 
 | Tool | Qué responde |
 | --- | --- |
@@ -43,8 +43,10 @@ gestor esté vivo.
 | `hd_knowledge_search` | **sin equipo ni credenciales.** Búsqueda léxica offline en el corpus de manuales ISAPI local (`.knowledge/raw`): códigos de error, endpoints, enums. Si no hay corpus, dice cómo generarlo |
 | `hd_event_capabilities` | qué tipos de evento soporta el equipo (el del laboratorio reporta 53) |
 | `hd_event_stream` | ventana de eventos en vivo (Arming Mode). `truncated: true` es el resultado **normal** |
+| `hd_event_http_hosts` | listening servers configurados para eventos push (Listening Mode). Traduce cada slot a `state` (`configured`/`empty`) + `target` + `advice` |
+| `hd_event_http_test` | `POST /Event/notification/httpHosts/<ID>/test`: comprueba que el equipo alcanza el listening server ya configurado |
 
-### Escritura (3) — doble gate
+### Escritura (4) — doble gate
 
 Exigen `confirmed: true` y soportan `dry_run` (que por defecto **no envía nada**).
 `HIKDEVICE_READONLY=1` las desregistra y `runTool` las rechaza igual.
@@ -52,8 +54,33 @@ Exigen `confirmed: true` y soportan `dry_run` (que por defecto **no envía nada*
 | Tool | Efecto |
 | --- | --- |
 | `hd_event_subscribe` | activa tipos de evento en el equipo |
+| `hd_event_http_set` | configura el listening server al que el equipo sube los eventos (Listening Mode) |
 | `hd_smart_test` | lanza un SMART test en un disco. **Puede afectar al disco.** |
 | `hd_reboot` | reinicia el grabador |
+
+## Eventos: poll o push
+
+Hay dos modos (cap. 12 de la guía ISAPI) y **no son intercambiables**:
+
+- **Arming Mode** (`hd_event_stream`): el MCP pide el stream al equipo. Es un
+  *poll*: funciona en LAN y no expone nada.
+- **Listening Mode** (`hd_event_http_set`): el equipo sube los eventos solos a un
+  HTTP host. Aquí **la dirección se invierte**: el que hace el POST es el
+  grabador, así que el receptor tiene que ser alcanzable *desde el NVR* — una IP
+  de LAN o VPN, **nunca `127.0.0.1`**.
+
+Para escuchar esos POSTs hay un receptor incluido:
+
+```sh
+pnpm listen-events            # 0.0.0.0:8899, imprime las IPs que puedes darle al equipo
+pnpm listen-events --save-images
+```
+
+Es un **script y no una tool** a propósito: el server MCP no abre puertos de
+larga vida. El receptor imprime en JSON lo que llega (XML, JSON o
+`multipart/form-data` con imagen adjunta) y responde 200 a cada evento. Luego
+configura el equipo con `hd_event_http_set` (`confirmed: true`, primero con
+`dry_run`) y comprueba la cadena con `hd_event_http_test`.
 
 ## Configuración
 

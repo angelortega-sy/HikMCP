@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { isapiGet, isapiPut, isapiStream, HcError, type DeviceConfig } from '@hikmcp/shared';
+import { isapiGet, isapiPost, isapiPut, isapiStream, HcError, type DeviceConfig } from '@hikmcp/shared';
 import { TOOL_DEFS, runTool, visibleTools } from '../src/tools.js';
 
 vi.mock('@hikmcp/shared', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@hikmcp/shared')>();
-  return { ...actual, isapiGet: vi.fn(), isapiPut: vi.fn(), isapiStream: vi.fn() };
+  return { ...actual, isapiGet: vi.fn(), isapiPost: vi.fn(), isapiPut: vi.fn(), isapiStream: vi.fn() };
 });
 
 const cfg: DeviceConfig = { host: '1.2.3.4', user: 'u', pass: 'p' };
@@ -17,6 +17,7 @@ const lastGet = () => {
 
 afterEach(() => {
   vi.mocked(isapiGet).mockReset();
+  vi.mocked(isapiPost).mockReset();
   vi.mocked(isapiPut).mockReset();
   vi.mocked(isapiStream).mockReset();
 });
@@ -118,8 +119,8 @@ describe('TOOL_DEFS gate', () => {
     }
   });
 
-  it('exposes exactly the 16 hd_* tools', () => {
-    expect(TOOL_DEFS.map((t) => t.name)).toHaveLength(16);
+  it('exposes exactly the 19 hd_* tools', () => {
+    expect(TOOL_DEFS.map((t) => t.name)).toHaveLength(19);
   });
 
   it('lists the same tool names an integrator would expect', () => {
@@ -127,8 +128,8 @@ describe('TOOL_DEFS gate', () => {
       'hd_device_info', 'hd_system_info', 'hd_storage_checks',
       'hd_input_channels', 'hd_channel_status', 'hd_network_interfaces',
       'hd_net_check', 'hd_knowledge_search', 'hd_storage_mounts', 'hd_record_tracks',
-      'hd_event_capabilities', 'hd_event_stream', 'hd_site_health',
-      'hd_event_subscribe', 'hd_smart_test', 'hd_reboot',
+      'hd_event_capabilities', 'hd_event_stream', 'hd_event_http_hosts', 'hd_event_http_test',
+      'hd_site_health', 'hd_event_subscribe', 'hd_event_http_set', 'hd_smart_test', 'hd_reboot',
     ]);
   });
 
@@ -143,7 +144,7 @@ describe('TOOL_DEFS gate', () => {
         expect(t.write, `${t.name} looks destructive but is not marked write`).toBe(true);
       }
     }
-    expect(TOOL_DEFS.filter((t) => t.write).map((t) => t.name)).toEqual(['hd_event_subscribe', 'hd_smart_test', 'hd_reboot']);
+    expect(TOOL_DEFS.filter((t) => t.write).map((t) => t.name)).toEqual(['hd_event_subscribe', 'hd_event_http_set', 'hd_smart_test', 'hd_reboot']);
   });
 });
 
@@ -153,12 +154,13 @@ describe('readonly enforcement', () => {
       'hd_device_info', 'hd_system_info', 'hd_storage_checks',
       'hd_input_channels', 'hd_channel_status', 'hd_network_interfaces',
       'hd_net_check', 'hd_knowledge_search', 'hd_storage_mounts', 'hd_record_tracks',
-      'hd_event_capabilities', 'hd_event_stream', 'hd_site_health',
+      'hd_event_capabilities', 'hd_event_stream', 'hd_event_http_hosts', 'hd_event_http_test',
+      'hd_site_health',
     ]);
   });
 
   it('shows every tool when not readonly', () => {
-    expect(visibleTools(cfg)).toHaveLength(16);
+    expect(visibleTools(cfg)).toHaveLength(19);
   });
 
   it('refuses to run hd_reboot in readonly mode even if called directly', async () => {
@@ -523,6 +525,91 @@ type Health = {
 };
 
 const codes = (h: Health) => h.findings.map((f) => f.code);
+
+describe('hd_event_http_*: Listening Mode, the push counterpart of Arming Mode', () => {
+  // Shape measured live on 2026-10-01 (DS-7616NXI-K2/16P/VPro, V4.90.310): the
+  // device answers this endpoint with a single collapsed child, no list wrapper.
+  const emptySlot = {
+    HttpHostNotification: { id: 1, url: '', protocolType: 'HTTP', parameterFormatType: 'XML', addressingFormatType: 'hostname', hostName: '', portNo: 80, httpAuthenticationMethod: 'none' },
+  };
+
+  it('calls an empty slot empty instead of leaving the reader with url:""', async () => {
+    vi.mocked(isapiGet).mockResolvedValue(emptySlot);
+    const out = (await runTool('hd_event_http_hosts', {}, cfg)) as { hosts: Record<string, unknown>[]; configured: number };
+    expect(out.hosts[0].state).toBe('empty');
+    expect(out.hosts[0].target).toBe(null);
+    expect(String(out.hosts[0].advice)).toMatch(/listen-events/);
+    expect(out.configured).toBe(0);
+    // The raw field survives next to the translation, per the repo rule.
+    expect(out.hosts[0].portNo).toBe(80);
+  });
+
+  it('marks a configured host and reports where the device will push', async () => {
+    vi.mocked(isapiGet).mockResolvedValue({
+      HttpHostNotification: [{ id: 1, url: 'http://10.0.0.5:8899/', ipAddress: '10.0.0.5', addressingFormatType: 'ipaddress', portNo: 8899 }],
+    });
+    const out = (await runTool('hd_event_http_hosts', {}, cfg)) as { hosts: Record<string, unknown>[]; configured: number };
+    expect(out.hosts).toHaveLength(1);
+    expect(out.hosts[0].state).toBe('configured');
+    expect(out.hosts[0].target).toBe('http://10.0.0.5:8899/');
+    expect(out.configured).toBe(1);
+  });
+
+  it('refuses to configure a host without explicit approval and sends nothing', async () => {
+    await expect(runTool('hd_event_http_set', { ipAddress: '10.0.0.5' }, cfg)).rejects.toThrow(/Refused/);
+    expect(isapiPut).not.toHaveBeenCalled();
+  });
+
+  it('is dry_run by default, printing the exact body the device would receive', async () => {
+    const out = (await runTool('hd_event_http_set', { ipAddress: '10.0.0.5', confirmed: true }, cfg)) as {
+      dry_run: boolean;
+      body: { HttpHostNotification: Record<string, unknown> };
+    };
+    expect(out.dry_run).toBe(true);
+    expect(out.body.HttpHostNotification.ipAddress).toBe('10.0.0.5');
+    expect(out.body.HttpHostNotification.addressingFormatType).toBe('ipaddress');
+    expect(out.body.HttpHostNotification.portNo).toBe(8899);
+    expect(out.body.HttpHostNotification.httpAuthenticationMethod).toBe('none');
+    expect(isapiPut).not.toHaveBeenCalled();
+  });
+
+  it('PUTs the host to the same path the device reported, once approved', async () => {
+    vi.mocked(isapiPut).mockResolvedValue({ statusCode: 1 });
+    await runTool('hd_event_http_set', { ipAddress: '10.0.0.5', confirmed: true, dry_run: false }, cfg);
+    const [callCfg, path, body] = vi.mocked(isapiPut).mock.calls.at(-1)!;
+    // runTool normalizes a bare DeviceConfig into a named profile, so compare
+    // the connection fields, not object identity.
+    expect(callCfg).toMatchObject({ host: '1.2.3.4', user: 'u' });
+    expect(path).toBe('/Event/notification/httpHosts');
+    expect((body as { HttpHostNotification: Record<string, unknown> }).HttpHostNotification).toMatchObject({ ipAddress: '10.0.0.5', eventMode: 'all' });
+  });
+
+  it('needs exactly one kind of address, and eventTypes when eventMode is list', async () => {
+    await expect(runTool('hd_event_http_set', { ipAddress: '10.0.0.5', host: 'nvr', confirmed: true }, cfg)).rejects.toThrow();
+    await expect(runTool('hd_event_http_set', { confirmed: true }, cfg)).rejects.toThrow();
+    await expect(runTool('hd_event_http_set', { ipAddress: '10.0.0.5', eventMode: 'list', confirmed: true }, cfg)).rejects.toThrow(/eventTypes/);
+  });
+
+  it('tests the chain against the host already stored on the device', async () => {
+    vi.mocked(isapiGet).mockResolvedValue({ HttpHostNotification: { id: 1, url: 'http://10.0.0.5:8899/', ipAddress: '10.0.0.5', portNo: 8899 } });
+    vi.mocked(isapiPost).mockResolvedValue({ errorDescription: 'success' });
+    const out = (await runTool('hd_event_http_test', { id: 1 }, cfg)) as { target: string };
+    expect(out.target).toBe('http://10.0.0.5:8899/');
+    expect(vi.mocked(isapiPost).mock.calls.at(-1)![1]).toBe('/Event/notification/httpHosts/1/test');
+  });
+
+  it('says there is nothing to test when that id is not configured', async () => {
+    vi.mocked(isapiGet).mockResolvedValue(emptySlot);
+    await expect(runTool('hd_event_http_test', { id: 7 }, cfg)).rejects.toThrow(/No listening host with id 7/);
+    expect(isapiPost).not.toHaveBeenCalled();
+  });
+
+  it('explains a 403 as a unit limitation, not a wrong password', async () => {
+    vi.mocked(isapiGet).mockResolvedValue({ HttpHostNotification: { id: 1, url: 'http://10.0.0.5:8899/' } });
+    vi.mocked(isapiPost).mockRejectedValue(new HcError('FORBIDDEN', 'Device refused this operation (HTTP 403)'));
+    await expect(runTool('hd_event_http_test', { id: 1 }, cfg)).rejects.toThrow(/V4\.90\.310[\s\S]*Arming Mode|Arming Mode/);
+  });
+});
 
 describe('hd_site_health: the composed answer', () => {
   it('reads the four endpoints it needs and nothing else', async () => {

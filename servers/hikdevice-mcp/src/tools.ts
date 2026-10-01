@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { auditLog, HcError, isapiGet, isapiPut, isapiStream, resolveDeviceProfile, searchManuals, tcpProbe, type DeviceConfig, type DeviceProfile, type DeviceProfileLoader } from '@hikmcp/shared';
+import { auditLog, HcError, isapiGet, isapiPost, isapiPut, isapiStream, resolveDeviceProfile, searchManuals, tcpProbe, type DeviceConfig, type DeviceProfile, type DeviceProfileLoader } from '@hikmcp/shared';
 
 // ISAPI (Hikvision's native REST API on the device itself) is a different API
 // from the HikCentral artemis gateway, and it is deliberately a different MCP
@@ -23,8 +23,11 @@ export const TOOL_DEFS = [
   { name: 'hd_record_tracks', write: false },
   { name: 'hd_event_capabilities', write: false },
   { name: 'hd_event_stream', write: false },
+  { name: 'hd_event_http_hosts', write: false },
+  { name: 'hd_event_http_test', write: false },
   { name: 'hd_site_health', write: false },
   { name: 'hd_event_subscribe', write: true },
+  { name: 'hd_event_http_set', write: true },
   { name: 'hd_smart_test', write: true },
   { name: 'hd_reboot', write: true },
 ] as const;
@@ -61,6 +64,53 @@ export const eventSubscribeBody = z.object({
   confirmed: z.boolean(),
   dry_run: z.boolean().default(true),
 });
+
+// ISAPI chapter 12 "Listening Mode": the push counterpart of the Arming Mode
+// poll. The device uploads each alarm to an HTTP server configured on itself,
+// so unlike Arming Mode the DEVICE must be able to reach us: the address below
+// has to be a LAN/VPN address of the machine running the receiver (`pnpm
+// listen-events`), never 127.0.0.1.
+//
+// Measured on the lab NVR (DS-7616NXI-K2/16P/VPro, V4.90.310, 2026-10-01):
+// GET /Event/notification/httpHosts answers 200 even for a Guest account,
+// but GET .../httpHosts/capabilities answers 403, so the capability XML is not
+// machine-readable on that firmware and nothing here invents its limits.
+//
+// No userName/password on purpose: the receiver runs on a trusted LAN and a
+// password typed into the chat is a password leaked to the model provider and
+// to the session log.
+export const httpHostsBody = z.object({
+  id: z.coerce.number().int().min(1).max(16).optional(),
+});
+
+export const httpHostTestBody = z.object({
+  id: z.coerce.number().int().min(1).max(16).default(1),
+});
+
+export const httpHostSetBody = z
+  .object({
+    ipAddress: z.string().min(1).max(64).optional(),
+    host: z.string().min(1).max(64).optional(),
+    port: z.number().int().min(1).max(65535).default(8899),
+    url: z.string().min(1).max(64).default('/'),
+    protocolType: z.enum(['HTTP', 'HTTPS', 'EHome']).default('HTTP'),
+    parameterFormatType: z.enum(['XML', 'JSON']).default('XML'),
+    uploadImagesDataType: z.enum(['URL', 'binary']).optional(),
+    eventMode: z.enum(['all', 'list']).default('all'),
+    eventTypes: z.array(z.string().min(1)).max(64).optional(),
+    channels: z.string().max(64).optional(),
+    id: z.number().int().min(1).max(16).default(1),
+    confirmed: z.boolean().default(false),
+    dry_run: z.boolean().default(true),
+  })
+  .refine((v) => Boolean(v.ipAddress) !== Boolean(v.host), {
+    message:
+      'Give exactly one of ipAddress (the IPv4 the device should POST to) or host (a hostname): the device has to be told which kind of address it is.',
+  })
+  .refine((v) => v.eventMode !== 'list' || Boolean(v.eventTypes?.length), {
+    message: 'eventMode:"list" needs eventTypes; get valid names from hd_event_capabilities.',
+    path: ['eventTypes'],
+  });
 
 // ISAPI chapter 11: /ContentMgmt/Storage/hdd/<ID>/SMARTTest/{start,status}.
 // Starting a self-test spins a disk up hard, so it is a write with the same
@@ -134,6 +184,24 @@ function listOf(source: unknown, key: string): Record<string, unknown>[] {
   if (Array.isArray(value)) return value.map(asRecord).filter((x): x is Record<string, unknown> => x !== null);
   const one = asRecord(value);
   return one ? [one] : [];
+}
+
+/** One vocabulary for a listening host, shared so an agent never sees a bare
+ *  `{ url: "", portNo: 80 }` and has to guess whether alarm push is configured.
+ *  `empty` is not an error: a fresh recorder ships with one blank slot. */
+function describeNotificationHost(raw: Record<string, unknown>): Record<string, unknown> {
+  const url = typeof raw.url === 'string' ? raw.url : '';
+  const ip = typeof raw.ipAddress === 'string' ? raw.ipAddress : '';
+  const name = typeof raw.hostName === 'string' ? raw.hostName : '';
+  const target = url || ip || name;
+  return {
+    ...raw,
+    state: target ? 'configured' : 'empty',
+    target: target || null,
+    advice: target
+      ? `The device POSTs each alarm to ${url || `${ip || name}:${String(raw.portNo ?? '?')}`}; that machine must be reachable from the device.`
+      : 'This slot is empty, so the device pushes nothing. Start the receiver (pnpm listen-events) on a machine the device can reach, then configure this host with hd_event_http_set (dry_run:true first). Arming Mode (hd_event_stream) needs none of this.',
+  };
 }
 
 /** capacity/freeSpace arrive in MB. Keep them as reported but also expose the
@@ -432,6 +500,57 @@ async function runInner(name: string, args: Record<string, unknown>, cfg: Device
         hint: 'Arming Mode is a poll: this tool reads a short window. For continuous monitoring run it on an interval.',
       };
     }
+    // Listening Mode configuration (chapter 12.2): read-only view. Cheap, and
+    // the only way to know whether the site relies on push instead of polling.
+    case 'hd_event_http_hosts': {
+      const p = httpHostsBody.parse(args);
+      const raw = await isapiGet(cfg, '/Event/notification/httpHosts');
+      const hosts = listOf(raw, 'HttpHostNotification').map(describeNotificationHost);
+      const selected = p.id === undefined ? hosts : hosts.filter((h) => Number(h.id) === p.id);
+      return {
+        hosts: selected,
+        total: hosts.length,
+        configured: hosts.filter((h) => h.state === 'configured').length,
+        hint: 'Listening Mode is push, so the device POSTs each alarm to `target`; that machine must be reachable from the device (a LAN/VPN address, never 127.0.0.1). Arming Mode (hd_event_stream) works without any of this.',
+        note: 'Measured on a DS-7616NXI-K2/16P/VPro V4.90.310 (2026-10-01): GET httpHosts answers 200 with any account, but GET httpHosts/capabilities answers 403, so the machine-readable limits are unavailable on that firmware.',
+      };
+    }
+    // POST <ID>/test asks the device to send one notification to the host it is
+    // already configured with. It changes no device state, and it is the only
+    // way to prove the whole chain (config -> device -> network -> receiver)
+    // instead of assuming it works because the PUT returned 200.
+    case 'hd_event_http_test': {
+      const p = httpHostTestBody.parse(args);
+      const path = `/Event/notification/httpHosts/${p.id}/test`;
+      const current = await isapiGet(cfg, '/Event/notification/httpHosts');
+      const host = listOf(current, 'HttpHostNotification').find((h) => Number(h.id) === p.id);
+      if (!host) {
+        throw new Error(
+          `No listening host with id ${p.id} on this device, so there is nothing to test. Configure one first with hd_event_http_set (dry_run:true prints the exact body) and start the receiver with pnpm listen-events.`,
+        );
+      }
+      try {
+        const result = await isapiPost(cfg, path, host);
+        return {
+          id: p.id,
+          target: describeNotificationHost(host).target,
+          result,
+          hint: 'The device was asked to send one test notification. If nothing shows up in the receiver, the device could not reach it: check the address (LAN, not 127.0.0.1), the host firewall, and that both are on the same network.',
+        };
+      } catch (e) {
+        // Same measured-shape wording as hd_event_subscribe: a 403 on this
+        // firmware's /Event/notification writes is a unit limitation, not a
+        // credentials problem, and saying "permission denied" sends the reader
+        // after the wrong thing.
+        if (e instanceof HcError && e.code === 'FORBIDDEN') {
+          throw new HcError(
+            'FORBIDDEN',
+            `This recorder refused the listening-host test (HTTP 403) on ${path}. Measured on a DS-7616NXI-K2/16P/VPro, V4.90.310 (2026-10-01): several /Event/notification writes are refused here even to an Administrator account, so suspect the unit before the password. Reading the config still works (hd_event_http_hosts), and Arming Mode is unaffected (hd_event_stream + hd_event_capabilities).`,
+          );
+        }
+        throw e;
+      }
+    }
     // The composed answer to "is this site OK?". Every endpoint above answers one
     // narrow question; an integrator (or an agent) otherwise has to call four of
     // them and correlate by hand, which is exactly the part that goes wrong.
@@ -629,6 +748,65 @@ async function runInner(name: string, args: Record<string, unknown>, cfg: Device
         events: p.includeEvents ? { windowMs: p.eventBudgetMs, types: eventTypes } : null,
         hint: 'Read-only. Every finding names the tool that drills into it. Alarms are opt-in (includeEvents) because Arming Mode is a poll.',
       };
+    }
+    // Chapter 12.2 step 2: point the device at an HTTP server we run. This
+    // REPLACES the whole list of listening hosts (that is what PUT means here),
+    // which is the documented flow and keeps the result predictable, but it
+    // also means a site that already pushes alarms somewhere gets that config
+    // replaced: hence the double gate and dry_run by default.
+    case 'hd_event_http_set': {
+      const p = httpHostSetBody.parse(args);
+      const path = '/Event/notification/httpHosts';
+      const host: Record<string, unknown> = {
+        id: p.id,
+        url: p.url,
+        protocolType: p.protocolType,
+        parameterFormatType: p.parameterFormatType,
+        addressingFormatType: p.ipAddress ? 'ipaddress' : 'hostname',
+        ...(p.ipAddress ? { ipAddress: p.ipAddress } : { hostName: p.host }),
+        portNo: p.port,
+        // No password is accepted here (see httpHostSetBody): the receiver is
+        // meant to run on a trusted LAN without auth.
+        httpAuthenticationMethod: 'none',
+        eventMode: p.eventMode,
+        ...(p.eventTypes?.length && p.eventMode === 'list'
+          ? { EventList: { Event: p.eventTypes.map((type) => ({ type })) } }
+          : {}),
+        ...(p.channels ? { channels: p.channels } : {}),
+        ...(p.uploadImagesDataType ? { uploadImagesDataType: p.uploadImagesDataType } : {}),
+      };
+      // Key shape copied from a live GET (2026-10-01): this firmware answers
+      // {"HttpHostNotification":{...}} and collapses the list wrapper when there
+      // is a single entry, so the write mirrors what was actually observed
+      // instead of the XML-only shape the guide documents.
+      const body = { HttpHostNotification: host };
+      const address = `${p.ipAddress ?? p.host}:${p.port}${p.url}`;
+      if (!p.confirmed) {
+        throw new Error(
+          'Refused: retry with confirmed:true after explicit user approval. This replaces the recorder\'s whole list of listening hosts, so any alarm push the site already relies on would be replaced by this one.',
+        );
+      }
+      if (p.dry_run) {
+        return {
+          dry_run: true,
+          path,
+          method: 'PUT',
+          body,
+          address,
+          note: 'Nothing was sent. The recorder will POST each alarm to address; that machine must be reachable from the device (LAN/VPN, never 127.0.0.1). Verify afterwards with hd_event_http_hosts and then hd_event_http_test while pnpm listen-events is running.',
+        };
+      }
+      try {
+        return await isapiPut(cfg, path, body);
+      } catch (e) {
+        if (e instanceof HcError && e.code === 'FORBIDDEN') {
+          throw new HcError(
+            'FORBIDDEN',
+            `This recorder refused to configure a listening host (HTTP 403) on ${path}. Measured on a DS-7616NXI-K2/16P/VPro, V4.90.310 (2026-10-01): GET on the same path is allowed (even for a Guest account) while capabilities and the writes are refused, so this is a firmware/account limitation of the unit rather than a wrong password. Alarms stay readable without it: hd_event_stream (Arming Mode) + hd_event_capabilities.`,
+          );
+        }
+        throw e;
+      }
     }
     // Configuring which event types the device pushes/serves changes device
     // state, so subscribe and unsubscribe are writes with the double gate.

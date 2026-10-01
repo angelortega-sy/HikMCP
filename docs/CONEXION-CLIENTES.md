@@ -253,3 +253,72 @@ binario. La receta es levantar `go2rtc` (un binario, el que usa Home Assistant)
 o `MediaMTX`, darle como origen el RTSP que ya te da `hc_preview_urls`, y abrir
 su salida WebRTC en el navegador. Ganas ~0,3–1 s frente al ~1–3 s del HLS con
 segmentos fMP4 de 0,35 s. Dentro de la LAN no hace falta TURN.
+
+## 5. Eventos del grabador: poll (Arming) o push (Listening)
+
+El equipo puede contarte las alarmas de dos maneras, y no son intercambiables:
+
+| | Arming Mode (poll) | Listening Mode (push) |
+|---|---|---|
+| Quién inicia | tu cliente MCP pide el stream | el grabador sube el evento solo |
+| Herramienta | `hd_event_stream` | `hd_event_http_hosts` / `hd_event_http_set` / `hd_event_http_test` |
+| Alcance que exige | ninguno: funciona en LAN aunque no seas alcanzable | **el NVR tiene que alcanzarte** (IP de LAN o VPN) |
+| Duración | una ventana (`budgetMs`, máx. 30 s) y vuelve | continuo hasta que borres el listening server |
+
+**La trampa que hay que entender antes de tocar nada**: en push es el *equipo*
+quien hace el `POST`, así que **`127.0.0.1` no vale como receptor** — el NVR
+apunta a su propia loopback. Hay que darle la IP de tu máquina en la LAN (o por
+VPN). En poll no existe ese problema: tú preguntas, no expones nada.
+
+### El receptor es un script, no una tool
+
+Igual que `add-device`: el server MCP no abre puertos de larga vida. El receptor
+es un proceso aparte, efímero, que tú lanzas y paras:
+
+```bash
+pnpm listen-events                    # escucha en 0.0.0.0:8899 e imprime JSON
+pnpm listen-events --save-images ./captures   # guarda los JPEG que adjunte el evento
+pnpm listen-events --port 9000 --path /events # puerto/ruta a medida
+```
+
+Al arrancar imprime las IPs de tu máquina y la URL que hay que darle al equipo
+(`http://<tu-ip-de-LAN>:8899/`). Responde `200` a cada POST (si no, el equipo
+reintenta) y entiende los tres formatos que manda ISAPI: `text/xml`, `text/json`
+y `multipart/form-data` con imagen adjunta.
+
+### Cablearlo (3 pasos, el equipo primero en dry_run)
+
+```text
+hd_event_http_hosts          → ¿qué listening servers hay? (slot por defecto: vacío)
+hd_event_http_set  { "ipAddress": "192.168.10.11", "port": 8899, "dry_run": true }
+                             → te enseña el body exacto sin enviarlo
+hd_event_http_set  { "ipAddress": "192.168.10.11", "port": 8899,
+                     "confirmed": true, "dry_run": false }
+hd_event_http_test { "id": 1 }
+                             → el equipo intenta alcanzarte y responde si pudo
+```
+
+Hay que dar **exactamente uno** de `ipAddress` (IPv4, el caso normal) o `host`
+(nombre DNS): son mensajes distintos para el equipo y confundirlos no funciona.
+`eventMode:"list"` + `eventTypes` limita qué sube el equipo (los nombres válidos
+salen de `hd_event_capabilities`); por defecto sube todo.
+
+`hd_event_http_set` es **write**: exige `confirmed:true` y viene con
+`dry_run:true` por defecto. Con `HIKDEVICE_READONLY=1` ni se registra.
+
+### Medido en este equipo (2026-10-01, V4.90.310)
+
+- `GET /Event/notification/httpHosts` → **200 con operador y con invitado**;
+  devuelve un slot vacío (`url:""`, `portNo:80`). La lectura no está protegida.
+- `GET .../httpHosts/capabilities` → **403 con ambas cuentas**: los límites
+  (n.º de hosts, longitud de URL, formatos admitidos) **no se pueden leer** en
+  este firmware; la tool lo dice en vez de inventarlos.
+- La escritura y el `test` **todavía no se han probado en vivo** contra este
+  NVR: si devuelve `403`, el mensaje lo dice tal cual y avisa de que es una
+  limitación del equipo (ya dio 403 en otras escrituras de `/Event/notification`),
+  **no** de tus credenciales.
+
+Si el `test` pasa pero no llega nada, mira en este orden: firewall de Windows
+(puerto 8899 entrante), que el receptor sigue vivo, y que la cámara/evento esté
+realmente configurado para subir (el manual recomienda `hd_event_capabilities`
+para ver qué tipos de evento soporta tu equipo).

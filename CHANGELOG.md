@@ -3,6 +3,42 @@
 Formato: `añadido / cambiado / arreglado / seguridad` por versión.
 Versiones: un solo número para todo el monorepo.
 
+## [1.4.0] — 2026-10-01
+
+Funciones nuevas compatibles: eventos **push** del grabador (Listening Mode de
+ISAPI) y el receptor `pnpm listen-events`.
+
+Eventos **push** del grabador: los dos modos del capítulo 12 de ISAPI quedan
+cubiertos (Arming Mode era poll; ahora también Listening Mode).
+
+### Añadido
+
+- **Listening Mode: el grabador avisa por su cuenta.** Tres tools nuevas en
+  `hikdevice-mcp`: `hd_event_http_hosts` (lee los listening servers configurados
+  y traduce cada slot a `state` `configured`/`empty` + `target` + `advice`),
+  `hd_event_http_set` (escritura con doble gate — `confirmed` + `dry_run` — que
+  configura a qué dirección sube el equipo los eventos) y `hd_event_http_test`
+  (comprueba que el equipo alcanza el receptor ya configurado).
+- **`pnpm listen-events`** (`scripts/listen-events.mjs`): receptor para los
+  eventos que sube el equipo. Escucha en `0.0.0.0:8899`, imprime las IPs de LAN
+  que hay que darle al NVR, responde 200 a cada POST y entiende XML, JSON y
+  `multipart/form-data` con la imagen adjunta (`--save-images` la guarda). Es un
+  script y no una tool a propósito: el server MCP no abre puertos de larga vida,
+  igual que `pnpm add-device`.
+
+### Notas
+
+- **Listening Mode invierte la dirección**: el que hace la petición es el
+  *grabador*, así que el receptor tiene que ser alcanzable desde el NVR (IP de
+  LAN o VPN, **nunca `127.0.0.1`**). Arming Mode (`hd_event_stream`) es un poll y
+  no expone nada, por eso se mantiene.
+- Medido en vivo el 2026-10-01 contra el NVR del laboratorio: `GET
+  /Event/notification/httpHosts` responde 200 tanto con cuenta operador como con
+  guest, y `GET .../httpHosts/capabilities` responde 403 en ambas, así que los
+  límites del listening server no se pueden leer en ese firmware y la tool lo
+  dice en vez de inventarlos. La escritura y el `test` son lo único pendiente de
+  medir en vivo.
+
 ## [1.3.1] — 2026-10-01
 
 Correcciones y mejoras compatibles: el corpus de manuales se encuentra también

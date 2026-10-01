@@ -9,8 +9,8 @@ cliente de red.
 | --- | --- | --- | --- | --- |
 | `servers/hikcentral-mcp` | HikCentral Professional (on-prem) | Artemis OpenAPI, HMAC | 26 `hc_*` (20 read + 6 write) | V3.1.0.0 |
 | `servers/hikpartnerpro-mcp` | Hik-Partner Pro (cloud) | OpenAPI V2.15.500, Bearer | 9 `hpp_*` (solo lectura) | gateway real |
-| `servers/hikdevice-mcp` | ISAPI nativa del grabador | Digest MD5, HTTP puerto 80 | 16 `hd_*` (13 read + 3 write) | V4.90.310 |
-| `packages/shared` | — | — | — | 406 tests en total |
+| `servers/hikdevice-mcp` | ISAPI nativa del grabador | Digest MD5, HTTP puerto 80 | 19 `hd_*` (15 read + 4 write) | V4.90.310 |
+| `packages/shared` | — | — | — | 426 tests en total |
 
 ## Por qué tres servidores y no uno
 
@@ -70,6 +70,24 @@ formulario. El servidor efímero escucha **solo en `127.0.0.1`**, con puerto
 aleatorio y un **token de un solo uso** en la URL (sin token responde 403); se
 cierra al guardar o al agotar `--timeout` (300 s por defecto), así que no queda
 nada escuchando. `--no-open` evita que se lance el navegador solo.
+
+## Escuchar los eventos del grabador (push)
+
+El grabador puede avisar por su cuenta en cuanto pasa algo, sin que nadie se lo
+pregunte (`hd_event_http_set`, *Listening Mode* de ISAPI). Como el que hace la
+petición es **el equipo**, el receptor tiene que ser alcanzable *desde el NVR*:
+vale una IP de LAN o una VPN, **nunca `127.0.0.1`**.
+
+```sh
+pnpm listen-events              # escucha en 0.0.0.0:8899 e imprime la IP que debes darle al equipo
+pnpm listen-events --save-images
+```
+
+Imprime cada evento en JSON y responde 200; entiende XML, JSON y
+`multipart/form-data` con la imagen adjunta. Es un script y no una tool a
+propósito: el server MCP no abre puertos de larga vida. La otra vía es
+`hd_event_stream`, que es un *poll* (Arming Mode): funciona sin exponer nada,
+pero solo ve lo que llega mientras preguntas.
 
 ## Buscar en los manuales, sin conexión
 
@@ -258,7 +276,7 @@ Códigos de error: `servers/hikcentral-mcp/APENDICE-A.md`.
 packages/shared/            auth (HMAC, Digest), paging, audit, redacción, XML de ISAPI
 servers/hikcentral-mcp/     26 tools  · README + LIMITACIONES + APENDICE-A
 servers/hikpartnerpro-mcp/   9 tools  · solo lectura
-servers/hikdevice-mcp/      16 tools  · incluye SMART test y reboot
+servers/hikdevice-mcp/      19 tools  · incluye eventos push y SMART test/reboot
 secrets/                    credenciales por equipo (git-ignored)
 doc/                        PDFs del fabricante + el OpenAPI de HikCentral
 docs/superpowers/           specs y planes de implementación

@@ -3,7 +3,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
 import { createDeviceProfileLoader, loadEnvFile, redact, VERSION, type DeviceProfile } from '@hikmcp/shared';
-import { TOOL_DEFS, eventStreamBody, eventSubscribeBody, healthBody, knowledgeBody, netCheckBody, rebootBody, runTool, smartBody, visibleTools } from './tools.js';
+import { TOOL_DEFS, eventStreamBody, eventSubscribeBody, healthBody, httpHostSetBody, httpHostTestBody, httpHostsBody, knowledgeBody, netCheckBody, rebootBody, runTool, smartBody, visibleTools } from './tools.js';
 
 // MCP clients spawn us with their own environment, which usually lacks operator
 // secrets. Fall back to a .env file; real process env always wins.
@@ -32,8 +32,8 @@ const server = new McpServer({ name: 'hikdevice-mcp', version: VERSION });
 // `device` selects a named profile (alias only, never credentials). With a
 // single device it is accepted and ignored (default).
 const dev = { device: z.string().optional() };
-const wrap = (name: string, shape: Record<string, z.ZodTypeAny>) =>
-  server.tool(name, `${name} (Hikvision device / ISAPI)`, shape, async (args) => {
+const wrap = (name: string, shape: Record<string, z.ZodTypeAny>, description?: string) =>
+  server.tool(name, description ?? `${name} (Hikvision device / ISAPI)`, shape, async (args) => {
     profiles = loader.load();
     return { content: [{ type: 'text', text: JSON.stringify(redact(await runTool(name, args, loader)), null, 2) }] };
   });
@@ -60,8 +60,11 @@ if (visible.has('hd_storage_mounts')) wrap('hd_storage_mounts', { ...dev });
 if (visible.has('hd_record_tracks')) wrap('hd_record_tracks', { ...dev });
 if (visible.has('hd_event_capabilities')) wrap('hd_event_capabilities', { ...dev });
 if (visible.has('hd_event_stream')) wrap('hd_event_stream', { ...eventStreamBody.shape, ...dev });
+if (visible.has('hd_event_http_hosts')) wrap('hd_event_http_hosts', { ...httpHostsBody.shape, ...dev }, 'hd_event_http_hosts (Hikvision device / ISAPI) — Read the recorder\'s "Listening Mode" hosts: the HTTP servers the device pushes alarms to by itself. Read-only. Each host is labelled configured or empty, because an empty slot is not an error and a bare `url: ""` reads like a broken one. Push needs a machine the DEVICE can reach (LAN/VPN, never 127.0.0.1); for polling alarms without that, use hd_event_stream.');
+if (visible.has('hd_event_http_test')) wrap('hd_event_http_test', { ...httpHostTestBody.shape, ...dev }, 'hd_event_http_test (Hikvision device / ISAPI) — Ask the recorder to send one test notification to the listening host it is configured with. Changes no device state and is the only end-to-end proof that push works: run the receiver (pnpm listen-events) first, then call this and watch it arrive. A PUT that returned 200 proves nothing about reachability; this does.');
 if (visible.has('hd_site_health')) wrap('hd_site_health', { ...healthBody.shape, ...dev });
 if (visible.has('hd_event_subscribe')) wrap('hd_event_subscribe', { ...eventSubscribeBody.shape, ...dev });
+if (visible.has('hd_event_http_set')) wrap('hd_event_http_set', { ...httpHostSetBody.shape, ...dev }, 'hd_event_http_set (Hikvision device / ISAPI) — WRITE: point the recorder at an HTTP server (Listening Mode) so it pushes alarms instead of being polled. Give exactly one of ipAddress or host, plus port. Replaces the recorder\'s whole list of listening hosts, so it needs confirmed:true and runs as dry_run (prints the exact body) by default. The address must be reachable FROM the device, so never 127.0.0.1: start the receiver with pnpm listen-events, then verify with hd_event_http_test.');
 if (visible.has('hd_smart_test')) wrap('hd_smart_test', { ...smartBody.shape, ...dev });
 if (visible.has('hd_reboot')) wrap('hd_reboot', { ...rebootBody.shape, ...dev });
 
