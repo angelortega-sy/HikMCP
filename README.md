@@ -211,7 +211,12 @@ config de Claude Desktop clásico vs Store, y tabla de síntomas):
   de caras, matrículas y PII. Los headers `authorization` nunca llegan al log.
 - **Video = solo URLs** (RTSP / WebSocket / HLS). El MCP jamás transporta
   binario ni hace streaming. `hc_view_camera` genera un player HTML
-  autocontenido sin escribir la autenticación a disco.
+  autocontenido sin escribir la autenticación a disco y lo **sirve desde un
+  listener efímero en `127.0.0.1`** (token de un solo uso, se apaga solo):
+  abierto como `file://` los navegadores que dependen de hls.js (Chrome, Edge,
+  Firefox) no pueden pedir la playlist. Cada respuesta de protocolo dice con
+  qué se abre (`browser`, `opens_with`, `advice`): un `rtsp://` no lo reproduce
+  ningún navegador.
 - **Un fallo parcial nunca se disfraza de ausencia.** Las tools de salud
   (`hc_site_health`, `hd_site_health`) reportan un 403 como
   `CAMERAS_UNREPORTED` / `STORAGE_UNREPORTED`, nunca como "no hay cámaras" o

@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { z } from 'zod';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
-import { auditLog, hcPost, hcPostPaged, isOrderedWindow, normalizeGatewayTime, renderPlayerHtml, resolveProfile, searchManuals, type HcConfig, type HcProfile } from '@hikmcp/shared';
+import { auditLog, describeProtocol, hcPost, hcPostPaged, isOrderedWindow, normalizeGatewayTime, renderPlayerHtml, resolveProfile, searchManuals, servePlayerHtml, type HcConfig, type HcProfile, type ServedPlayer } from '@hikmcp/shared';
 import { runSiteHealth, siteHealthBody, gatewayState } from './siteHealth.js';
 
 export { siteHealthBody };
@@ -318,11 +318,18 @@ async function runInner(name: string, args: Record<string, unknown>, cfg: HcConf
     case 'hc_preview_urls': {
       // YAML contract is single-camera per request: fan out client-side.
       const p = previewUrlsBody.parse(args);
+      // A bare URL is not enough: `rtsp://…` reads like "here is your video" to
+      // an agent that has no way to know no browser opens it (observed live
+      // 2026-10-01). The gateway payload stays untouched; we add what opens it,
+      // the same rule `state` follows for camera rows.
+      const info = describeProtocol(p.protocol);
       const out: unknown[] = [];
       for (const cameraIndexCode of p.cameraIds) {
-        out.push(await hcPost(cfg, '/api/video/v1/cameras/previewURLs', {
+        const data = await hcPost(cfg, '/api/video/v1/cameras/previewURLs', {
           cameraIndexCode, streamType: p.streamType, protocol: p.protocol, transmode: p.transmode,
-        }));
+        });
+        const base = data && typeof data === 'object' && !Array.isArray(data) ? (data as Record<string, unknown>) : {};
+        out.push({ ...base, protocol: p.protocol, browser: info.browser, opens_with: info.opens_with, advice: info.advice });
       }
       return out;
     }
@@ -340,27 +347,41 @@ async function runInner(name: string, args: Record<string, unknown>, cfg: HcConf
           ?.find((c) => c.cameraIndexCode === p.cameraId);
         if (hit?.cameraName) name = hit.cameraName;
       } catch { /* name is cosmetic */ }
-      const playerFile = writePlayer(
-        renderPlayerHtml({ cameraId: p.cameraId, cameraName: name, url: data.url, protocol: p.protocol, live: true }),
-        p.cameraId,
-      );
+      const html = renderPlayerHtml({ cameraId: p.cameraId, cameraName: name, url: data.url, protocol: p.protocol, live: true });
+      const playerFile = writePlayer(html, p.cameraId);
+      // Serve the same page over loopback as well: a file:// page cannot pull
+      // an HLS playlist in Chrome/Firefox (hls.js needs XHR), so the file alone
+      // would load but never play there. Best effort: the file stays the fallback.
+      let served: ServedPlayer | undefined;
+      try { served = await servePlayerHtml(html); } catch { /* file fallback */ }
+      const target = served?.url ?? playerFile;
+      const info = describeProtocol(p.protocol);
       let opened = false;
+      let note: string | undefined;
       if (p.open) {
         if (!p.confirmed) {
-          return { playerFile, opened: false, note: 'Set confirmed:true to open the browser window.' };
+          note = 'Set confirmed:true to open the browser window.';
+        } else {
+          const { spawn } = await import('node:child_process');
+          const cmd = process.platform === 'win32' ? 'cmd' : process.platform === 'darwin' ? 'open' : 'xdg-open';
+          const argv = process.platform === 'win32' ? ['/c', 'start', '', target] : [target];
+          spawn(cmd, argv, { detached: true, stdio: 'ignore' }).unref();
+          opened = true;
         }
-        const { spawn } = await import('node:child_process');
-        const cmd = process.platform === 'win32' ? 'cmd' : process.platform === 'darwin' ? 'open' : 'xdg-open';
-        const argv = process.platform === 'win32' ? ['/c', 'start', '', playerFile] : [playerFile];
-        spawn(cmd, argv, { detached: true, stdio: 'ignore' }).unref();
-        opened = true;
       }
       return {
         cameraId: p.cameraId, cameraName: name ?? null, protocol: p.protocol,
-        playerFile, opened,
-        hint: p.protocol === 'hls'
-          ? 'Abre playerFile en un navegador para ver la camara en vivo.'
-          : `${p.protocol} no se reproduce en el navegador: el player incluye el comando ffmpeg/VLC.`,
+        browser: info.browser, opens_with: info.opens_with, advice: info.advice,
+        playerFile,
+        playerUrl: served?.url ?? null,
+        playerUrlExpiresInMs: served?.expiresInMs ?? null,
+        opened,
+        ...(note ? { note } : {}),
+        hint: info.browser
+          ? (served
+            ? 'Abre playerUrl en el navegador para ver la camara en vivo. Se sirve desde 127.0.0.1 y se apaga solo; playerFile es la copia en disco.'
+            : 'Abre playerFile en un navegador para ver la camara en vivo.')
+          : `El protocolo ${p.protocol} no se reproduce en el navegador. ${info.advice}`,
       };
     }
     case 'hc_preset_list': return hcPost(cfg, '/api/video/v1/presets/searches', { cameraIndexCode: args.cameraId });

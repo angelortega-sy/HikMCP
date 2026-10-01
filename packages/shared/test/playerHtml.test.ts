@@ -33,6 +33,10 @@ describe('renderPlayerHtml', () => {
     expect(html).toContain('ffmpeg');
     expect(html).toContain('vlc');
     expect(html).toContain('no se reproduce en el navegador');
+    // The page itself carries the translation: which players open this.
+    expect(html).toContain('VLC');
+    expect(html).toContain('VSPlayer');
+    expect(html).toContain('go2rtc');
   });
 
   it('autoplay+muted only for live, controls for playback', () => {

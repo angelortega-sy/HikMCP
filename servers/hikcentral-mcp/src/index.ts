@@ -49,8 +49,12 @@ const server = new McpServer({ name: 'hikcentral-mcp', version: VERSION });
 // `gateway` selects a named profile from HIKCENTRAL_PROFILES (alias only, never
 // credentials). With a single gateway it is accepted and ignored (default).
 const gw = { gateway: z.string().optional() };
-const wrap = (name: string, shape: Record<string, z.ZodTypeAny>) =>
-  server.tool(name, `${name} (HikCentral)`, shape, async (args) => ({
+// `description` is optional: the catalogue is built from one list, so most
+// tools carry their name alone. The few where the model must choose between
+// options (stream protocols) spell the choice out, so that a client which never
+// reads AGENTS.md still gets it right.
+const wrap = (name: string, shape: Record<string, z.ZodTypeAny>, description?: string) =>
+  server.tool(name, description ?? `${name} (HikCentral)`, shape, async (args) => ({
     content: [{ type: 'text', text: JSON.stringify(redact(await runTool(name, args, resolveProfiles())), null, 2) }],
   }));
 // Offline manual search needs no gateway, so it must not resolve a profile:
@@ -75,8 +79,8 @@ if (visible.has('hc_site_health')) wrap('hc_site_health', { ...siteHealthBody.sh
 // The composed health answer. Start here when something looks wrong: it
 // correlates the platform, the recorders and the cameras in one call and names
 // the endpoint it could not read instead of pretending the site is fine.
-if (visible.has('hc_preview_urls')) wrap('hc_preview_urls', { cameraIds: z.array(z.string()).min(1).max(500), protocol: z.enum(['rtsp', 'websocket', 'hls', 'rtmp']).default('rtsp'), streamType: z.union([z.literal(0), z.literal(1)]).default(0), transmode: z.union([z.literal(0), z.literal(1)]).default(1), ...gw });
-if (visible.has('hc_view_camera')) wrap('hc_view_camera', { cameraId: z.string().min(1), protocol: z.enum(['rtsp', 'websocket', 'hls', 'rtmp']).default('hls'), streamType: z.union([z.literal(0), z.literal(1)]).default(0), transmode: z.union([z.literal(0), z.literal(1)]).default(1), open: z.boolean().default(false), confirmed: z.boolean().default(false), ...gw });
+if (visible.has('hc_preview_urls')) wrap('hc_preview_urls', { cameraIds: z.array(z.string()).min(1).max(500), protocol: z.enum(['rtsp', 'websocket', 'hls', 'rtmp']).default('rtsp'), streamType: z.union([z.literal(0), z.literal(1)]).default(0), transmode: z.union([z.literal(0), z.literal(1)]).default(1), ...gw }, 'hc_preview_urls (HikCentral) — URLs de stream de una o varias camaras, para un reproductor nativo. El default "rtsp" NO lo abre ningun navegador: si el objetivo es VER la camara en el navegador pide protocol "hls" o usa hc_view_camera. Cada resultado trae browser y opens_with diciendo con que se abre.');
+if (visible.has('hc_view_camera')) wrap('hc_view_camera', { cameraId: z.string().min(1), protocol: z.enum(['rtsp', 'websocket', 'hls', 'rtmp']).default('hls'), streamType: z.union([z.literal(0), z.literal(1)]).default(0), transmode: z.union([z.literal(0), z.literal(1)]).default(1), open: z.boolean().default(false), confirmed: z.boolean().default(false), ...gw }, 'hc_view_camera (HikCentral) — genera la pagina del reproductor y la sirve en 127.0.0.1 para ver la camara en el navegador (HLS por defecto; Safari nativo, Chrome/Edge/Firefox con hls.js). Devuelve playerUrl (se apaga sola) y playerFile. Con protocol rtsp/rtmp/websocket el navegador no reproduce: la pagina trae la URL y los comandos para VLC/VSPlayer/ffmpeg. open:true exige confirmed:true.');
 if (visible.has('hc_preset_list')) wrap('hc_preset_list', { cameraId: z.string(), ...gw });
 if (visible.has('hc_snapshot')) {
   server.tool('hc_snapshot', 'hc_snapshot (HikCentral)', { cameraId: z.string(), ...gw }, async (args) =>

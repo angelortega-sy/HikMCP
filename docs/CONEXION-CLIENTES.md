@@ -184,3 +184,72 @@ de `LOCALAPPDATA`.
    `HD_NO_PROFILE_LIST` se quita fijando `HIKDEVICE_PROFILES`.
 3. Recién entonces mira el cliente: cwd (OpenCode) o archivo real (Claude),
    restart/Quit, y sus logs. El 90 % de los "no conecta" muere aquí.
+
+## 4. Ver una cámara en el navegador (HLS, RTSP y el resto)
+
+Dos tools, y la diferencia importa:
+
+| Tool | `protocol` por defecto | Devuelve |
+|---|---|---|
+| `hc_view_camera` | **`hls`** | El player, listo para el navegador |
+| `hc_preview_urls` | **`rtsp`** | La URL y la autenticación crudas |
+
+Por eso «dame el stream» suele devolver un `rtsp://…`: es el default de
+`hc_preview_urls`, no un capricho del modelo. **Ningún navegador reproduce
+RTSP** (no se puede poner en un `<video>`). Para verlo en el navegador hay que
+pedir `protocol: "hls"`, que es lo que hace `hc_view_camera` sola.
+
+### Cómo se sirve el player
+
+`hc_view_camera` devuelve **dos** cosas:
+
+- `playerUrl` — la página servida desde un listener **efímero en `127.0.0.1`**
+  (puerto aleatorio, token de un solo uso, se apaga sola a los 15 min). Es la
+  que hay que abrir.
+- `playerFile` — copia en disco (`%TEMP%/hikmcp-players`), respaldo.
+
+El motivo de servirla: una página abierta como `file://` **no puede** pedir la
+playlist en Chrome, Edge ni Firefox (hls.js la carga por XHR y el origen
+`file://` está bloqueado), así que la cámara parecía caída justo en los
+navegadores que necesitan hls.js. Safari reproducía HLS nativo y por eso no
+tenía el problema. Con `open: true, confirmed: true` se lanza el navegador ya
+apuntando a la URL servida.
+
+### Qué abre cada protocolo
+
+| Protocolo | ¿Navegador? | Con qué abrirlo |
+|---|---|---|
+| `hls` | **Sí** | Safari nativo; Chrome/Edge/Firefox con hls.js (lo pone el player); VLC |
+| `rtsp` | No | VLC · VSPlayer (Hikvision) · ffmpeg · go2rtc/MediaMTX |
+| `rtmp` | No | VLC · ffmpeg |
+| `websocket` | No | El cliente de HikCentral (`ws://…:559` es propietario, **no** es WebRTC) |
+
+Cada respuesta de `hc_preview_urls` y `hc_view_camera` trae `browser`,
+`opens_with` y `advice`, así que no hay que adivinar. Para un navegador, pide
+HLS; para un reproductor nativo, RTSP.
+
+### Tres hechos medidos (2026-10-01, cámara 193)
+
+- **El media server de HikCentral sí manda CORS.** Playlist, `hik-init.mp4` y
+  los segmentos `seghik-N.m4s` responden con
+  `access-control-allow-origin: *`. **No hace falta proxy inverso** ni montar
+  nada por delante; si algún día desaparece, ahí sí tocaría proxy.
+- **La playlist es una ventana deslizante que caduca en segundos.** Los
+  segmentos son relativos y el mismo `seghik-2.m4s` da 200 al leerlo y 404 un
+  par de segundos después. Nunca se cachea ni se reutiliza una URL: se pide
+  fresca justo antes de reproducir (las tools ya lo hacen en cada llamada).
+- **Mixed content solo si tú sirves la página por `https`.** Nuestro player va
+  por `http://127.0.0.1`, así que playlist y stream son los dos `http` y el
+  navegador no bloquea nada. Si incrustas el stream en una web tuya con HTTPS,
+  ahí sí habría bloqueo y tocaría proxy HTTPS.
+
+La IP del stream es privada (`192.168.10.x`): solo se ve desde dentro de esa
+red o por VPN. Correcto y esperado, no es un fallo.
+
+### Si quieres WebRTC de verdad (latencia < 1 s)
+
+Fuera del MCP, a propósito: el proyecto entrega **URLs**, nunca transporta
+binario. La receta es levantar `go2rtc` (un binario, el que usa Home Assistant)
+o `MediaMTX`, darle como origen el RTSP que ya te da `hc_preview_urls`, y abrir
+su salida WebRTC en el navegador. Ganas ~0,3–1 s frente al ~1–3 s del HLS con
+segmentos fMP4 de 0,35 s. Dentro de la LAN no hace falta TURN.

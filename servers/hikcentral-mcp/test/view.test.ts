@@ -1,9 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { existsSync, readFileSync } from 'node:fs';
 import { runTool } from '../src/tools.js';
-import type { HcConfig } from '@hikmcp/shared';
+import { stopPlayerServer, type HcConfig } from '@hikmcp/shared';
 
 const cfg: HcConfig = { host: 'h', appKey: 'k', appSecret: 's' };
+
+// The tests below stub globalThis.fetch to fake the gateway; grabbing the real
+// one here is the only way to hit the loopback player listener.
+const realFetch = globalThis.fetch;
 
 // previewURLs then the cosmetic camera-name lookup.
 function stubGateway(over: (path: string, body: Record<string, unknown>) => unknown = () => ({})) {
@@ -16,7 +20,11 @@ function stubGateway(over: (path: string, body: Record<string, unknown>) => unkn
   });
 }
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(async () => {
+  vi.restoreAllMocks();
+  // The player listener binds a real loopback port: never leak it between tests.
+  await stopPlayerServer();
+});
 
 describe('hc_view_camera', () => {
   it('writes a player page and returns its path', async () => {
@@ -75,8 +83,30 @@ describe('hc_view_camera', () => {
   it('rtsp falls back to instructions, and the page says so', async () => {
     const spy = stubGateway((path) => (path.includes('previewURLs') ? { url: 'rtsp://10.0.0.1:554/x' } : { list: [] }));
     const out = await runTool('hc_view_camera', { cameraId: '193', protocol: 'rtsp' }, cfg) as Record<string, unknown>;
-    expect(String(out.hint)).toMatch(/ffmpeg/);
+    expect(String(out.hint)).toMatch(/no se reproduce en el navegador/);
     expect(readFileSync(String(out.playerFile), 'utf8')).toContain('ffmpeg');
+    spy.mockRestore();
+  });
+
+  it('also serves the page over loopback, so Chrome/Firefox can pull the playlist', async () => {
+    const spy = stubGateway((path) => (path.includes('previewURLs') ? { url: 'http://10.0.0.1:83/live.m3u8' } : { list: [] }));
+    const out = await runTool('hc_view_camera', { cameraId: '193' }, cfg) as Record<string, unknown>;
+    // A file:// page cannot fetch an HLS playlist in Chrome/Firefox (hls.js
+    // needs XHR), which is exactly why the page is served from 127.0.0.1 too.
+    expect(String(out.playerUrl)).toMatch(/^http:\/\/127\.0\.0\.1:\d+\//);
+    expect(existsSync(String(out.playerFile))).toBe(true);
+    const res = await realFetch(String(out.playerUrl));
+    expect(res.status).toBe(200);
+    expect(await res.text()).toContain('http://10.0.0.1:83/live.m3u8');
+    spy.mockRestore();
+  });
+
+  it('tells the caller what opens a url a browser cannot play', async () => {
+    const spy = stubGateway((path) => (path.includes('previewURLs') ? { url: 'rtsp://10.0.0.1:554/x' } : { list: [] }));
+    const out = await runTool('hc_view_camera', { cameraId: '193', protocol: 'rtsp' }, cfg) as Record<string, unknown>;
+    expect(out.browser).toBe(false);
+    expect((out.opens_with as string[]).join(' ')).toMatch(/VSPlayer/);
+    expect(String(out.advice)).toMatch(/hls/);
     spy.mockRestore();
   });
 

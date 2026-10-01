@@ -3,7 +3,10 @@
 Formato: `añadido / cambiado / arreglado / seguridad` por versión.
 Versiones: un solo número para todo el monorepo.
 
-## [Unreleased]
+## [1.3.1] — 2026-10-01
+
+Correcciones y mejoras compatibles: el corpus de manuales se encuentra también
+sin `cwd` del cliente, y ver una cámara ya funciona en Chrome/Edge/Firefox.
 
 ### Arreglado
 
@@ -24,6 +27,24 @@ Versiones: un solo número para todo el monorepo.
 - `pnpm selfcheck`: check `KNOWLEDGE` — informa del corpus de manuales detectado
   (número de documentos y ruta) o avisa de que las tres tools de búsqueda
   responderán con un aviso en vez de una cita.
+- **El player de `hc_view_camera` se sirve desde un listener efímero en
+  `127.0.0.1`** (puerto aleatorio, token de un solo uso, se apaga solo a los
+  15 min) y devuelve `playerUrl` además de `playerFile`. Motivo: una página
+  abierta como `file://` **no puede** pedir la playlist HLS en Chrome, Edge ni
+  Firefox (hls.js la carga por XHR y el origen `file://` está bloqueado), así
+  que la cámara parecía rota justo en los navegadores que necesitan hls.js.
+  Safari seguía funcionando porque reproduce HLS nativo. El fichero se mantiene
+  como respaldo, y `open:true` abre la URL servida.
+- `hc_preview_urls` y `hc_view_camera` **traducen el protocolo**: cada respuesta
+  añade `protocol`, `browser` (si un navegador puede reproducirlo), `opens_with`
+  (con qué abrirlo) y `advice`. Antes devolvían solo la URL cruda: un
+  `rtsp://…` pelado parece igual de usable que un HLS y **ningún navegador
+  reproduce RTSP**, que es el motivo de que el `protocol` por defecto de
+  `hc_preview_urls` engañe.
+- Las descripciones de ambas tools en el catálogo MCP explican por fin esto
+  (antes eran el nombre pelado, así que el modelo no tenía ninguna pista), y el
+  panel de protocolos no reproducibles del player añade VSPlayer y la receta
+  go2rtc/MediaMTX para ver RTSP en el navegador por WebRTC.
 
 ## [1.3.0] — 2026-10-01
 

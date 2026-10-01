@@ -5,8 +5,11 @@
 // cannot watch a stream, and an operator does not want to install a player.
 // A browser can play HLS natively, so we generate a page that does it for them.
 //
-// The rendered page embeds a live stream token. Treat the file as a secret:
-// keep it in a private temp dir and refresh it rather than keeping it around.
+// The rendered page embeds a live stream token. Treat the file (and the
+// loopback URL it is served from, see playerServe.ts) as a secret: keep it in a
+// private temp dir and refresh it rather than keeping it around.
+
+import { describeProtocol } from './playback.js';
 
 export interface PlayerOptions {
   cameraId: string;
@@ -36,12 +39,15 @@ export function renderPlayerHtml(opts: PlayerOptions): string {
   const live = opts.live !== false;
   // Only HLS is natively playable in a browser. websocket needs a JS bridge,
   // rtsp/rtmp need a native player; for those we document the command.
-  const browserPlayable = protocol === 'hls';
+  // One source of truth for "what opens this": shared/playback.ts.
+  const info = describeProtocol(protocol);
+  const browserPlayable = info.browser;
 
   const nonHlsPanel = `
     <div class="panel">
       <p class="lead">Este protocolo no se reproduce en el navegador.</p>
-      <p>Usá un reproductor nativo con la URL y la autenticación de abajo:</p>
+      <p>Ábrelo con un reproductor nativo: ${escapeHtml(info.opens_with.join(' · '))}.</p>
+      <p>Usá la URL y la autenticación de abajo:</p>
       <label>URL</label><textarea id="u" rows="3" readonly></textarea>
       <p class="lead">La autenticación va aparte: volvé a pedirla con
       <code>hc_preview_urls</code>, no se escribe en este archivo.</p>
@@ -111,6 +117,9 @@ document.getElementById('cmd').textContent = [
   '',
   '# VLC:',
   'vlc "' + URL_ + '"',
+  '',
+  '# VSPlayer (Hikvision): añade la URL como dispositivo de red',
+  '# go2rtc/MediaMTX: úsala como origen y verás el stream en el navegador por WebRTC',
 ].join('\\n');
 `}
 function say(t, ok){ s.textContent = t; dot.className = ok === false ? 'dot off' : 'dot'; }

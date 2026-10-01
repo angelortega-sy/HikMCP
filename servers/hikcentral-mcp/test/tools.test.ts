@@ -31,6 +31,16 @@ describe('read tools', () => {
     ]);
     expect(out).toHaveLength(3);
   });
+  it('hc_preview_urls says what opens the url instead of handing a bare rtsp', async () => {
+    vi.mocked(hcPost).mockResolvedValue({ url: 'rtsp://x', authentication: 'q' });
+    const out = await runTool('hc_preview_urls', { cameraIds: ['c1'] }, dummyCfg) as Record<string, unknown>[];
+    // The gateway payload survives untouched; the translation rides alongside.
+    expect(out[0].url).toBe('rtsp://x');
+    expect(out[0].protocol).toBe('rtsp');
+    expect(out[0].browser).toBe(false);
+    expect((out[0].opens_with as string[]).join(' ')).toMatch(/VLC/);
+    expect(String(out[0].advice)).toMatch(/hls/);
+  });
   it('hc_preset_list and hc_snapshot send cameraIndexCode (YAML contract)', async () => {
     vi.mocked(hcPost).mockResolvedValue({});
     await runTool('hc_preset_list', { cameraId: 'c1' }, dummyCfg);

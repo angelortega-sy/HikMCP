@@ -2,6 +2,8 @@ export * from './signer.js';
 export * from './hikTime.js';
 export * from './isapi.js';
 export * from './playerHtml.js';
+export * from './playback.js';
+export * from './playerServe.js';
 export * from './envFile.js';
 export * from './hcClient.js';
 export * from './audit.js';
