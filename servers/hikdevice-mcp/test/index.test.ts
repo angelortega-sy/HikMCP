@@ -1230,6 +1230,42 @@ describe('channels: adopting a camera the recorder can already reach', () => {
     ).rejects.toThrow();
   });
 
+  it('sends connMode manual on an explicit manual bind', async () => {
+    const r = (await runTool(
+      'hd_channel_add',
+      { id: 5, connMode: 'manual', ipAddress: '192.168.1.83', srcInputPort: 1, user: 'admin', password: 'labtest12', confirmed: true },
+      cfg,
+    )) as AddDry;
+    expect(r.dry_run).toBe(true);
+    expect(r.path).toBe('/ContentMgmt/InputProxy/channels/5');
+    expect(r.body).toContain('<connMode>manual</connMode>');
+    expect(r.body).toContain('<ipAddress>192.168.1.83</ipAddress>');
+    expect(r.body).toContain('<srcInputPort>1</srcInputPort>');
+    expect(isapiPut).not.toHaveBeenCalled();
+  });
+
+  it('hands a slot back to plug&play without address or credentials', async () => {
+    const r = (await runTool(
+      'hd_channel_add',
+      { id: 15, connMode: 'plugplay', confirmed: true },
+      cfg,
+    )) as AddDry;
+    expect(r.dry_run).toBe(true);
+    expect(r.path).toBe('/ContentMgmt/InputProxy/channels/15');
+    expect(r.body).toContain('<connMode>plugplay</connMode>');
+    expect(r.body).not.toContain('<ipAddress>');
+    expect(r.body).not.toContain('<hostName>');
+    expect(r.body).not.toContain('<userName>');
+    expect(r.body).not.toContain('<password>');
+    expect(isapiPut).not.toHaveBeenCalled();
+  });
+
+  it('demands user and password for a manual bind', async () => {
+    await expect(
+      runTool('hd_channel_add', { id: 5, ipAddress: '192.168.1.83', confirmed: true }, cfg),
+    ).rejects.toThrow(/user/);
+  });
+
   it('refuses to delete a channel without confirmation, then DELETEs it', async () => {
     await expect(runTool('hd_channel_remove', { id: 3 }, cfg)).rejects.toThrow(/confirmed:true/);
     expect(isapiDelete).not.toHaveBeenCalled();

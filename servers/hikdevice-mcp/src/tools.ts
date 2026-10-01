@@ -153,6 +153,12 @@ export const channelSearchBody = z.object({});
 // PUT /ContentMgmt/InputProxy/channels/<id> (manual §15.2.8, Table 15-12):
 // NVR channels are fixed slots, so there is nothing to "add" to a list —
 // editing one channel must never touch the others.
+// connMode is the plug&play flag the recorder itself returns inside
+// sourceInputPortDescriptor (measured live 2026-10-01: "plugplay" on the
+// PoE-adopted channels, "manual" on the hand-configured one). Sending it
+// back steers the mode: 'manual' binds the given address, 'plugplay' hands
+// the slot back to the recorder's own adoption (address/user/password then
+// optional and omitted when absent — the recorder fills them on adoption).
 // srcInputPort defaults to the channel id; pass srcInputPort:1 when the camera
 // side is a single-channel unit (every plug&play row on V4.90.310 uses 1).
 // password is 8..16 chars because the recorder's own
@@ -160,20 +166,46 @@ export const channelSearchBody = z.object({});
 export const channelAddBody = z
   .object({
     id: z.coerce.number().int().min(1).max(512),
+    connMode: z.enum(['manual', 'plugplay']).optional(),
     ipAddress: z.string().min(7).max(64).optional(),
     host: z.string().min(1).max(64).optional(),
     managePortNo: z.coerce.number().int().min(1).max(65535).default(8000),
     srcInputPort: z.coerce.number().int().min(1).max(64).optional(),
     protocol: z.enum(['HIKVISION', 'SONY', 'ISAPI', 'ONVIF']).default('HIKVISION'),
-    user: z.string().min(1).max(64),
-    password: z.string().min(8).max(64),
+    user: z.string().min(1).max(64).optional(),
+    password: z.string().min(8).max(64).optional(),
     confirmed: z.boolean().default(false),
     dry_run: z.boolean().default(true),
   })
-  .refine((v) => (v.ipAddress === undefined) !== (v.host === undefined), {
-    message:
-      'give exactly one of ipAddress (IPv4) or host (a name the recorder itself can resolve), never both and never none',
-    path: ['ipAddress'],
+  .superRefine((v, ctx) => {
+    if (v.connMode === 'plugplay') {
+      if (v.ipAddress !== undefined && v.host !== undefined) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: 'give at most one of ipAddress or host when handing the slot back to plug&play',
+          path: ['ipAddress'],
+        });
+      }
+      return;
+    }
+    if ((v.ipAddress === undefined) === (v.host === undefined)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message:
+          'give exactly one of ipAddress (IPv4) or host (a name the recorder itself can resolve), never both and never none',
+        path: ['ipAddress'],
+      });
+    }
+    if (v.user === undefined) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'user is required for a manual bind', path: ['user'] });
+    }
+    if (v.password === undefined) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'password is required for a manual bind',
+        path: ['password'],
+      });
+    }
   });
 
 // hd_channel_remove takes a camera off a channel. Destructive: the channel
@@ -204,17 +236,24 @@ function xmlEscape(value: string): string {
 function channelXml(p: {
   id: number;
   protocol: string;
+  connMode?: 'manual' | 'plugplay';
   ipAddress?: string;
   host?: string;
   managePortNo: number;
   srcInputPort: number;
-  user: string;
-  password: string;
+  user?: string;
+  password?: string;
 }): string {
   const address =
     p.ipAddress !== undefined
       ? `<addressingFormatType>ipaddress</addressingFormatType><ipAddress>${xmlEscape(p.ipAddress)}</ipAddress>`
-      : `<addressingFormatType>hostname</addressingFormatType><hostName>${xmlEscape(p.host ?? '')}</hostName>`;
+      : p.host !== undefined
+        ? `<addressingFormatType>hostname</addressingFormatType><hostName>${xmlEscape(p.host)}</hostName>`
+        : '';
+  const credentials =
+    `${p.user !== undefined ? `<userName>${xmlEscape(p.user)}</userName>` : ''}` +
+    `${p.password !== undefined ? `<password>${xmlEscape(p.password)}</password>` : ''}` +
+    `${p.connMode !== undefined ? `<connMode>${p.connMode}</connMode>` : ''}`;
   const channel = [
     '<InputProxyChannel version="1.0" xmlns="http://www.hikvision.com/ver20/XMLSchema">',
     `<id>${p.id}</id>`,
@@ -223,8 +262,7 @@ function channelXml(p: {
     address,
     `<managePortNo>${p.managePortNo}</managePortNo>`,
     `<srcInputPort>${p.srcInputPort}</srcInputPort>`,
-    `<userName>${xmlEscape(p.user)}</userName>`,
-    `<password>${xmlEscape(p.password)}</password>`,
+    credentials,
     '</sourceInputPortDescriptor>',
     '</InputProxyChannel>',
   ].join('');
@@ -1012,7 +1050,7 @@ async function runInner(name: string, args: Record<string, unknown>, cfg: Device
       const path = `/ContentMgmt/InputProxy/channels/${p.id}`;
       const srcInputPort = p.srcInputPort ?? p.id;
       const xml = channelXml({ ...p, srcInputPort });
-      const address = p.ipAddress ?? p.host ?? '';
+      const address = p.ipAddress ?? p.host ?? (p.connMode === 'plugplay' ? '(recorder adoption)' : '');
       if (!p.confirmed) {
         throw new Error(
           'Refused: retry with confirmed:true after explicit user approval. This binds a network camera to a channel of the recorder and starts using it.',
