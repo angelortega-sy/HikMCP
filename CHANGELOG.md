@@ -3,6 +3,23 @@
 Formato: `añadido / cambiado / arreglado / seguridad` por versión.
 Versiones: un solo número para todo el monorepo.
 
+## [Unreleased]
+
+### Añadido
+
+- `pnpm add-device --central` y `--hpp`: el mismo asistente de credenciales
+  (`scripts/add-device.mjs`) guarda también las de las plataformas. `--central`
+  escribe `HIKCENTRAL_HOST/APPKEY/APPSECRET` en el `.env` del repo (o
+  `HIKCENTRAL_PROFILE_<ALIAS>_*` más el alta del alias en `HIKCENTRAL_PROFILES`)
+  y comprueba la firma HMAC contra `/api/common/v1/version` antes de guardar;
+  `--hpp` escribe `HPP_APP_KEY`/`HPP_APP_SECRET` y verifica pidiendo un token a
+  la nube. A diferencia de los equipos ISAPI, estas credenciales van al `.env` y
+  no a `secrets/`, porque son de la instalación entera. `--dotenv <ruta>` permite
+  apuntar a otro fichero y `--insecure` (solo laboratorio) acepta el certificado
+  autofirmado del gateway.
+- `pnpm add-device --list` lista también las plataformas (alias y host; de HPP
+  solo dice si la APP_KEY está configurada) y nunca muestra valores.
+
 ## [1.4.0] — 2026-10-01
 
 Funciones nuevas compatibles: eventos **push** del grabador (Listening Mode de

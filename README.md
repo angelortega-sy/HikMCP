@@ -56,6 +56,8 @@ pnpm --filter @hikmcp/shared exec vitest run test/isapi.test.ts
 ```sh
 pnpm add-device                 # interactivo: alias, host, usuario, contraseña
 pnpm add-device --web           # lo mismo, en un formulario del navegador
+pnpm add-device --central       # credenciales del gateway HikCentral
+pnpm add-device --hpp           # credenciales de la nube Hik-Partner Pro
 pnpm add-device --list          # ver los equipos ya dados de alta
 ```
 
@@ -70,6 +72,15 @@ formulario. El servidor efímero escucha **solo en `127.0.0.1`**, con puerto
 aleatorio y un **token de un solo uso** en la URL (sin token responde 403); se
 cierra al guardar o al agotar `--timeout` (300 s por defecto), así que no queda
 nada escuchando. `--no-open` evita que se lance el navegador solo.
+
+El mismo asistente guarda las credenciales de las **plataformas**, que no son
+equipos: `--central` escribe `HIKCENTRAL_HOST/APPKEY/APPSECRET` (o
+`HIKCENTRAL_PROFILE_<ALIAS>_*` si pasas `--alias`) y comprueba la firma HMAC
+contra el gateway antes de guardar; `--hpp` escribe `HPP_APP_KEY`/
+`HPP_APP_SECRET` pidiendo un token a la nube. Estas van al `.env` del repo, no a
+`secrets/`, y `--dotenv <ruta>` permite apuntar a otro fichero. Un gateway de
+laboratorio con certificado autofirmado necesita `--insecure` (nunca en
+producción).
 
 ## Escuchar los eventos del grabador (push)
 

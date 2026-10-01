@@ -41,6 +41,8 @@ hd_storage_checks { }                              // usa el primero
 ```sh
 pnpm add-device --alias sucursal-norte --host 192.168.10.164
 pnpm add-device --web                       # lo mismo, en el navegador (127.0.0.1)
+pnpm add-device --central                   # gateway: appKey/appSecret (va al .env)
+pnpm add-device --hpp                       # nube: APP_KEY/APP_SECRET (va al .env)
 pnpm add-device --list                      # alias, host y usuario (nunca la contraseña)
 ```
 
@@ -53,6 +55,13 @@ Con `--web` el mismo asistente sirve un formulario en el navegador. El listener
 es efímero y **solo de `127.0.0.1`**, con puerto aleatorio y un token de un solo
 uso en la URL (403 sin él); muere al guardar o al agotar `--timeout` (300 s).
 Tampoco aquí el secreto pasa por el chat.
+
+Los equipos ISAPI viven aquí, uno por archivo. Las **plataformas** no: `--central`
+y `--hpp` escriben en el `.env` del repo, porque son credenciales de la
+instalación entera (el gateway o la cuenta de partner) y no de un equipo de la
+flota. `--central` prueba la firma HMAC contra el gateway y `--hpp` pide un token
+a la nube antes de guardar; los dos avisan si la credencial no funciona y no
+guardan nada sin preguntar.
 
 Editar el archivo a mano también vale: el server lo detecta por `mtime` y surte
 efecto en la **siguiente llamada**, sin reiniciar el cliente MCP ni el server.

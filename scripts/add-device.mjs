@@ -9,13 +9,20 @@
 // sin ver jamas el secreto.
 //
 // Uso:
-//   pnpm add-device                          # interactivo
+//   pnpm add-device                          # equipo ISAPI, interactivo
 //   pnpm add-device --alias lab --host 192.168.10.164
-//   pnpm add-device --list                   # ver los equipos dados de alta
-//   pnpm add-device --web                    # formulario en el navegador
+//   pnpm add-device --list                   # ver todo lo dado de alta
+//   pnpm add-device --web                    # formulario en el navegador (ISAPI)
 //   pnpm add-device --alias lab --host X --no-verify --yes
+//   pnpm add-device --central --alias lab --host 192.168.10.164
+//   pnpm add-device --hpp
 //
-// No imprime nunca la contrasena, ni en errores ni en el resumen.
+// Tres destinos distintos, tres sitios distintos:
+//   - equipo ISAPI  -> secrets/<alias>.env (una credencial por equipo)
+//   - HikCentral    -> .env del repo (HIKCENTRAL_* / HIKCENTRAL_PROFILE_<ALIAS>_*)
+//   - Hik-Partner Pro -> .env del repo (HPP_APP_KEY / HPP_APP_SECRET)
+//
+// No imprime nunca la contrasena ni las claves, ni en errores ni en el resumen.
 
 import { createInterface } from 'node:readline';
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
@@ -33,21 +40,37 @@ const opt = (name) => {
 };
 
 if (flag('help') || flag('h')) {
-  console.log(`add-device — alta/rotacion de credenciales de un equipo ISAPI
+  console.log(`add-device — alta/rotacion de credenciales (equipo ISAPI, HikCentral o HPP)
 
+Equipo ISAPI -> secrets/<alias>.env
   --alias <nombre>   alias del equipo (nombre del archivo secrets/<alias>.env)
   --host <host>      IP o host del equipo (acepta host:puerto)
   --user <usuario>   cuenta ISAPI (por defecto: la del archivo existente, o 'admin')
+
+HikCentral -> .env del repo
+  --central          credenciales del gateway (appKey/appSecret, firma HMAC)
+  --alias default    el gateway principal (HIKCENTRAL_HOST/APPKEY/APPSECRET)
+  --alias <nombre>   un gateway extra (HIKCENTRAL_PROFILE_<ALIAS>_*) sumado a
+                     HIKCENTRAL_PROFILES, para el selector "gateway" de las tools
+
+Hik-Partner Pro -> .env del repo
+  --hpp              credenciales de la app (HPP_APP_KEY / HPP_APP_SECRET)
+
+Comunes
+  --dotenv <ruta>    .env de Central/HPP (por defecto: el de la raiz del repo)
+                     (no se llama --env-file: ese es un flag NATIVO de Node y se
+                     lo queda el interprete antes de llegar a este script)
   --no-verify        no probar la conexion antes de guardar
+  --insecure         (SOLO laboratorio) acepta el certificado TLS no valido al probar
   --yes              no preguntar confirmaciones (para automatizar)
-  --list             listar los equipos dados de alta y salir
-  --web              abre un formulario en el navegador (solo 127.0.0.1) en vez de pedir por terminal
+  --list             listar lo dado de alta y salir
+  --web              formulario en el navegador (solo 127.0.0.1), para equipos ISAPI
   --no-open          con --web, no abrir el navegador automaticamente
   --timeout <seg>    segundos que espera el formulario web (por defecto 300)
   --help             esta ayuda
 
-La contrasena se pide por terminal o en el formulario local y NO se muestra ni
-se registra. Nunca se envia al modelo ni a ningun servicio remoto.`);
+Los secretos se piden por terminal o en el formulario local y NO se muestran ni
+se registran. Nunca se envian al modelo ni a ningun servicio remoto.`);
   process.exit(0);
 }
 
@@ -223,9 +246,9 @@ function cleanHost(input) {
 // --- verificacion contra el equipo -----------------------------------------
 
 async function verify(host, user, pass) {
-  const shared = await import(`file://${join(root, 'packages/shared/dist/index.js').replace(/\\/g, '/')}`);
+  const api = await sharedApi();
   const cfg = { host, user, pass, readOnly: true, timeoutMs: 8000 };
-  const info = await shared.isapiGet(cfg, '/System/deviceInfo');
+  const info = await api.isapiGet(cfg, '/System/deviceInfo');
   const rec = info && typeof info === 'object' ? info : {};
   const pick = (...keys) => {
     for (const k of keys) if (rec[k]) return String(rec[k]);
@@ -254,6 +277,264 @@ HIKDEVICE_HOST=${host}
 `;
   writeFileSync(file, content, { mode: 0o600 });
   return file;
+}
+
+// --- plataformas (HikCentral / HPP) -----------------------------------------
+//
+// El gateway de HikCentral y la nube de HPP no usan un archivo por equipo: se
+// configuran por variables de entorno, y el .env de la raiz es donde los tres
+// servers las buscan (loadEnvFile sube desde su cwd). Aqui se edita ese .env
+// preservando lo que ya haya: solo se reemplazan las claves que toca esta alta.
+// Nunca se imprime un valor, solo nombres de variables y hosts.
+
+/** Importa el dist de shared (un bare specifier no resuelve fuera del paquete). */
+function sharedApi() {
+  return import(`file://${join(root, 'packages/shared/dist/index.js').replace(/\\/g, '/')}`);
+}
+
+/** .env por defecto: el de la raiz del repo (los servers arrancan con cwd=raiz). */
+function resolveEnvFile() {
+  // OJO: no se puede llamar --env-file; Node lo intercepta como flag propio y
+  // el script nunca lo ve (misma trampa que `pnpm setup` o `pnpm doctor`).
+  const override = opt('dotenv') ?? process.env.HIKMCP_ENV_FILE;
+  return override ? resolve(process.cwd(), override) : join(root, '.env');
+}
+
+/** Reescribe solo las claves indicadas; el resto del archivo se conserva tal cual. */
+function updateEnvFile(file, pairs, title) {
+  const existing = existsSync(file) ? readFileSync(file, 'utf-8') : '';
+  const pending = new Map(Object.entries(pairs));
+  const out = existing.split(/\r?\n/).map((line) => {
+    const m = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=/.exec(line);
+    if (!m || !pending.has(m[1])) return line;
+    const value = pending.get(m[1]);
+    pending.delete(m[1]);
+    return `${m[1]}=${value}`;
+  });
+  while (out.length && out[out.length - 1].trim() === '') out.pop();
+  if (pending.size) {
+    out.push(`# ${title}`);
+    for (const [k, v] of pending) out.push(`${k}=${v}`);
+  }
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, `${out.join('\n')}\n`, { mode: 0o600 });
+  return file;
+}
+
+/** Clave de perfil: mismo criterio que readProfiles() en shared (alias -> MAYUSCULAS sin signos). */
+function platformKey(alias) {
+  return alias.toUpperCase().replace(/[^A-Z0-9]/g, '_');
+}
+
+/** Alias de gateway ya listados en HIKCENTRAL_PROFILES, sin duplicar. */
+function profileAliases(envFile) {
+  const text = existsSync(envFile) ? readFileSync(envFile, 'utf-8') : '';
+  return (parseEnvText(text).HIKCENTRAL_PROFILES ?? '')
+    .split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
+}
+
+/** El gateway exige HTTPS: se guarda solo host[:puerto], sin esquema ni ruta. */
+function cleanGatewayHost(input) {
+  let h = input.trim().replace(/^https?:\/\//i, '');
+  const hadPath = h.includes('/');
+  h = h.split('/')[0];
+  return { host: h, warned: hadPath ? 'ojo: se ha guardado solo el host (sin ruta).' : '' };
+}
+
+async function verifyCentral(host, appKey, appSecret) {
+  const api = await sharedApi();
+  const info = await api.hcPost({ host, appKey, appSecret, timeoutMs: 15000, readOnly: true }, '/api/common/v1/version', {});
+  const rec = info && typeof info === 'object' ? info : {};
+  return {
+    product: rec.produceName ? String(rec.produceName) : undefined,
+    version: rec.softVersion ? String(rec.softVersion) : undefined,
+  };
+}
+
+async function verifyHpp(appKey, appSecret) {
+  const api = await sharedApi();
+  const auth = await api.createHppClient({ appKey, secretKey: appSecret }).ensureAuth();
+  return {
+    area: auth.areaDomain,
+    days: Math.max(0, Math.round((auth.expireTime - Date.now()) / 86400000)),
+  };
+}
+
+function listPlatforms(envFile) {
+  const env = existsSync(envFile) ? parseEnvText(readFileSync(envFile, 'utf-8')) : {};
+  const rows = [];
+  if (env.HIKCENTRAL_HOST || env.HIKCENTRAL_APPKEY) rows.push(['default', env.HIKCENTRAL_HOST || '(sin host)']);
+  for (const alias of profileAliases(envFile)) {
+    rows.push([alias, env[`HIKCENTRAL_PROFILE_${platformKey(alias)}_HOST`] || '(sin host)']);
+  }
+  console.log(`\nHikCentral (${envFile}):`);
+  if (!rows.length) console.log('  (ningun gateway dado de alta)');
+  for (const [alias, host] of rows) console.log(`  ${alias.padEnd(20)} host=${host}`);
+  console.log(`Hik-Partner Pro: ${env.HPP_APP_KEY ? 'APP_KEY configurada' : '(sin configurar)'}`);
+}
+
+async function addCentral(envFile) {
+  let alias = (opt('alias') ?? '').toLowerCase();
+  const isDefault = alias === 'default';
+  if (alias && !isDefault && !ALIAS_RE.test(alias)) {
+    console.error(`Alias invalido: '${alias}'. Usa minusculas, numeros, punto, guion o guion bajo.`);
+    process.exit(2);
+  }
+  if (!alias) {
+    alias = (await ask('Alias del gateway (ej: matriz; "default" para el principal)')).toLowerCase();
+    if (!ALIAS_RE.test(alias) && alias !== 'default') {
+      console.error(`Alias invalido: '${alias}'.`);
+      process.exit(2);
+    }
+  }
+
+  const key = platformKey(alias);
+  const hostK = isDefault ? 'HIKCENTRAL_HOST' : `HIKCENTRAL_PROFILE_${key}_HOST`;
+  const appKeyK = isDefault ? 'HIKCENTRAL_APPKEY' : `HIKCENTRAL_PROFILE_${key}_APPKEY`;
+  const secretK = isDefault ? 'HIKCENTRAL_APPSECRET' : `HIKCENTRAL_PROFILE_${key}_APPSECRET`;
+  const current = existsSync(envFile) ? parseEnvText(readFileSync(envFile, 'utf-8')) : {};
+
+  const existingHost = current[hostK];
+  if (existingHost && !flag('yes')) {
+    console.log(`\nYa existe el gateway '${alias}' en ${envFile} (host=${existingHost}).`);
+    const go = (await ask('Sobrescribir sus credenciales? (s/N)', { defaultValue: 'n' })).toLowerCase();
+    if (!['s', 'si', 'y', 'yes'].includes(go)) {
+      console.log('Cancelado. El .env no se ha tocado.');
+      return;
+    }
+  }
+
+  let hostInput = opt('host') ?? existingHost ?? '';
+  if (!hostInput) hostInput = await ask('Host del gateway (IP o nombre; HTTPS, sin ruta)');
+  if (!hostInput) {
+    console.error('Falta el host del gateway.');
+    process.exit(2);
+  }
+  const { host, warned } = cleanGatewayHost(hostInput);
+  if (warned) console.log(warned);
+
+  console.log(`\nCredenciales de OpenAPI del gateway '${alias}' (Control Client -> Configuracion -> OpenAPI).`);
+  console.log('Se piden sin eco y no se muestran.');
+  const appKey = (await askHidden('appKey: ')).trim();
+  const appSecret = (await askHidden('appSecret: ')).trim();
+  if (!appKey || !appSecret) {
+    console.error('Faltan el appKey o el appSecret. Nada guardado.');
+    process.exit(2);
+  }
+  const repeat = (await askHidden('Repite el appSecret: ')).trim();
+  if (repeat !== appSecret) {
+    console.error('Los appSecret no coinciden. Nada guardado.');
+    process.exit(2);
+  }
+
+  let verified = null;
+  let verifyError = '';
+  if (!flag('no-verify')) {
+    process.stdout.write('Probando contra el gateway (firma HMAC)... ');
+    try {
+      verified = await verifyCentral(host, appKey, appSecret);
+      console.log('OK');
+      const bits = [
+        verified.product && `producto "${verified.product}"`,
+        verified.version && `version ${verified.version}`,
+      ].filter(Boolean);
+      if (bits.length) console.log(`  ${bits.join('  ·  ')}`);
+    } catch (e) {
+      verifyError = e instanceof Error ? e.message : String(e);
+      console.log('FALLO');
+      console.log(`  ${verifyError}`);
+      if (/certificate|self.signed|UNABLE_TO_VERIFY/i.test(verifyError)) {
+        console.log('  Si el gateway usa un certificado propio: exporta HIKCENTRAL_CA_FILE + NODE_EXTRA_CA_CERTS,');
+        console.log('  o repite con --insecure (solo laboratorio).');
+      }
+    }
+  }
+  if (verifyError && !flag('yes')) {
+    console.log('\nLa conexion no ha funcionado con esos datos.');
+    console.log('Guardar de todas formas? (s/N)');
+    const go = (await ask('Guardar? (s/N)', { defaultValue: 'n' })).toLowerCase();
+    if (!['s', 'si', 'y', 'yes'].includes(go)) {
+      console.log('Nada guardado.');
+      return;
+    }
+  }
+
+  const pairs = { [hostK]: host, [appKeyK]: appKey, [secretK]: appSecret };
+  if (!isDefault) {
+    const aliases = profileAliases(envFile);
+    if (!aliases.includes(alias)) aliases.push(alias);
+    pairs.HIKCENTRAL_PROFILES = aliases.join(',');
+  }
+  const file = updateEnvFile(envFile, pairs, `HikCentral '${alias}' (scripts/add-device.mjs)`);
+
+  console.log(`\nGuardado en ${file}`);
+  console.log(`  alias '${alias}' -> ${host}${isDefault ? ' (perfil default)' : ''}`);
+  if (isDefault) console.log('  HIKCENTRAL_HOST / APPKEY / APPSECRET');
+  else console.log(`  HIKCENTRAL_PROFILE_${key}_HOST / _APPKEY / _APPSECRET (+ HIKCENTRAL_PROFILES)`);
+  if (process.platform !== 'win32') console.log('  Permisos: 600 (solo el propietario).');
+  else console.log('  Windows: el archivo hereda los permisos de la carpeta del repo.');
+  console.log('\nYa puedes usarlo:');
+  console.log(isDefault ? '  hc_version {}' : `  hc_version { "gateway": "${alias}" }`);
+  console.log('El server lee el .env al arrancar; si el cliente MCP ya estaba corriendo, reinicialo.');
+  closeLineReader();
+}
+
+async function addHpp(envFile) {
+  const current = existsSync(envFile) ? parseEnvText(readFileSync(envFile, 'utf-8')) : {};
+  if (current.HPP_APP_KEY && !flag('yes')) {
+    console.log(`\nYa hay credenciales de HPP en ${envFile} (valor oculto).`);
+    const go = (await ask('Sobrescribirlas? (s/N)', { defaultValue: 'n' })).toLowerCase();
+    if (!['s', 'si', 'y', 'yes'].includes(go)) {
+      console.log('Cancelado. El .env no se ha tocado.');
+      return;
+    }
+  }
+
+  console.log('\nCredenciales de la app de Hik-Partner Pro (portal -> cuenta de desarrollador).');
+  console.log('Se piden sin eco y no se muestran.');
+  const appKey = (await askHidden('appKey: ')).trim();
+  const appSecret = (await askHidden('appSecret (secretKey): ')).trim();
+  if (!appKey || !appSecret) {
+    console.error('Faltan el appKey o el appSecret. Nada guardado.');
+    process.exit(2);
+  }
+  const repeat = (await askHidden('Repite el appSecret: ')).trim();
+  if (repeat !== appSecret) {
+    console.error('Los appSecret no coinciden. Nada guardado.');
+    process.exit(2);
+  }
+
+  let verified = null;
+  let verifyError = '';
+  if (!flag('no-verify')) {
+    process.stdout.write('Pidiendo un token a la nube... ');
+    try {
+      verified = await verifyHpp(appKey, appSecret);
+      console.log('OK');
+      console.log(`  areaDomain ${verified.area}  ·  token valido ~${verified.days} dias`);
+    } catch (e) {
+      verifyError = e instanceof Error ? e.message : String(e);
+      console.log('FALLO');
+      console.log(`  ${verifyError}`);
+    }
+  }
+  if (verifyError && !flag('yes')) {
+    console.log('\nLa nube ha rechazado esos datos.');
+    console.log('Guardar de todas formas? (s/N)');
+    const go = (await ask('Guardar? (s/N)', { defaultValue: 'n' })).toLowerCase();
+    if (!['s', 'si', 'y', 'yes'].includes(go)) {
+      console.log('Nada guardado.');
+      return;
+    }
+  }
+
+  const file = updateEnvFile(envFile, { HPP_APP_KEY: appKey, HPP_APP_SECRET: appSecret }, 'Hik-Partner Pro (scripts/add-device.mjs)');
+  console.log(`\nGuardado en ${file}  (HPP_APP_KEY / HPP_APP_SECRET)`);
+  if (process.platform !== 'win32') console.log('Permisos: 600 (solo el propietario).');
+  else console.log('Windows: el archivo hereda los permisos de la carpeta del repo.');
+  console.log('\nYa puedes usarlo:  hpp_whoami {}');
+  console.log('El server lee el .env al arrancar; si el cliente MCP ya estaba corriendo, reinicialo.');
+  closeLineReader();
 }
 
 // --- modo web (opcion B) ----------------------------------------------------
@@ -417,16 +698,36 @@ async function runWeb(dir) {
 
 async function main() {
   const dir = resolveSecretDir();
+  const envFile = resolveEnvFile();
+  const central = flag('central');
+  const hpp = flag('hpp');
+
+  if (central && hpp) {
+    console.error('Elige uno: --central o --hpp.');
+    process.exit(2);
+  }
+  if (flag('insecure')) {
+    process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0';
+    console.log('aviso: --insecure desactiva la validacion TLS. Solo para laboratorio, nunca en produccion.');
+  }
 
   if (flag('list')) {
     listDevices(dir);
+    listPlatforms(envFile);
     return;
   }
 
   if (flag('web')) {
+    if (central || hpp) {
+      console.error('--web solo sirve para equipos ISAPI.');
+      process.exit(2);
+    }
     await runWeb(dir);
     return;
   }
+
+  if (central) return addCentral(envFile);
+  if (hpp) return addHpp(envFile);
 
   let alias = (opt('alias') ?? '').toLowerCase();
   let hostInput = opt('host') ?? '';
