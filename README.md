@@ -186,14 +186,21 @@ HIKCENTRAL_USERID=...                # solo para algunos endpoints
 HIKCENTRAL_READONLY=1                # recomendado para terceros
 HIKCENTRAL_TIMEOUT_MS=60000          # gateways on-prem lentos (>10s)
 HIKCENTRAL_CA_FILE=/ruta/ca.pem      # + NODE_EXTRA_CA_CERTS al mismo PEM
+HIKCENTRAL_AUDIT_FILE=C:/ruta/audit.log   # sin esto el audit va a stderr y el cliente no lo ve
 
 HPP_APP_KEY=...
 HPP_APP_SECRET=...
+HPP_READONLY=1                       # recomendado para terceros (deja passthrough en solo GET)
 
 HIKDEVICE_HOST=192.168.10.164        # sin https:// y sin /ISAPI
 HIKDEVICE_USER=...                   # admin DEL GRABADOR, no de HikCentral
 HIKDEVICE_PASS=...
+HIKDEVICE_READONLY=1                 # recomendado para terceros
+HIKDEVICE_PROFILES=sucursal-norte,matriz   # obligatorio con más de un equipo
 ```
+
+Los tres `*_READONLY=1` vienen comentados en `.env.example` con la misma
+recomendación: déjalos puestos si el cliente es alguien que no seas tú.
 
 Los servidores también aceptan `HIKCENTRAL_ENV_FILE`, `HPP_ENV_FILE` y
 `HIKDEVICE_ENV_FILE` para apuntar a otro `.env`. Busca en `cwd`, `..` y
@@ -232,9 +239,12 @@ config de Claude Desktop clásico vs Store, y tabla de síntomas):
 
 ## Modelo de seguridad
 
-- **Solo lectura por defecto.** `HIKCENTRAL_READONLY=1` y `HIKDEVICE_READONLY=1`
-  desregistran las tools de escritura (enforcement, no cortesía: `runTool`
-  también las rechaza si se invocan directo).
+- **Solo lectura por defecto.** `HIKCENTRAL_READONLY=1`, `HIKDEVICE_READONLY=1`
+  y `HPP_READONLY=1` desregistran las tools de escritura (enforcement, no
+  cortesía: `runTool` también las rechaza si se invocan directo, sin tocar la
+  red). En HPP el gate deja registrada `hpp_isapi_passthrough` pero **solo con
+  `GET`**, que es el handoff de lectura a un grabador remoto; `PUT`/`POST`/
+  `DELETE` es ISAPI crudo y va detrás del mismo flag.
 - Toda escritura exige **confirmación explícita** (`confirmed: true`) **y**
   soporta `dry_run`, que por defecto no envía nada.
 - **Secretos solo por entorno.** Los errores listan nombres de variables, nunca
@@ -289,8 +299,8 @@ Códigos de error: `servers/hikcentral-mcp/APENDICE-A.md`.
 ```
 packages/shared/            auth (HMAC, Digest), paging, audit, redacción, XML de ISAPI
 servers/hikcentral-mcp/     26 tools  · README + LIMITACIONES + APENDICE-A
-servers/hikpartnerpro-mcp/  10 tools  · incluye el alta de equipo en la nube
-servers/hikdevice-mcp/      22 tools  · canales, eventos push y SMART test/reboot
+servers/hikpartnerpro-mcp/  16 tools  · alta de equipo, armado, webhook, ISAPI remoto
+servers/hikdevice-mcp/      23 tools  · canales, eventos push y SMART test/reboot
 secrets/                    credenciales por equipo (git-ignored)
 doc/                        PDFs del fabricante + el OpenAPI de HikCentral
 docs/superpowers/           specs y planes de implementación

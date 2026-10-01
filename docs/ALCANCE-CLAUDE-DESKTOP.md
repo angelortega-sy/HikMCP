@@ -1,0 +1,65 @@
+# Qué puede y qué no puede hacer Claude Desktop con los HikMCP
+
+Resumen honesto para presentar el proyecto. Todo verificado contra el cableado
+real de `docs/CONEXION-CLIENTES.md`; lo que no está verificado se dice como tal.
+
+## Sí puede
+
+- **Los 65 tools de los 3 servers.** 26 `hc_*` + 23 `hd_*` + 16 `hpp_*`, en la
+  cuenta gratuita. No hace falta plan de pago: son MCP locales por stdio.
+- **Consultar todo el parque en una llamada.** `hc_site_health` (gateway: versión,
+  grabadores, cámaras en línea/caídas) + `hd_site_health` (ISAPI: disco real,
+  SMART, causa por cámara). Se complementan: el gateway no ve el disco, ISAPI no
+  sabe la IP del equipo.
+- **Mover hardware**, con doble puerta: `confirmed:true` + `dry_run:true` por
+  defecto. PTZ, puertas, reinicio del grabador, SMART test.
+- **Buscar en los manuales del fabricante sin conexión.** `hc_knowledge_search`,
+  `hd_knowledge_search`, `hpp_knowledge_search` sobre `.knowledge/` (tus PDFs).
+  No piden credenciales y funcionan aunque no haya nada configurado.
+- **Consultar un grabador remoto por la nube.** `hpp_isapi_passthrough` con
+  `GET` alcanza un equipo que no está en tu red local. Verificado en vivo contra
+  el NVR del laboratorio: devolvió el `deviceInfo` real por la nube.
+- **Ver una cámara en el navegador.** `hc_view_camera` sirve un player en
+  `127.0.0.1` con token de un solo uso.
+
+## No puede
+
+- **Correr los scripts del repo.** `pnpm listen-events` (el receptor de alarmas
+  push), `pnpm add-device` (alta de credenciales), `pnpm selfcheck`. Son scripts
+  a propósito, no tools: abren puertos o piden contraseñas. Hay que lanzarlos
+  desde una terminal. La consecuencia concreta: **el push de alarmas no
+  funciona solo con Claude**, necesita el receptor corriendo aparte.
+- **Ver el log de un receptor que nadie lanzó.** Mismo motivo.
+- **Darse de alta a sí mismo un equipo.** `hpp_device_add` necesita el
+  `validateCode` impreso en la etiqueta del equipo, y la contraseña va por
+  terminal (`pnpm add-device`), nunca por el chat.
+- **Conectar a ChatGPT.** Los 3 servers son stdio; un Custom Connector exige
+  HTTPS remoto con OAuth 2.1. Es otra categoría de producto.
+- **Confiar en que una respuesta de 403 es un bug.** Varias cosas dan 403 en
+  este firmware *con cuenta administradora*: `hd_event_http_test`, DELETE de
+  canal, lectura de capabilities. Las tools lo dicen explícito en vez de
+  inventar. Presentarlo así es una ventaja, no un defecto.
+
+## El detalle que se confunde siempre
+
+"Claude no puede hacer X" casi nunca es del cliente: es que el server sirve
+`dist/`, no `src/`. Si recompilaste y la tool no aparece, es falta de
+reinicio. En Claude Desktop significa **Quit desde la bandeja** (cerrar la
+ventana no basta). El orden de diagnóstico está en
+`docs/CONEXION-CLIENTES.md` §5.
+
+## Lo más fácil de Trinity: leer, no escribir
+
+Si el cliente es alguien que no eres tú, la recomendación es activar los tres
+flags y en `.env`:
+
+```sh
+HIKCENTRAL_READONLY=1
+HIKDEVICE_READONLY=1
+HPP_READONLY=1
+```
+
+Quedan 55 tools de solo lectura. Desaparecen las 13 de escritura (6 + 7 + 3
+puras) y `hpp_isapi_passthrough` queda con `GET` únicamente. El gate es
+enforcement en `runTool`, no una anotación: aunque el cliente intente llamar
+una tool desregistrada por nombre, se rechaza sin tocar la red.
