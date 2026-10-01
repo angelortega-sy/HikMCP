@@ -1,0 +1,71 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.4ngel0rtega/hikcentral-mcp",
+  "description": "MCP server for HikCentral Professional (Artemis OpenAPI/HMAC) — 26 tools for cameras, doors, PTZ, alarms, health and offline manual search. On-prem blast-radius, read-only by default.",
+  "repository": {
+    "url": "https://github.com/4ngel0rtega/HikMCP",
+    "source": "github"
+  },
+  "version": "1.5.0",
+  "packages": [
+    {
+      "registryType": "npm",
+      "identifier": "@hikmcp/hikcentral-mcp",
+      "version": "1.5.0",
+      "transport": {
+        "type": "stdio"
+      },
+      "environmentVariables": [
+        {
+          "name": "HIKCENTRAL_HOST",
+          "description": "HikCentral gateway URL (https://host, without /ISAPI)",
+          "isRequired": true,
+          "isSecret": false,
+          "format": "string"
+        },
+        {
+          "name": "HIKCENTRAL_APPKEY",
+          "description": "Artemis appKey (HMAC) — identifies the platform user",
+          "isRequired": true,
+          "isSecret": true,
+          "format": "string"
+        },
+        {
+          "name": "HIKCENTRAL_APPSECRET",
+          "description": "Artemis appSecret (HMAC) — paired with appKey",
+          "isRequired": true,
+          "isSecret": true,
+          "format": "string"
+        },
+        {
+          "name": "HIKCENTRAL_USERID",
+          "description": "Optional HikCentral userId required by some endpoints",
+          "isRequired": false,
+          "isSecret": false,
+          "format": "string"
+        },
+        {
+          "name": "HIKCENTRAL_READONLY",
+          "description": "Set to 1 to deregister write tools (PTZ/doors/alarm/download)",
+          "isRequired": false,
+          "isSecret": false,
+          "format": "string"
+        },
+        {
+          "name": "HIKCENTRAL_CA_FILE",
+          "description": "PEM CA bundle for self-signed gateway TLS (also set NODE_EXTRA_CA_CERTS to same path)",
+          "isRequired": false,
+          "isSecret": false,
+          "format": "string"
+        },
+        {
+          "name": "HIKCENTRAL_TIMEOUT_MS",
+          "description": "HTTP timeout for slow on-prem gateways (default 60000)",
+          "isRequired": false,
+          "isSecret": false,
+          "format": "number"
+        }
+      ]
+    }
+  ]
+}

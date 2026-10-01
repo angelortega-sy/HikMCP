@@ -32,8 +32,20 @@ const server = new McpServer({ name: 'hikdevice-mcp', version: VERSION });
 // `device` selects a named profile (alias only, never credentials). With a
 // single device it is accepted and ignored (default).
 const dev = { device: z.string().optional() };
+const annFor = (name: string) => {
+  const def = TOOL_DEFS.find((t) => t.name === name);
+  const isWrite = def?.write ?? false;
+  const isLocal = name.endsWith('_knowledge_search');
+  return {
+    title: name,
+    readOnlyHint: !isWrite,
+    destructiveHint: isWrite,
+    idempotentHint: !isWrite,
+    openWorldHint: !isLocal,
+  };
+};
 const wrap = (name: string, shape: Record<string, z.ZodTypeAny>, description?: string) =>
-  server.tool(name, description ?? `${name} (Hikvision device / ISAPI)`, shape, async (args) => {
+  server.tool(name, description ?? `${name} (Hikvision device / ISAPI)`, shape, annFor(name), async (args) => {
     profiles = loader.load();
     return { content: [{ type: 'text', text: JSON.stringify(redact(await runTool(name, args, loader)), null, 2) }] };
   });
@@ -41,7 +53,7 @@ const wrap = (name: string, shape: Record<string, z.ZodTypeAny>, description?: s
 // registering it through `wrap` would make it fail alongside the device tools
 // on an unconfigured install, which defeats its purpose.
 const wrapLocal = (name: string, description: string, shape: Record<string, z.ZodTypeAny>) =>
-  server.tool(name, description, shape, async (args) => ({
+  server.tool(name, description, shape, annFor(name), async (args) => ({
     content: [{ type: 'text', text: JSON.stringify(redact(await runTool(name, args, loader)), null, 2) }],
   }));
 
@@ -70,6 +82,16 @@ if (visible.has('hd_channel_add')) wrap('hd_channel_add', { ...channelAddBody.sh
 if (visible.has('hd_channel_remove')) wrap('hd_channel_remove', { ...channelRemoveBody.shape, ...dev }, 'hd_channel_remove (Hikvision device / ISAPI) — WRITE: elimina un canal del grabador (DELETE /ContentMgmt/InputProxy/channels/<id>). El canal deja de existir en el NVR y sus grabaciones quedan sin canal asociado, asi que exige confirmed:true y por defecto va como dry_run: dice que path borraria, sin borrarlo. Util para deshacer una prueba de hd_channel_add o para retirar una camara que ya no esta.');
 if (visible.has('hd_smart_test')) wrap('hd_smart_test', { ...smartBody.shape, ...dev });
 if (visible.has('hd_reboot')) wrap('hd_reboot', { ...rebootBody.shape, ...dev });
+
+server.prompt('salud-equipo', 'Salud completa del grabador: discos, canales y montajes en un orden correcto.', { device: z.string().optional().describe('alias del equipo (HIKDEVICE_PROFILES); omitir si solo hay uno'), diskWarnPercent: z.coerce.number().optional().describe('umbral warning % disco, default 80'), diskCriticalPercent: z.coerce.number().optional().describe('umbral critico % disco, default 90'), includeEvents: z.boolean().optional().describe('true = incluye ventana de alarmas via Arming Mode') }, async ({ device, diskWarnPercent, diskCriticalPercent, includeEvents }) => ({
+  messages: [{ role: 'user', content: { type: 'text', text: `Evalua la salud del grabador${device ? ` ${device}` : ''}.\n\n1) Llama hd_site_health${device ? ' device:\"' + device + '\"' : ''}${diskWarnPercent !== undefined || diskCriticalPercent !== undefined || includeEvents ? ' con ' + JSON.stringify({ ...(diskWarnPercent !== undefined ? { diskWarnPercent } : {}), ...(diskCriticalPercent !== undefined ? { diskCriticalPercent } : {}), ...(includeEvents !== undefined ? { includeEvents } : {}) }) : ''} — ya correlaciona discos/canales/montajes.\n2) Interpreta: status critical si algun finding critical; degraded[] = endpoint fallido (STORAGE_UNREPORTED/CHANNEL_STATUS_UNREPORTED = UNKNOWN, no \"sin discos\"). channel.state es \"online\"|\"offline\"|\"unknown\" (isapi devuelve string \"true\"/\"false\" — nunca compares truthy). Cada offline trae detect + advice accionable.\n3) Si hay DISK_FULL/DISK_HEALTH profundiza con hd_storage_checks / hd_smart_test; si NO_STORAGE_MOUNTS revisa hd_storage_mounts / hd_record_tracks.` } }],
+}));
+server.prompt('diagnostico-canales', 'Diagnostica camaras offline: separa cable/power de credenciales/protocolo.', { device: z.string().optional() }, async ({ device }) => ({
+  messages: [{ role: 'user', content: { type: 'text', text: `Diagnostica canales del grabador${device ? ` ${device}` : ''}.\n\n1) hd_channel_status${device ? ' device:\"' + device + '\"' : ''} — lee state ya resuelto (online/offline/unknown) y detect/advice por canal. \"unknown\" = campo ausente, no offline.\n2) hd_net_check${device ? ' device:\"' + device + '\" discover:true' : ' discover:true'} — correlaciona reachability: host_up = algo respondio, ports_closed = IP viva sin servicio, host_down = sin ruta/power. Un ECONNREFUSED no es host caido.\n3) Cruza: offline + host_down = cable/PoE/power; offline + host_up = credenciales/protocolo (revisa chanDetectResult=userLocked/protocol). Si no hay candidatas, hd_channel_search lista camaras adoptables.\n4) Reporta por canal: id/ip/state/detect/advice + veredicto de red.` } }],
+}));
+server.prompt('inspeccionar-almacenamiento', 'Inspecciona discos y donde se esta grabando.', { device: z.string().optional() }, async ({ device }) => ({
+  messages: [{ role: 'user', content: { type: 'text', text: `Inspecciona almacenamiento${device ? ` de ${device}` : ''}.\n\n1) hd_storage_checks${device ? ' device:\"' + device + '\"' : ''} — capacidad/freeSpace en MB (tambien GB/usedPercent derivados). /ContentMgmt/Storage/hdd es el unico path valido (/Storage/checks da 403).\n2) hd_storage_mounts + hd_record_tracks — confirman donde se escribe realmente; un disco healthy sin mount no graba.\n3) Si un disco reporta status != ok usa hd_smart_test hddId + action:\"status\" (read) y solo con confirmed:true + dry_run:false para action:\"start\".` } }],
+}));
 
 if (profiles.length && profiles[0].readOnly) console.error(`hikdevice-mcp in READONLY mode: ${TOOL_DEFS.filter((t) => t.write).map((t) => t.name).join(', ')} disabled.`);
 

@@ -1,0 +1,36 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.4ngel0rtega/hikpartnerpro-mcp",
+  "description": "MCP server for Hik-Partner Pro cloud (OpenAPI Bearer) — 10 tools for partner sites, devices, alarms and offline manual search. Cloud blast-radius.",
+  "repository": {
+    "url": "https://github.com/4ngel0rtega/HikMCP",
+    "source": "github"
+  },
+  "version": "1.5.0",
+  "packages": [
+    {
+      "registryType": "npm",
+      "identifier": "@hikmcp/hikpartnerpro-mcp",
+      "version": "1.5.0",
+      "transport": {
+        "type": "stdio"
+      },
+      "environmentVariables": [
+        {
+          "name": "HPP_APP_KEY",
+          "description": "Hik-Partner Pro OpenAPI appKey (Bearer) for cloud account",
+          "isRequired": true,
+          "isSecret": true,
+          "format": "string"
+        },
+        {
+          "name": "HPP_APP_SECRET",
+          "description": "Hik-Partner Pro OpenAPI appSecret (Bearer) paired with HPP_APP_KEY",
+          "isRequired": true,
+          "isSecret": true,
+          "format": "string"
+        }
+      ]
+    }
+  ]
+}

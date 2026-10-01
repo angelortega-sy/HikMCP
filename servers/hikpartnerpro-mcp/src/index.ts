@@ -30,8 +30,19 @@ function readHppConfigSafe(env: NodeJS.ProcessEnv) {
 }
 const getClient = (): HppClient => (client ??= createHppClient(readHppConfig(process.env)));
 
+const annFor = (name: string) => {
+  const isWrite = name === 'hpp_device_add';
+  const isLocal = name === 'hpp_knowledge_search';
+  return {
+    title: name,
+    readOnlyHint: !isWrite,
+    destructiveHint: isWrite,
+    idempotentHint: !isWrite,
+    openWorldHint: !isLocal,
+  };
+};
 const wrap = (name: string, shape: Record<string, z.ZodTypeAny>, description: string) =>
-  server.tool(name, description, shape, async (args) => ({
+  server.tool(name, description, shape, annFor(name), async (args) => ({
     content: [{ type: 'text', text: JSON.stringify(redact(await runTool(name, args, { client: getClient() })), null, 2) }],
   }));
 
@@ -39,7 +50,7 @@ const wrap = (name: string, shape: Record<string, z.ZodTypeAny>, description: st
 // getClient() (which throws when HPP_APP_KEY/SECRET are absent). runTool
 // early-returns for it, so the null client is never used.
 const wrapLocal = (name: string, shape: Record<string, z.ZodTypeAny>, description: string) =>
-  server.tool(name, description, shape, async (args) => ({
+  server.tool(name, description, shape, annFor(name), async (args) => ({
     content: [{ type: 'text', text: JSON.stringify(redact(await runTool(name, args, { client: null })), null, 2) }],
   }));
 
@@ -56,6 +67,13 @@ wrap('hpp_events_poll', {}, 'hpp_events_poll (HikPartner Pro) — drena la cola 
 wrap('hpp_alarm_picture', { deviceSerial: z.string().min(1), channelNo: z.number().int().min(1) }, 'hpp_alarm_picture (HikPartner Pro) — URL de la foto de evidencia de una alarma. La imagen puede venir cifrada (isEncrypt); devuelve la URL, no la imagen.');
 wrapLocal('hpp_knowledge_search', knowledgeBody.shape, 'hpp_knowledge_search (HikPartner Pro) — offline lexical search over the local HPP manual corpus (.knowledge/raw). No cloud, no credentials. Answers error codes, endpoint names and field contracts from the official docs.');
 wrap('hpp_device_add', deviceAddBody.shape, 'hpp_device_add (HikPartner Pro) — WRITE: registra un equipo en un sitio de la cuenta cloud (POST /v2/device/add) a partir del deviceSerial y el validateCode impresos en la etiqueta del equipo. Une el equipo al siteId indicado. Exige confirmed:true y por defecto corre en dry_run (imprime el cuerpo exacto sin enviarlo). El validateCode no se devuelve nunca. Comprueba el siteId real con hpp_site_list antes de usarlo.');
+
+server.prompt('resumen-sitios', 'Resumen del parque HPP: sitios y equipos online/offline.', {}, async () => ({
+  messages: [{ role: 'user', content: { type: 'text', text: `Resume el parque HikPartner Pro.\n\n1) hpp_whoami — confirma areaDomain y validez del token (validity_days).\n2) hpp_site_list pageNo:1 pageSize:50 — pagina hasta has_more:false (respeta total/returned/has_more).\n3) Por cada siteID usa hpp_device_list siteID:... pageNo:1 (y onlineOnly:true si solo quieres online) — identifica equipos offline.\n4) Reporta: total sitios, total equipos, cuantos offline, y lista por sitio.` } }],
+}));
+server.prompt('estado-dispositivo', 'Estado completo de un equipo cloud: ficha, firmware y canales.', { deviceSerial: z.string().min(1).describe('serial del equipo (etiqueta)') }, async ({ deviceSerial }) => ({
+  messages: [{ role: 'user', content: { type: 'text', text: `Estado del equipo ${deviceSerial}.\n\n1) hpp_device_info deviceSerial:\"${deviceSerial}\" — modelo/categoria/firmware/fecha alta.\n2) hpp_upgrade_state deviceSerial:\"${deviceSerial}\" — upgradeState/progress/latestVersion.\n3) hpp_camera_list deviceSerial:\"${deviceSerial}\" — canales suscritos (no todos los fisicos).\n4) Si hay alarma reciente, hpp_alarm_picture deviceSerial:\"${deviceSerial}\" channelNo:<n> — devuelve URL (puede venir cifrada isEncrypt=true, no es imagen directa) y hpp_events_poll para drenar la cola (duplicate_risk=true = posible duplicado por ACK fallido).` } }],
+}));
 
 export { TOOL_NAMES };
 
