@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { runTool } from '../src/tools.js';
 import type { HcConfig } from '@hikmcp/shared';
 
@@ -59,5 +59,50 @@ describe('read tools', () => {
     expect(entry.tool).toBe('hc_version');
     expect(entry.ok).toBe(true);
     write.mockRestore();
+  });
+});
+
+describe('hc_preview_urls camera state (offline URL is not a working camera)', () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+  });
+
+  it('echoes the id and flags an offline camera instead of handing a bare URL', async () => {
+    vi.mocked(hcPostPaged).mockResolvedValueOnce([
+      { cameraIndexCode: 'c1', status: 1 },
+      { cameraIndexCode: 'c2', status: 2 },
+    ]);
+    vi.mocked(hcPost).mockResolvedValue({ url: 'rtsp://x', authentication: 'q' });
+    const out = await runTool('hc_preview_urls', { cameraIds: ['c1', 'c2'] }, dummyCfg) as Record<string, unknown>[];
+    expect(out[0]).toMatchObject({ cameraIndexCode: 'c1', url: 'rtsp://x', state: 'online' });
+    expect(out[0]).not.toHaveProperty('warning');
+    expect(out[1]).toMatchObject({ cameraIndexCode: 'c2', url: 'rtsp://x', state: 'offline' });
+    expect(String(out[1].warning)).toMatch(/offline/i);
+  });
+
+  it('an undocumented status is unknown with a warning, never offline', async () => {
+    vi.mocked(hcPostPaged).mockResolvedValueOnce([{ cameraIndexCode: 'c1', status: 9 }]);
+    vi.mocked(hcPost).mockResolvedValue({ url: 'rtsp://x' });
+    const out = await runTool('hc_preview_urls', { cameraIds: ['c1'] }, dummyCfg) as Record<string, unknown>[];
+    expect(out[0]).toMatchObject({ state: 'unknown' });
+    expect(String(out[0].warning)).toMatch(/unknown/i);
+    expect(String(out[0].warning)).not.toMatch(/offline/);
+  });
+
+  it('a camera missing from inventory gets no state, not a guessed one', async () => {
+    vi.mocked(hcPostPaged).mockResolvedValueOnce([{ cameraIndexCode: 'other', status: 1 }]);
+    vi.mocked(hcPost).mockResolvedValue({ url: 'rtsp://x' });
+    const out = await runTool('hc_preview_urls', { cameraIds: ['c1'] }, dummyCfg) as Record<string, unknown>[];
+    expect(out[0]).toMatchObject({ cameraIndexCode: 'c1', url: 'rtsp://x' });
+    expect(out[0]).not.toHaveProperty('state');
+    expect(out[0]).not.toHaveProperty('warning');
+  });
+
+  it('degrades to URLs without state when the inventory read fails', async () => {
+    vi.mocked(hcPostPaged).mockRejectedValueOnce(new Error('boom'));
+    vi.mocked(hcPost).mockResolvedValue({ url: 'rtsp://x' });
+    const out = await runTool('hc_preview_urls', { cameraIds: ['c1'] }, dummyCfg) as Record<string, unknown>[];
+    expect(out[0].url).toBe('rtsp://x');
+    expect(out[0]).not.toHaveProperty('state');
   });
 });

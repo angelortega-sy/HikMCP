@@ -116,4 +116,25 @@ describe('hc_view_camera', () => {
     expect(String(out.playerFile)).not.toContain('..');
     spy.mockRestore();
   });
+
+  it('an offline camera still gets a page, but carries state + warning (no blind URL)', async () => {
+    const spy = stubGateway((path) => (path.includes('previewURLs')
+      ? { url: 'http://x/live.m3u8' }
+      : { total: 1, list: [{ cameraIndexCode: '193', cameraName: 'Caida', status: 2 }] }));
+    const out = await runTool('hc_view_camera', { cameraId: '193' }, cfg) as Record<string, unknown>;
+    expect(out.state).toBe('offline');
+    expect(String(out.warning)).toMatch(/offline/);
+    expect(existsSync(String(out.playerFile))).toBe(true);
+    spy.mockRestore();
+  });
+
+  it('an online camera carries state and no warning', async () => {
+    const spy = stubGateway((path) => (path.includes('previewURLs')
+      ? { url: 'http://x/live.m3u8' }
+      : { total: 1, list: [{ cameraIndexCode: '193', cameraName: 'Viva', status: 1 }] }));
+    const out = await runTool('hc_view_camera', { cameraId: '193' }, cfg) as Record<string, unknown>;
+    expect(out.state).toBe('online');
+    expect(out).not.toHaveProperty('warning');
+    spy.mockRestore();
+  });
 });

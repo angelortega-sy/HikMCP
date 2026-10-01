@@ -322,14 +322,39 @@ async function runInner(name: string, args: Record<string, unknown>, cfg: HcConf
       // an agent that has no way to know no browser opens it (observed live
       // 2026-10-01). The gateway payload stays untouched; we add what opens it,
       // the same rule `state` follows for camera rows.
+      //
+      // Second blind spot (fixed here): the gateway hands back a URL even for
+      // a camera that is DOWN, so a bare URL also reads as "the camera works".
+      // One inventory read maps every requested id to its translated state
+      // (gatewayState: 1-online, 2-offline, else unknown); a failed lookup
+      // degrades to the old shape instead of failing the whole call.
       const info = describeProtocol(p.protocol);
+      let stateOf: Map<string, string> | null = null;
+      try {
+        const cams = await hcPostPaged(cfg, '/api/resource/v1/cameras', { pageNo: 1, pageSize: 100 });
+        if (Array.isArray(cams)) {
+          stateOf = new Map(
+            (cams as Record<string, unknown>[])
+              .filter((c) => c && typeof c === 'object' && typeof c.cameraIndexCode === 'string')
+              .map((c) => [c.cameraIndexCode as string, gatewayState(c.status)]),
+          );
+        }
+      } catch { /* degraded: URLs without state */ }
       const out: unknown[] = [];
       for (const cameraIndexCode of p.cameraIds) {
         const data = await hcPost(cfg, '/api/video/v1/cameras/previewURLs', {
           cameraIndexCode, streamType: p.streamType, protocol: p.protocol, transmode: p.transmode,
         });
         const base = data && typeof data === 'object' && !Array.isArray(data) ? (data as Record<string, unknown>) : {};
-        out.push({ ...base, protocol: p.protocol, browser: info.browser, opens_with: info.opens_with, advice: info.advice });
+        const state = stateOf?.get(cameraIndexCode);
+        out.push({
+          cameraIndexCode,
+          ...base,
+          ...(state ? { state } : {}),
+          ...(state === 'offline' ? { warning: 'Camera is offline (status 2): this URL will not play until the camera is back. Check hc_site_health / hc_camera_list for the cause.' } : {}),
+          ...(state === 'unknown' ? { warning: 'Camera state is unknown (no documented status): this URL may not play. Check hc_site_health before trusting it.' } : {}),
+          protocol: p.protocol, browser: info.browser, opens_with: info.opens_with, advice: info.advice,
+        });
       }
       return out;
     }
@@ -340,13 +365,18 @@ async function runInner(name: string, args: Record<string, unknown>, cfg: HcConf
       }) as { url?: string } | null;
       if (!data?.url) throw new Error('Gateway returned no stream URL for this camera.');
       // Best effort: a friendlier title, but never fail the whole call on it.
+      // The same row also carries the camera's liveness (status 2 = offline):
+      // the gateway returns a URL even for a down camera, so the state rides
+      // along instead of letting a dead URL read as "here is your video".
       let name: string | undefined;
+      let state: string | null = null;
       try {
         const cams = await hcPostPaged(cfg, '/api/resource/v1/cameras', { pageNo: 1, pageSize: 100 });
-        const hit = (cams as { cameraIndexCode?: string; cameraName?: string }[] | undefined)
+        const hit = (cams as { cameraIndexCode?: string; cameraName?: string; status?: unknown }[] | undefined)
           ?.find((c) => c.cameraIndexCode === p.cameraId);
         if (hit?.cameraName) name = hit.cameraName;
-      } catch { /* name is cosmetic */ }
+        if (hit) state = gatewayState(hit.status);
+      } catch { /* name/state are cosmetic */ }
       const html = renderPlayerHtml({ cameraId: p.cameraId, cameraName: name, url: data.url, protocol: p.protocol, live: true });
       const playerFile = writePlayer(html, p.cameraId);
       // Serve the same page over loopback as well: a file:// page cannot pull
@@ -371,6 +401,9 @@ async function runInner(name: string, args: Record<string, unknown>, cfg: HcConf
       }
       return {
         cameraId: p.cameraId, cameraName: name ?? null, protocol: p.protocol,
+        ...(state ? { state } : {}),
+        ...(state === 'offline' ? { warning: 'Camera is offline (status 2): the player will load but the stream will not play until the camera is back.' } : {}),
+        ...(state === 'unknown' ? { warning: 'Camera state is unknown (no documented status): the stream may not play. Check hc_site_health before trusting it.' } : {}),
         browser: info.browser, opens_with: info.opens_with, advice: info.advice,
         playerFile,
         playerUrl: served?.url ?? null,
