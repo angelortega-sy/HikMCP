@@ -5,7 +5,7 @@ real de `docs/CONEXION-CLIENTES.md`; lo que no está verificado se dice como tal
 
 ## Sí puede
 
-- **Los 68 tools de los 3 servers.** 26 `hc_*` + 26 `hd_*` + 16 `hpp_*`, en la
+- **Los 70 tools de los 3 servers.** 27 `hc_*` + 26 `hd_*` + 17 `hpp_*`, en la
   cuenta gratuita. No hace falta plan de pago: son MCP locales por stdio.
 - **Consultar todo el parque en una llamada.** `hc_site_health` (gateway: versión,
   grabadores, cámaras en línea/caídas) + `hd_site_health` (ISAPI: disco real,
@@ -19,11 +19,12 @@ real de `docs/CONEXION-CLIENTES.md`; lo que no está verificado se dice como tal
 - **Consultar un grabador remoto por la nube.** `hpp_isapi_passthrough` con
   `GET` alcanza un equipo que no está en tu red local. Verificado en vivo contra
   el NVR del laboratorio: devolvió el `deviceInfo` real por la nube.
-- **Diagnosticarse a sí mismo.** `hd_doctor` responde "por qué no me conecta"
+- **Diagnosticarse a sí mismo.** Los tres servers tienen su doctor:
+  `hd_doctor`, `hc_doctor` y `hpp_doctor` responden "por qué no me conecta"
   dentro de la conversación, con la configuración que el proceso resolvió de
   verdad y un arreglo por hallazgo. Es la pieza que convierte un ticket en
-  una respuesta. Hoy solo existe en hikdevice: para `hc_*` y `hpp_*` el
-  diagnóstico equivalente es `pnpm selfcheck` desde una terminal.
+  una respuesta. No necesitan credenciales para responder eso, y con
+  `probe:true` contactan la red para separar "config mal" de "red caída".
 - **Ver una cámara en el navegador.** `hc_view_camera` sirve un player en
   `127.0.0.1` con token de un solo uso.
 - **Escuchar alarmas push sin abrir una terminal.** `hd_event_watch` bindea el

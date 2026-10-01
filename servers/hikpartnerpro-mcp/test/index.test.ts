@@ -3,13 +3,14 @@ import { TOOL_NAMES } from '../src/toolNames.js';
 import { runTool, HPP_WRITE_TOOLS, hppReadOnlyEnv } from '../src/tools.js';
 
 describe('tool registry', () => {
-  it('exposes exactly the 16 tools, four of them writes', () => {
+  it('exposes exactly the 17 tools, four of them writes', () => {
     expect(TOOL_NAMES).toEqual([
       'hpp_whoami', 'hpp_site_list', 'hpp_device_list', 'hpp_camera_list',
       'hpp_device_info', 'hpp_upgrade_state', 'hpp_events_poll', 'hpp_alarm_picture',
       'hpp_knowledge_search', 'hpp_device_add',
       'hpp_site_health', 'hpp_defence_get', 'hpp_defence_set',
       'hpp_webhook_query', 'hpp_webhook_save', 'hpp_isapi_passthrough',
+      'hpp_doctor',
     ]);
   });
   it('has no write tool other than hpp_device_add and hpp_defence_set', () => {

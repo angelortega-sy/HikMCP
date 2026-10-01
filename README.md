@@ -7,10 +7,10 @@ cliente de red.
 
 | Servidor | Plataforma | API | Tools | Verificado en vivo |
 | --- | --- | --- | --- | --- |
-| `servers/hikcentral-mcp` | HikCentral Professional (on-prem) | Artemis OpenAPI, HMAC | 26 `hc_*` (20 read + 6 write) | V3.1.0.0 |
-| `servers/hikpartnerpro-mcp` | Hik-Partner Pro (cloud) | OpenAPI V2.15.500, Bearer | 16 `hpp_*` (12 read + 4 write) | gateway real |
+| `servers/hikcentral-mcp` | HikCentral Professional (on-prem) | Artemis OpenAPI, HMAC | 27 `hc_*` (21 read + 6 write) | V3.1.0.0 |
+| `servers/hikpartnerpro-mcp` | Hik-Partner Pro (cloud) | OpenAPI V2.15.500, Bearer | 17 `hpp_*` (13 read + 4 write) | gateway real |
 | `servers/hikdevice-mcp` | ISAPI nativa del grabador | Digest MD5, HTTP puerto 80 | 26 `hd_*` (19 read + 7 write) | V4.90.310 |
-| `packages/shared` | — | — | — | 554 tests en total |
+| `packages/shared` | - | - | - | 571 tests en total |
 
 ## Por qué tres servidores y no uno
 
@@ -309,10 +309,10 @@ docs/superpowers/           specs y planes de implementación
 ## Empezar por aquí
 
 Si algo no arranca o una tool no aparece, ve a `pnpm selfcheck` antes de nada.
-Para la pregunta equivalente **desde dentro de la conversación**, `hd_doctor`
-contesta por qué hikdevice no conecta usando la config que el proceso resolvió
-de verdad, y cada hallazgo trae su arreglo. Los otros dos servers aún no lo
-tienen: ahí el diagnóstico es `pnpm selfcheck` o el log del cliente.
+Para la pregunta equivalente **desde dentro de la conversación**, los tres
+servers tienen su doctor: `hd_doctor`, `hc_doctor` y `hpp_doctor` contestan por
+qué no conectan usando la config que el proceso resolvió de verdad, y cada
+hallazgo trae su arreglo.
 
 Después, las dos primeras tools de la lista son las que dan la respuesta
 completa con una sola llamada, y cada finding dice qué tool hay que usar para

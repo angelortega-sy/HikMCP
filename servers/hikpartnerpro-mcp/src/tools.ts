@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { auditLog, HppError, fetchPage, searchManuals, type HppClient } from '@hikmcp/shared';
+import { auditLog, blankDeclaredValues, fetchPage, Findings, HppError, readonlyFinding, searchManuals, type HppClient } from '@hikmcp/shared';
 import { pollEvents } from './events.js';
 
 export interface RunToolDeps { client: HppClient | null; readOnly?: boolean; }
@@ -88,6 +88,81 @@ export const transparentBody = z.object({
   dry_run: z.boolean().default(true),
 });
 
+// hpp_doctor: the cloud's own trap list, same shape and same reasoning as
+// hc_doctor/hd_doctor. This server has three ways to fail that a client cannot
+// see and cannot guess: the AppKey is provisioned for a different region (the
+// token host is fixed, but areaDomain comes back from the token call, so a wrong
+// region shows up as an empty data block, not an error), the token lives 7 days
+// and nobody sees it expire, and HPP_READONLY may have quietly removed half the
+// catalog. probe is off by default: the question is answerable offline.
+export const doctorBody = z.object({ probe: z.boolean().default(false) });
+
+const DOCTOR_NOTE = 'This tool never contacts the cloud unless probe:true, and never prints a secret value. Its output is safe to paste into a ticket.';
+
+/**
+ * Every check is a finding, never a throw. A doctor that crashes on the broken
+ * configuration is useless exactly when it is needed — that is the whole reason
+ * this exists instead of a pnpm script.
+ */
+async function hppDoctor(probe: boolean, client: HppClient | null, readOnly: boolean): Promise<unknown> {
+  const f = new Findings('hikpartnerpro-mcp');
+  const env = process.env;
+
+  for (const blank of blankDeclaredValues(env, ['HPP_APP_KEY', 'HPP_APP_SECRET'], /^$/)) {
+    f.error('HPP_BLANK_VALUE', `${blank} is declared but empty.`,
+      `Copy .env.example to .env and fill it, or delete the empty line: an empty ${blank} is worse than a missing one because it looks configured.`);
+  }
+
+  if (!client) {
+    f.error('HPP_NO_CREDENTIALS', 'No HPP client was built, so no call can be signed.',
+      'Set HPP_APP_KEY and HPP_APP_SECRET. They come from HikPartner Pro -> Site & Device -> My Service -> API Integration. Get them with: pnpm add-device --hpp (it validates them against the live cloud before saving).');
+  } else {
+    f.ok('HPP_CREDENTIALS', 'An HPP client is configured; requests will be signed with the AppKey.');
+  }
+
+  // HPP_TIMEOUT_MS and friends are CONSTANTS, not env vars. People set them
+  // expecting an effect and then blame the network, so name it out loud.
+  const falseEnv = ['HPP_TIMEOUT_MS', 'HPP_REFRESH_MARGIN_MS', 'HPP_TOKEN_HOST', 'HPP_CONTENT_TYPE']
+    .filter((k) => env[k] !== undefined);
+  if (falseEnv.length) {
+    f.warn('HPP_FAKE_ENV', `${falseEnv.join(', ')} ${falseEnv.length > 1 ? 'are' : 'is'} set but ignored: in HPP these are constants, not environment variables.`,
+      'Delete them. To change the timeout, edit HPP_TIMEOUT_MS in packages/shared/src/hppClient.ts and rebuild. Setting it here does nothing at all.');
+  } else {
+    f.ok('HPP_NO_FAKE_ENV', 'No HPP constants are set as environment variables.');
+  }
+
+  // The two that actually change what the client can do.
+  f.add(readonlyFinding('HPP', 'the partner cloud account', readOnly,
+    HPP_WRITE_TOOLS.length,
+    `${(HPP_WRITE_TOOLS as readonly string[]).join(', ')} are disabled; hpp_isapi_passthrough stays registered but only accepts GET.`,
+    'The same AppKey also arms and disarms field units and writes the account-wide webhook.'));
+
+  let probeResult: Record<string, unknown> | null = null;
+  if (probe && client) {
+    try {
+      // ensureAuth, not currentAuth: this is the diagnostic, so it has to be
+      // the call that goes and gets a token. A 403 here is a region/AppKey
+      // problem, which is precisely the thing that looks like "empty data".
+      const a = await client.ensureAuth();
+      const validityMs = Math.max(0, a.expireTime - Date.now());
+      f.ok('HPP_AUTH', `Fetched an access token and resolved the region host (valid for ${Math.round(validityMs / 8640000) / 10} more days).`);
+      probeResult = { authenticated: true, area_domain: a.areaDomain, validity_days: Math.round(validityMs / 8640000) / 10 };
+    } catch (e) {
+      const code = (e as { code?: string })?.code ?? 'UNKNOWN';
+      f.error('HPP_AUTH', `The AppKey was sent but the cloud refused it (${code}): ${(e as Error).message}`,
+        /sign|key|auth|region|domain|unauthor/i.test(`${code} ${(e as Error).message}`)
+          ? 'Check the AppKey belongs to THIS region: the token host is fixed but areaDomain is returned by the token call, and a key from another region fails here rather than at the gateway. Regenerate it in the same account you are querying. hpp_knowledge_search explains the code.'
+          : 'Re-fetch the AppKey/SecretKey in HikPartner Pro -> Site & Device -> My Service -> API Integration and validate with: pnpm add-device --hpp');
+    }
+  } else if (!probe) {
+    f.info('HPP_PROBE_SKIPPED', 'No cloud call was made.', 'Pass probe:true to fetch a token once. It is the only check that catches an AppKey from the wrong region or a revoked one, and it is safe: it does not touch sites or devices.');
+  } else {
+    f.error('HPP_PROBE_NO_CLIENT', 'probe:true was asked for but there is no client to probe.', 'Fix the credentials findings above, then retry.');
+  }
+
+  return { ...f.report(), probed: probe, probe: probeResult, note: DOCTOR_NOTE };
+}
+
 export async function runTool(name: string, args: Record<string, unknown>, deps: RunToolDeps): Promise<unknown> {
   const start = Date.now();
   try {
@@ -96,6 +171,16 @@ export async function runTool(name: string, args: Record<string, unknown>, deps:
     if (name === 'hpp_knowledge_search') {
       const p = knowledgeBody.parse(args);
       const data = searchManuals(p.query, { docPrefix: 'HikPartnerPro', topK: p.topK });
+      auditLog({ tool: name, ok: true, ms: Date.now() - start, args });
+      return data;
+    }
+    // Same reasoning one step further: a doctor that needs working credentials
+    // cannot report that the credentials are the problem. It also has to run
+    // before the readOnly gate, because "why is this tool missing" is one of
+    // the answers it is supposed to give.
+    if (name === 'hpp_doctor') {
+      const p = doctorBody.parse(args);
+      const data = await hppDoctor(p.probe, deps.client, deps.readOnly === true);
       auditLog({ tool: name, ok: true, ms: Date.now() - start, args });
       return data;
     }

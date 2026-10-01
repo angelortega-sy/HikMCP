@@ -3,7 +3,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
 import { createHppClient, loadEnvFile, readHppConfig, redact, VERSION, type HppClient } from '@hikmcp/shared';
-import { runTool, deviceAddBody, knowledgeBody, siteHealthBody, defenceGetBody, defenceSetBody, webhookSaveBody, transparentBody, isHppWriteTool, hppReadOnlyEnv } from './tools.js';
+import { runTool, deviceAddBody, knowledgeBody, siteHealthBody, defenceGetBody, defenceSetBody, webhookSaveBody, transparentBody, doctorBody, isHppWriteTool, hppReadOnlyEnv } from './tools.js';
 import { TOOL_NAMES } from './toolNames.js';
 
 // See hikcentral-mcp: clients spawn us without operator secrets, so a .env
@@ -62,6 +62,18 @@ const wrapLocal = (name: string, shape: Record<string, z.ZodTypeAny>, descriptio
     content: [{ type: 'text', text: JSON.stringify(redact(await runTool(name, args, { client: null, readOnly })), null, 2) }],
   }));
 
+// Same "must never throw at registration" requirement as wrapLocal, but this one
+// does need a client to probe with. getClient() is the wrong call here because it
+// throws when the AppKey is missing — and reporting a missing AppKey is the one
+// job this tool exists for. So: build it, and let the absence travel as null.
+const clientOrNull = (): HppClient | null => {
+  try { return getClient(); } catch { return null; }
+};
+const wrapDoctor = (name: string, shape: Record<string, z.ZodTypeAny>, description: string) =>
+  server.tool(name, description, shape, annFor(name), async (args) => ({
+    content: [{ type: 'text', text: JSON.stringify(redact(await runTool(name, args, { client: clientOrNull(), readOnly })), null, 2) }],
+  }));
+
 const paging = { pageNo: z.number().int().min(1).default(1), pageSize: z.number().int().min(1).max(500).default(50) };
 const deviceSerial = { deviceSerial: z.string().min(1) };
 
@@ -81,6 +93,7 @@ wrap('hpp_defence_set', defenceSetBody.shape, 'hpp_defence_set (HikPartner Pro) 
 wrap('hpp_webhook_query', {}, 'hpp_webhook_query (HikPartner Pro) — configuracion actual del push webhook (callbackUrl/retryTimes/retryDelay). Incompatible con el poll MQ (hpp_events_poll) en la misma AppKey: solo uno de los dos recibe eventos.');
 wrap('hpp_webhook_save', webhookSaveBody.shape, 'hpp_webhook_save (HikPartner Pro) — WRITE: guarda el push webhook (una sola config por cuenta, callbackUrl obligatoriamente https). Exige confirmed:true y por defecto corre en dry_run. Activarlo corta hpp_events_poll en la misma AppKey. signSecret no se expone: la nube usa el SK si se omite.');
 wrap('hpp_isapi_passthrough', transparentBody.shape, 'hpp_isapi_passthrough (HikPartner Pro) — ISAPI transparente a un equipo remoto por cloud (GET/PUT/POST/DELETE + header X-Devserial, cuerpo crudo XML/JSON). Handoff para hd_*: llega donde no hay red local al equipo. PUT/POST/DELETE exigen confirmed:true y van en dry_run por defecto; GET es lectura directa. raw:true = el equipo respondio fuera del envelope HPP (ISAPI tal cual). Con HPP_READONLY=1 esta tool queda limitada a GET.');
+wrapDoctor('hpp_doctor', doctorBody.shape, 'hpp_doctor (HikPartner Pro) — por que este server no contesta contra la nube. Solo lectura y NO necesita credenciales: cada check devuelve un finding con code, severity, message y fix, nunca lanza (un doctor que revienta con la config rota es useless justo cuando se necesita). Revisa AppKey/SecretKey declarados pero vacios, si se pudo construir el cliente, si hay constantes de HPP puestas como variables de entorno (HPP_TIMEOUT_MS y familia: se ignoran, dan false confianza) y el modo HPP_READONLY con las tools que deja fuera. Con probe:true pide un token una vez: es lo unico que detecta un AppKey de OTRA region (el host del token es fijo pero areaDomain lo devuelve la llamada, asi que una region equivocada se ve como bloque de datos vacio y no como error) o una clave revocada, y no toca sitios ni equipos. Nunca imprime valores de secretos.');
 
 server.prompt('resumen-sitios', 'Resumen del parque HPP: sitios y equipos online/offline.', {}, async () => ({
   messages: [{ role: 'user', content: { type: 'text', text: `Resume el parque HikPartner Pro.\n\n1) hpp_whoami — confirma areaDomain y validez del token (validity_days).\n2) hpp_site_list pageNo:1 pageSize:50 — pagina hasta has_more:false (respeta total/returned/has_more).\n3) Por cada siteID usa hpp_device_list siteID:... pageNo:1 (y onlineOnly:true si solo quieres online) — identifica equipos offline.\n4) Reporta: total sitios, total equipos, cuantos offline, y lista por sitio.` } }],

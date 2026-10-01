@@ -87,6 +87,7 @@ pnpm --filter @hikmcp/hikpartnerpro-mcp build
 | `hpp_events_poll` | Drena la cola MQ y hace el ACK; tope 100 eventos por llamada |
 | `hpp_alarm_picture` | URL de la foto de evidencia (**puede ir cifrada**) |
 | `hpp_knowledge_search` | busca en el corpus local de manuales de HPP (`.knowledge/raw`). **No toca la nube ni pide credenciales** |
+| `hpp_doctor` | **sin nube ni credenciales.** Por qué no conecta este server: variables declaradas pero vacías, si falta el `appKey`, si estás poniendo `HPP_TIMEOUT_MS` u otras `HPP_*` que son **constantes** (se ignoran y dan falsa confianza), y si `HPP_READONLY=1` está ocultando las 3 escrituras y dejando el passthrough en solo `GET`. `probe:true` pide un token de verdad, lo que detecta un `appKey` de otra región (se ve como datos vacíos, no como error) y una clave revocada. Cada hallazgo trae su `fix`. Nunca imprime un valor de secreto |
 | `hpp_device_add` | **WRITE**: da de alta un equipo en un sitio por `deviceSerial` + `validateCode` (los de la etiqueta). Exige `confirmed:true` y por defecto corre en `dry_run` |
 | `hpp_site_health` | Salud del parque **agregada desde `device/list`** (online/offline/unknown por sitio). El endpoint `site/health/report` fue eliminado en la guía V2.15.500 |
 | `hpp_defence_get` | Modo de armado actual (`DEVICE_DEFENCE`/`MUTE_DEFENCE`/`DISARM`) de uno o varios equipos |

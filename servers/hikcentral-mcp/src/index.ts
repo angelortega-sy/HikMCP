@@ -4,7 +4,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
 import { loadEnvFile, readProfiles, redact, VERSION, type HcProfile } from '@hikmcp/shared';
-import { TOOL_DEFS, formatSnapshot, knowledgeBody, runTool, siteHealthBody, visibleTools } from './tools.js';
+import { TOOL_DEFS, doctorBody, formatSnapshot, knowledgeBody, runTool, siteHealthBody, visibleTools } from './tools.js';
 
 // MCP clients spawn us with their own environment, which usually lacks operator
 // secrets. Fall back to a .env file; real process env always wins.
@@ -118,6 +118,7 @@ if (visible.has('hc_event_search')) wrap('hc_event_search', { eventTypes: z.stri
 if (visible.has('hc_event_subscribe')) wrap('hc_event_subscribe', { eventTypes: z.array(z.number().int().min(100000).max(2147483647)).min(1).max(256), eventDest: z.string().url(), token: z.string().min(1), passBack: z.number().int().min(0).max(1).default(0), confirmed: z.boolean(), dry_run: z.boolean().default(false), ...gw });
 if (visible.has('hc_event_unsubscribe')) wrap('hc_event_unsubscribe', { eventTypes: z.array(z.number().int().min(100000).max(2147483647)).min(1).max(256), confirmed: z.boolean(), dry_run: z.boolean().default(false), ...gw });
 if (visible.has('hc_knowledge_search')) wrapLocal('hc_knowledge_search', 'hc_knowledge_search (HikCentral) — offline lexical search over the local HikCentral manual corpus (.knowledge/raw). No gateway, no credentials. Answers platform concepts, menus, endpoint names and error codes from the official docs.', knowledgeBody.shape);
+if (visible.has('hc_doctor')) wrapLocal('hc_doctor', 'hc_doctor (HikCentral) — por que este server no contesta. Solo lectura, no necesita credenciales: cada check devuelve un finding con code, severity, message y fix (que hacer), nunca lanza. Revisa variables declaradas pero vacias, perfil de gateway, host, HIKCENTRAL_CA_FILE sin NODE_EXTRA_CA_CERTS (la CA queda puesta y nunca se usa), NODE_TLS_REJECT_UNAUTHORIZED=0, ausencia de audit file (las escrituras se van a stderr y el cliente nunca las ve), HIKCENTRAL_TIMEOUT_MS ausente (10s por defecto es poco en on-prem) y el modo HIKCENTRAL_READONLY. Con probe:true anade tcpProbe al 443 y firma una peticion real contra /api/common/v1/version, que separa "config mal" de "red caida" y es lo unico que detecta un reloj desfasado (la firma HMAC incluye el timestamp). Nunca imprime valores de secretos: la salida es pegable en un ticket.', doctorBody.shape);
 
 // Prompts — flujos guiados (no ejecutan nada, solo instruyen al agente como usar bien las tools).
 server.prompt('diagnostico-sitio', 'Diagnostica un sitio HikCentral: ordena que tools llamar y como interpretar el resultado.', { gateway: z.string().optional().describe('alias de gateway (HIKCENTRAL_PROFILES); omitir si solo hay uno') }, async ({ gateway }) => ({

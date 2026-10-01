@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { z } from 'zod';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
-import { auditLog, describeProtocol, hcPost, hcPostPaged, isOrderedWindow, normalizeGatewayTime, renderPlayerHtml, resolveProfile, searchManuals, servePlayerHtml, type HcConfig, type HcProfile, type ServedPlayer } from '@hikmcp/shared';
+import { auditLog, blankDeclaredValues, describeProtocol, Findings, hostProblem, hcPost, hcPostPaged, isOrderedWindow, normalizeGatewayTime, readonlyFinding, renderPlayerHtml, readConfig, readProfiles, resolveProfile, searchManuals, servePlayerHtml, tcpProbe, type HcConfig, type HcProfile, type ServedPlayer } from '@hikmcp/shared';
 import { runSiteHealth, siteHealthBody, gatewayState } from './siteHealth.js';
 
 export { siteHealthBody };
@@ -38,6 +38,7 @@ export const TOOL_DEFS = [
   { name: 'hc_event_subscribe', write: true },
   { name: 'hc_event_unsubscribe', write: true },
   { name: 'hc_knowledge_search', write: false },
+  { name: 'hc_doctor', write: false },
 ] as const;
 
 export type ToolName = (typeof TOOL_DEFS)[number]['name'];
@@ -276,6 +277,141 @@ export const knowledgeBody = z.object({
   topK: z.number().int().min(1).max(20).default(5),
 });
 
+// hc_doctor: same shape as hd_doctor, and for the same reason. The question a
+// client asks when nothing works is "why is this not connecting", and the answer
+// is almost never a single fact: a blank var, a gateway host with a scheme, a CA
+// file that never reaches Node, an audit trail going to stderr. probe is OFF by
+// default because the most common question is answerable without the network,
+// and a 10s timeout in front of it hides the diagnosis behind the symptom.
+export const doctorBody = z.object({
+  probe: z.boolean().default(false),
+  gateway: z.string().optional(),
+});
+
+const DOCTOR_NOTE = 'This tool never contacts the gateway unless probe:true, and never prints a secret value. Its output is safe to paste into a ticket.';
+
+/**
+ * hc_doctor: why does this server not answer? Every check is a finding, never a
+ * throw, because a doctor that crashes on the broken configuration is useless
+ * exactly when it is needed. The report names variables, files and hosts but
+ * never a value, so it can be pasted into a ticket as-is.
+ */
+async function centralDoctor(probe: boolean, wanted: string | undefined): Promise<unknown> {
+  const f = new Findings('hikcentral-mcp');
+  const env = process.env;
+
+  // --- credentials ---------------------------------------------------------
+  for (const blank of blankDeclaredValues(env, ['HIKCENTRAL_HOST', 'HIKCENTRAL_APPKEY', 'HIKCENTRAL_APPSECRET'], /^$/)) {
+    f.error('HC_BLANK_VALUE', `${blank} is declared but empty.`,
+      `Copy .env.example to .env and fill it, or delete the empty line: an empty ${blank} is worse than a missing one because it looks configured.`);
+  }
+  let profiles: HcProfile[] = [];
+  try {
+    profiles = readProfiles(env);
+  } catch (e) {
+    f.error('HC_NO_CREDENTIALS', `No gateway credentials resolved: ${(e as Error).message}`,
+      'Run: pnpm add-device --central (it writes HIKCENTRAL_HOST/APPKEY/APPSECRET and checks the HMAC signature against the live gateway).');
+  }
+  if (profiles.length) {
+    f.ok('HC_PROFILES', `${profiles.length} gateway profile(s) resolved: ${profiles.map((p) => p.name).join(', ')}.`);
+    if (profiles.length > 1) {
+      f.info('HC_MULTI_GATEWAY', `${profiles.length} gateways are configured, so a call that omits "gateway" uses "${profiles[0].name}".`,
+        `Pass gateway explicitly (${profiles.map((p) => `"${p.name}"`).join(', ')}) when you meant another one.`);
+    }
+    const target = wanted ? profiles.find((p) => p.name === wanted) : undefined;
+    if (wanted && !target) {
+      f.error('HC_UNKNOWN_GATEWAY', `gateway "${wanted}" is not one of: ${profiles.map((p) => p.name).join(', ')}.`, 'Use one of the listed names, or omit "gateway".');
+    } else {
+      const t = target ?? profiles[0];
+      const problem = hostProblem(t.host);
+      if (problem) {
+        f.error('HC_HOST', `Host ${t.host} is not usable: ${problem}.`,
+          'Use the bare host without scheme or path, e.g. 192.168.10.10. hcPost always speaks https:// + /artemis, so including them here breaks the signature path.');
+      } else {
+        f.ok('HC_HOST', `Host ${t.host} is a usable address.`);
+      }
+    }
+  }
+
+  // --- TLS: the two variables that must agree, and the one that must not exist
+  const caFile = env.HIKCENTRAL_CA_FILE;
+  const extraCa = env.NODE_EXTRA_CA_CERTS;
+  if (caFile && !extraCa) {
+    // Caught at boot in index.ts, but a doctor that cannot name it is a doctor
+    // that gets ignored: the config "looks set" and TLS still fails.
+    f.error('HC_CA_FILE_UNUSED', 'HIKCENTRAL_CA_FILE is set but NODE_EXTRA_CA_CERTS is empty, so the CA is never used and TLS verification will fail.',
+      'Node only reads NODE_EXTRA_CA_CERTS at startup. Point both at the same PEM: set HIKCENTRAL_CA_FILE=... and NODE_EXTRA_CA_CERTS=... (the path as seen by the MCP process, absolute), then restart the MCP service.');
+  } else if (caFile) {
+    f.ok('HC_CA_FILE', 'HIKCENTRAL_CA_FILE and NODE_EXTRA_CA_CERTS are both set, so the private CA can be trusted.');
+  }
+  if (/^(1|true|yes|0)$/i.test(env.NODE_TLS_REJECT_UNAUTHORIZED ?? '')) {
+    f.error('HC_TLS_DISABLED', `NODE_TLS_REJECT_UNAUTHORIZED=${env.NODE_TLS_REJECT_UNAUTHORIZED}: certificate validation is off for this process.`,
+      'Fine for a lab with a self-signed gateway, not for anything else. Remove it and use HIKCENTRAL_CA_FILE + NODE_EXTRA_CA_CERTS with the real CA.');
+  }
+
+  // --- audit: silent by default, which is the worst possible default
+  if (!env.HIKCENTRAL_AUDIT_FILE && !env.MCP_AUDIT_FILE) {
+    f.warn('HC_NO_AUDIT_FILE', 'No audit file is configured, so every tool call is logged to stderr and the MCP client never sees it.',
+      'Set HIKCENTRAL_AUDIT_FILE to a writable path (append mode). PTZ, doors and alarm triggers are physical actions; without this there is no record of who moved what.');
+  } else {
+    f.ok('HC_AUDIT_FILE', 'An audit file is configured, so tool calls are recorded to disk.');
+  }
+
+  // --- timeouts: on-prem gateways are slow and the 10s default is a real trap
+  if (!env.HIKCENTRAL_TIMEOUT_MS) {
+    f.warn('HC_DEFAULT_TIMEOUT', 'HIKCENTRAL_TIMEOUT_MS is not set, so every call is capped at 10s.',
+      'On-prem gateways routinely answer site-wide reports slower than that. Set HIKCENTRAL_TIMEOUT_MS=60000 before concluding a call "hangs".');
+  }
+
+  if (!env.HIKCENTRAL_USERID) {
+    f.info('HC_NO_USERID', 'HIKCENTRAL_USERID is not set.',
+      'Only some endpoints need it (person/vehicle search). If those return an empty or forbidden result, this is the first thing to check.');
+  }
+
+  // --- safety posture ------------------------------------------------------
+  f.add(readonlyFinding('HIKCENTRAL', 'the gateway', /^(1|true|yes)$/i.test(env.HIKCENTRAL_READONLY ?? ''),
+    WRITE_TOOL_NAMES.length,
+    `Registered reads: ${TOOL_DEFS.length - WRITE_TOOL_NAMES.length} of ${TOOL_DEFS.length} tools.`,
+    'The same appKey also opens doors and moves PTZ on real sites.'));
+
+  // --- optional live probe -------------------------------------------------
+  let probeResult: Record<string, unknown> | null = null;
+  if (probe && profiles.length) {
+    const t = (wanted ? profiles.find((p) => p.name === wanted) : undefined) ?? profiles[0];
+    let cfg: HcConfig;
+    try {
+      cfg = readConfig(env);
+    } catch (e) {
+      f.error('HC_PROBE_NO_CONFIG', `Cannot build a request: ${(e as Error).message}`, 'Fill the variables listed above and retry.');
+      return { ...f.report(), probed: probe, probe: null, note: DOCTOR_NOTE };
+    }
+    try {
+      const tcp = await tcpProbe(t.host, 443);
+      f.ok('HC_TCP', `Port 443 answered on ${t.host} (${tcp.latencyMs} ms).`);
+    } catch (e) {
+      f.error('HC_TCP', `Cannot open a TCP connection to ${t.host}:443 — ${(e as Error).message}`,
+        'ECONNREFUSED means the host is alive but nothing serves HTTPS there (wrong port, or that IP is not a gateway). ETIMEDOUT means no route: firewall, VLAN or wrong IP.');
+    }
+    try {
+      // The cheapest signed call there is, and the same one hc_version uses, so
+      // a pass here means the HMAC key, the clock and the network are all fine.
+      const version = await hcPost(cfg, '/api/common/v1/version', {}) as Record<string, unknown>;
+      f.ok('HC_AUTH', `Signed a request and the gateway accepted it (version ${version?.version ?? 'unknown'}).`);
+      probeResult = { authenticated: true, version: version?.version ?? null };
+    } catch (e) {
+      const code = (e as { code?: string })?.code ?? 'UNKNOWN';
+      f.error('HC_AUTH', `Credentials were sent but the gateway refused the call (${code}): ${(e as Error).message}`,
+        /sign|key|timestamp|appkey/i.test((e as Error).message)
+          ? 'The signature is HMAC over appKey + nonce + timestamp, so check HIKCENTRAL_APPKEY/HIKCENTRAL_APPSECRET AND the clock: a gateway that drifts more than a few minutes rejects every call. Describe the code with hc_knowledge_search.'
+          : 'Check HIKCENTRAL_HOST and that the profile is allowed to call the Artemis API for that site. hc_knowledge_search explains the gateway error code.');
+    }
+  } else if (!probe) {
+    f.info('HC_PROBE_SKIPPED', 'No network check was made.', 'Pass probe:true to test port 443 and sign one request. It separates "config is wrong" from "network is down", and it is the only check that can catch a clock drift.');
+  }
+
+  return { ...f.report(), probed: probe, probe: probeResult, note: DOCTOR_NOTE };
+}
+
 export async function runTool(name: string, args: Record<string, unknown>, cfg: HcConfig | HcProfile[]): Promise<unknown> {
   const start = Date.now();
   try {
@@ -285,6 +421,16 @@ export async function runTool(name: string, args: Record<string, unknown>, cfg: 
     if (name === 'hc_knowledge_search') {
       const p = knowledgeBody.parse(args);
       const data = searchManuals(p.query, { docPrefix: 'Hikcentral', topK: p.topK });
+      auditLog({ tool: name, ok: true, ms: Date.now() - start, args });
+      return data;
+    }
+    // Same reasoning one step further, and it has to come before resolveProfile:
+    // a doctor that needs a working profile cannot report that the profile is
+    // what is broken. It reads the env itself and turns every problem into a
+    // finding, so it answers on a half-configured install instead of throwing.
+    if (name === 'hc_doctor') {
+      const p = doctorBody.parse(args);
+      const data = await centralDoctor(p.probe, args.gateway as string | undefined);
       auditLog({ tool: name, ok: true, ms: Date.now() - start, args });
       return data;
     }
