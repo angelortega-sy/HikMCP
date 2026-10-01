@@ -41,6 +41,24 @@ describe('hc_doctor', () => {
     expect((r as { errors: number }).errors).toBeGreaterThan(0);
   });
 
+  it('names the real version key, not a made-up one', async () => {
+    // Measured live: /api/common/v1/version answers {produceName, softVersion}.
+    // Reading `version` (which does not exist) reported "unknown" while the
+    // signed call had actually succeeded, so a working install looked broken.
+    process.env.HIKCENTRAL_HOST = '192.168.10.9';
+    process.env.HIKCENTRAL_APPKEY = 'ak';
+    process.env.HIKCENTRAL_APPSECRET = 'sk';
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(
+      JSON.stringify({ code: '0', msg: 'success', data: { produceName: 'HikCentral Professional', softVersion: 'V3.1.0.0' } }),
+      { status: 200, headers: { 'content-type': 'application/json' } },
+    ));
+    const r = await runTool('hc_doctor', { probe: true }, []);
+    expect(fetchSpy).toHaveBeenCalled();
+    expect(finding(r, 'HC_AUTH').message).toMatch(/V3\.1\.0\.0/);
+    expect((r as { probe: { version: string } }).probe.version).toBe('V3.1.0.0');
+    expect((r as { probe: { version: string } }).probe.version).not.toBe('unknown');
+  });
+
   it('does not contact the gateway unless asked', async () => {
     process.env.HIKCENTRAL_HOST = '192.168.10.9';
     process.env.HIKCENTRAL_APPKEY = 'ak';

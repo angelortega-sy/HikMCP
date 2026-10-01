@@ -395,9 +395,14 @@ async function centralDoctor(probe: boolean, wanted: string | undefined): Promis
     try {
       // The cheapest signed call there is, and the same one hc_version uses, so
       // a pass here means the HMAC key, the clock and the network are all fine.
+      // El gateway devuelve la version con el nombre del producto, no con una
+      // clave `version`: medido en vivo, /api/common/v1/version responde
+      // {produceName, softVersion} y NO {version}. Leer `version` daria siempre
+      // null y el hallazgo diria "unknown" con la llamada teniendo exito.
       const version = await hcPost(cfg, '/api/common/v1/version', {}) as Record<string, unknown>;
-      f.ok('HC_AUTH', `Signed a request and the gateway accepted it (version ${version?.version ?? 'unknown'}).`);
-      probeResult = { authenticated: true, version: version?.version ?? null };
+      const label = String(version?.softVersion ?? version?.version ?? 'unknown');
+      f.ok('HC_AUTH', `Signed a request and the gateway accepted it (version ${label}).`);
+      probeResult = { authenticated: true, version: label };
     } catch (e) {
       const code = (e as { code?: string })?.code ?? 'UNKNOWN';
       f.error('HC_AUTH', `Credentials were sent but the gateway refused the call (${code}): ${(e as Error).message}`,
