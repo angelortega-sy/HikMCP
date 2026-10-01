@@ -35,3 +35,15 @@ export const DEVICE_INFO_DATA = {
   deviceModel: 'DS-7616NXI-K2/16P/VPro',
   upgradeState: 'idle', upgradeProgress: 0, latestVersion: 'V4.90.310',
 };
+
+// site_health aggregation: 2 sites, every status bucket (1 online, 0 offline,
+// 2 unknown, missing field -> unknown per repo rule).
+export const HEALTH_LIST_DATA = {
+  page: 1, pageSize: 100, total: 4, totalPage: 1,
+  rows: [
+    { deviceSerial: 'ON0000001', deviceOnlineStatus: 1, siteID: 'site-a', siteName: 'taller' },
+    { deviceSerial: 'OFF000001', deviceOnlineStatus: 0, siteID: 'site-a', siteName: 'taller' },
+    { deviceSerial: 'UNK000001', deviceOnlineStatus: 2, siteID: 'site-b', siteName: 'oficina' },
+    { deviceSerial: 'MIS000001', siteID: 'site-b', siteName: 'oficina' },
+  ],
+};

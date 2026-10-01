@@ -1,7 +1,7 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { createHppClient, HPP_TOKEN_HOST, redact } from '@hikmcp/shared';
 import { runTool } from '../src/tools.js';
-import { CAMERA_LIST_DATA, DEVICE_INFO_DATA, DEVICE_LIST_DATA, SITE_SEARCH_DATA, TOKEN_DATA } from './fixtures.js';
+import { CAMERA_LIST_DATA, DEVICE_INFO_DATA, DEVICE_LIST_DATA, HEALTH_LIST_DATA, SITE_SEARCH_DATA, TOKEN_DATA } from './fixtures.js';
 
 const BASE = Date.parse('2026-01-01T00:00:00Z');
 
@@ -202,6 +202,157 @@ describe('hpp_device_add', () => {
     const d = deps(byPath({}));
     await expect(runTool('hpp_device_add', { ...add, deviceSerial: 'TOOLONGSERIAL', confirmed: true }, d)).rejects.toThrow();
     expect(d.fetchFn).not.toHaveBeenCalled();
+  });
+});
+
+describe('hpp_site_health', () => {
+  it('aggregates online/offline/unknown per site from device/list', async () => {
+    const d = deps(byPath({ '/v1/device/list': HEALTH_LIST_DATA }));
+    const out = await runTool('hpp_site_health', {}, d) as Record<string, unknown>;
+    expect(out.total_devices).toBe(4);
+    expect(out.online).toBe(1);
+    expect(out.offline).toBe(1);
+    // 2 (unknown) + missing field: both unknown, never offline.
+    expect(out.unknown).toBe(2);
+    const sites = out.sites as Array<Record<string, unknown>>;
+    expect(sites).toHaveLength(2);
+    const taller = sites.find((s) => s.siteID === 'site-a')!;
+    expect(taller.online).toBe(1);
+    expect(taller.offline_devices).toEqual(['OFF000001']);
+    // Unknowns never land in an offline list.
+    const allOffline = sites.flatMap((s) => s.offline_devices as string[]);
+    expect(allOffline).not.toContain('UNK000001');
+    expect(allOffline).not.toContain('MIS000001');
+  });
+
+  it('passes the siteId filter through as siteID', async () => {
+    const d = deps(byPath({ '/v1/device/list': HEALTH_LIST_DATA }));
+    await runTool('hpp_site_health', { siteId: 'site-a' }, d);
+    expect(bodyOf(d.fetchFn, '/v1/device/list')).toMatchObject({ siteID: 'site-a' });
+  });
+});
+
+describe('hpp_defence_get / hpp_defence_set', () => {
+  const serials = ['Q01728482', 'K52996719'];
+
+  it('get normalizes null currentMode to unknown, never DISARM', async () => {
+    const d = deps(byPath({
+      '/device/v1/defence/get': { devices: [
+        { deviceSerial: 'Q01728482', currentMode: 'MUTE_DEFENCE' },
+        { deviceSerial: 'K52996719', currentMode: null, errorCode: 'EVZ20007' },
+      ] },
+    }));
+    const out = await runTool('hpp_defence_get', { deviceSerials: serials }, d) as Record<string, unknown>;
+    expect(bodyOf(d.fetchFn, '/device/v1/defence/get')).toEqual({ deviceSerials: serials });
+    const devices = out.devices as Array<Record<string, unknown>>;
+    expect(devices[1].currentMode).toBe('unknown');
+    expect(out.armed_count).toBe(1);
+    expect(out.failed_count).toBe(1);
+  });
+
+  it('set refuses without confirmed and sends nothing', async () => {
+    const d = deps(byPath({}));
+    await expect(runTool('hpp_defence_set', { deviceSerials: serials, defenceMode: 'DISARM' }, d))
+      .rejects.toThrow(/confirmed:true/);
+    expect(d.fetchFn).not.toHaveBeenCalled();
+  });
+
+  it('set shows the exact body on dry_run and sends nothing', async () => {
+    const d = deps(byPath({}));
+    const out = await runTool('hpp_defence_set', { deviceSerials: serials, defenceMode: 'DEVICE_DEFENCE', confirmed: true }, d) as Record<string, unknown>;
+    expect(out.dry_run).toBe(true);
+    expect(out.path).toBe('/device/v1/defence/set');
+    expect(out.body).toEqual({ deviceSerials: serials, defenceMode: 'DEVICE_DEFENCE', waitResult: true });
+    expect(d.fetchFn).not.toHaveBeenCalled();
+  });
+
+  it('set splits success from failure once confirmed', async () => {
+    const d = deps(byPath({
+      '/device/v1/defence/set': { successCount: 1, failedCount: 1, successDevices: [{ deviceSerial: 'Q01728482' }], failedDevices: [{ deviceSerial: 'K52996719', errorCode: 'EVZ20007' }] },
+    }));
+    const out = await runTool('hpp_defence_set', { deviceSerials: serials, defenceMode: 'DISARM', confirmed: true, dry_run: false }, d) as Record<string, unknown>;
+    expect(out.successCount).toBe(1);
+    expect(out.failedCount).toBe(1);
+  });
+
+  it('set with waitResult:false reports submitted so the agent confirms with get', async () => {
+    const d = deps(byPath({ '/device/v1/defence/set': null }));
+    const out = await runTool('hpp_defence_set', { deviceSerials: serials, defenceMode: 'DISARM', confirmed: true, dry_run: false, waitResult: false }, d) as Record<string, unknown>;
+    expect(out.submitted).toBe(true);
+  });
+});
+
+describe('hpp_webhook_query / hpp_webhook_save', () => {
+  it('query posts an empty body and warns about the MQ incompatibility', async () => {
+    const d = deps(byPath({ '/webhook/v1/config/query': { callbackUrl: 'https://hook.example/x', retryTimes: 3, retryDelay: 1000 } }));
+    const out = await runTool('hpp_webhook_query', {}, d) as Record<string, unknown>;
+    expect(bodyOf(d.fetchFn, '/webhook/v1/config/query')).toEqual({});
+    expect(out.callbackUrl).toBe('https://hook.example/x');
+    expect(String(out.note)).toMatch(/hpp_events_poll/);
+  });
+
+  it('save refuses without confirmed and sends nothing', async () => {
+    const d = deps(byPath({}));
+    await expect(runTool('hpp_webhook_save', { callbackUrl: 'https://hook.example/x' }, d)).rejects.toThrow(/confirmed:true/);
+    expect(d.fetchFn).not.toHaveBeenCalled();
+  });
+
+  it('save rejects a non-https callbackUrl before any network call', async () => {
+    const d = deps(byPath({}));
+    await expect(runTool('hpp_webhook_save', { callbackUrl: 'http://hook.example/x', confirmed: true }, d)).rejects.toThrow(/https/);
+    expect(d.fetchFn).not.toHaveBeenCalled();
+  });
+
+  it('save shows the exact body on dry_run without any signSecret', async () => {
+    const d = deps(byPath({}));
+    const out = await runTool('hpp_webhook_save', { callbackUrl: 'https://hook.example/x', confirmed: true }, d) as Record<string, unknown>;
+    expect(out.dry_run).toBe(true);
+    expect(out.body).toEqual({ callbackUrl: 'https://hook.example/x', retryTimes: 3 });
+    // El secreto de firma no viaja ni como campo del body (el note lo nombra
+    // solo para explicar que la nube usa el SK; eso no es exponerlo).
+    expect(out.body).not.toHaveProperty('signSecret');
+  });
+});
+
+describe('hpp_isapi_passthrough', () => {
+  it('GET goes straight through with X-Devserial and no gate', async () => {
+    // El mock deps() envuelve todo en envelope HPP; el equipo real responde
+    // crudo, asi que aqui el fetch devuelve XML pelado como haria la nube.
+    const fetchFn = vi.fn(async (url: string) => {
+      if (url === `${HPP_TOKEN_HOST}/api/hpcgw/v1/token/get`) return envelope(TOKEN_DATA);
+      return new Response('<NTPServer><id>1</id></NTPServer>', { status: 200, headers: { 'content-type': 'application/xml' } });
+    });
+    const d = { client: createHppClient({ appKey: 'ak', secretKey: 'sk' }, fetchFn, () => BASE), fetchFn };
+    const out = await runTool('hpp_isapi_passthrough', { deviceSerial: 'GR7399999', isapiUri: 'ISAPI/System/time' }, d) as Record<string, unknown>;
+    expect(out.raw).toBe(true);
+    expect(out.data).toContain('<NTPServer>');
+    const call = callsOf(fetchFn).find((c) => c[0].includes('/transparent/'))!;
+    expect(call[1].method).toBe('GET');
+    expect((call[1].headers as Record<string, string>)['X-Devserial']).toBe('GR7399999');
+  });
+
+  it('rejects a non-ISAPI uri before any transparent call', async () => {
+    const d = deps(byPath({}));
+    await expect(runTool('hpp_isapi_passthrough', { deviceSerial: 'GR7399999', isapiUri: 'System/time' }, d)).rejects.toThrow(/ISAPI/);
+    expect(callsOf(d.fetchFn).some((c) => c[0].includes('/transparent/'))).toBe(false);
+  });
+
+  it('PUT refuses without confirmed and sends nothing', async () => {
+    const d = deps(byPath({}));
+    await expect(runTool('hpp_isapi_passthrough', { deviceSerial: 'GR7399999', method: 'PUT', isapiUri: 'ISAPI/System/time', body: '<x/>' }, d))
+      .rejects.toThrow(/confirmed:true/);
+    expect(callsOf(d.fetchFn).some((c) => c[0].includes('/transparent/'))).toBe(false);
+  });
+
+  it('PUT shows method/path/headers/body on dry_run and sends nothing', async () => {
+    const d = deps(byPath({}));
+    const out = await runTool('hpp_isapi_passthrough',
+      { deviceSerial: 'GR7399999', method: 'PUT', isapiUri: 'ISAPI/System/time/ntpServers/1', body: '<NTPServer/>', confirmed: true }, d) as Record<string, unknown>;
+    expect(out.dry_run).toBe(true);
+    expect(out.method).toBe('PUT');
+    expect(out.path).toBe('/v1/device/transparent/ISAPI/System/time/ntpServers/1');
+    expect(out.body).toBe('<NTPServer/>');
+    expect(callsOf(d.fetchFn).some((c) => c[0].includes('/transparent/'))).toBe(false);
   });
 });
 

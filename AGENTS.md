@@ -5,7 +5,7 @@ Monorepo pnpm: 3 servidores MCP independientes + `packages/shared/`.
 | server | prefijo | speaks | blast-radius |
 |---|---|---|---|
 | `servers/hikcentral-mcp/` | `hc_*` (26) | gateway Artemis OpenAPI (HMAC) | puertas/PTZ/alarmas de un sitio |
-| `servers/hikpartnerpro-mcp/` | `hpp_*` (10) | HPP OpenAPI cloud (Bearer) | cuenta partner cloud |
+| `servers/hikpartnerpro-mcp/` | `hpp_*` (16) | HPP OpenAPI cloud (Bearer) | cuenta partner cloud |
 | `servers/hikdevice-mcp/` | `hd_*` (23) | ISAPI nativa del equipo (Digest, puerto 80) | disco/firmware: puede formatear |
 
 No unificar: auth, red y blast-radius distintos (on-prem vs cloud vs device). Cada server se instala solo si el cliente tiene esa tecnología.
@@ -26,7 +26,7 @@ pnpm lint                       # solo check-no-secrets (bloquea .env/.pem/.key)
 pnpm check-versions             # VERSION == 5 manifests
 pnpm verify-registration        # spawn real + tools/list vs TOOL_DEFS (sin creds)
 pnpm typecheck
-pnpm test                       # 471 tests (shared 194 + hpp 35 + hc 117 + hd 125)
+pnpm test                       # 493 tests (shared 201 + hpp 50 + hc 117 + hd 125)
 pnpm selfcheck                  # 17 checks, sin secretos, exit 1 si hay errores
 pnpm add-device                 # ISAPI -> secrets/<alias>.env (600), nunca vía chat
 pnpm add-device --central | --hpp | --web | --list
@@ -71,7 +71,7 @@ Fuente completa: `servers/hikcentral-mcp/LIMITACIONES.md`, `docs/LIMITACIONES-HI
 - Fechas gateway: `yyyy-MM-ddTHH:mm:ss±HH:MM` sin ms, sin `Z` (`normalizeGatewayTime`). Download ventana max 60s.
 - Disco local solo en `/ContentMgmt/Storage/hdd` (MB); `/ISAPI/Storage/checks` da 403. Gateway no expone disco (`NO_DISK_TELEMETRY` en `hc_site_health` con IPs para handoff a `hd_*`).
 - `unknown` si falta campo, nunca `offline`. Fallo parcial = `*_UNREPORTED` + `degraded[]`, nunca lista vacía.
-- `HPP_TIMEOUT_MS` etc. son **constantes**, no env vars. `hpp_whoami` requiere `ensureAuth()`, no `currentAuth()`.
+- `HPP_TIMEOUT_MS` etc. son **constantes**, no env vars. `hpp_whoami` requiere `ensureAuth()`, no `currentAuth()`. `hpp_site_health` agrega `device/list` (el `health/report` se eliminó ago-2026). Webhook y poll MQ son **incompatibles** en la misma AppKey. `hpp_isapi_passthrough` valida el URI **antes** del token (`ISAPI/` + sin `..`) y responde raw fuera del envelope.
 - `hd_channel_add` es `PUT` a `/channels/<id>` de un solo nodo `<InputProxyChannel>` (manual §15.2.8, namespace `hikvision.com/ver20`, sin `<?xml?>`), no `POST` ni lista completa: los canales del NVR son slots fijos y la lista completa podría limpiar los demás. El nodo lleva la forma de la web (`name`, `<streamType>auto</streamType>`, tails `certificateValidationEnabled`/`defaultAdminPortEnabled`; usuario en claro, sin hash). Pasa `srcInputPort:1` si la cámara es de un solo canal (el default es el id del canal). Verificado en vivo 2026-10-01 con admin (ch15→192.168.1.83: OK, online). **Slot plug&play = solo lectura**: editar sus parámetros da 403 (lo dice el manual del NVR) — primero flipear a `manual` con `connMode` manteniendo la IP, y después editar. **Dos canales no comparten IP**: el segundo PUT da 403 hasta liberar la dirección. Revert a plug&play sin dirección = 400 (manda dirección+creds y el NVR las sustituye al adoptar: reasigna IP PoE y renombra solo). `hd_channel_remove` es `DELETE` (**403 con operator Y con admin** = firmware; DELETE real del canal 16 rechazado 2026-10-01, round-trip bloqueado, canal intacto). `hd_channel_search` tarda 6–7s (sube `HIKDEVICE_TIMEOUT_MS` si caduca).
 - `hd_event_http_set` va como `PUT` del wrapper `<HttpHostNotificationList>` (namespace `isapi.org/ver20`): nodo pelado o JSON = 400. `hd_event_http_test` da 403 con operator Y con admin (firmware, verificado): la prueba e2e es una alarma real con `pnpm listen-events` corriendo. `hd_event_trigger_set` hace merge (`GET` del trigger + conserva + suma): el `PUT` pela todo el trigger, mandar solo lo nuevo borraría el linkage existente.
 - `hc_site_health` (gateway) + `hd_site_health` (ISAPI) son complementarias: gateway no ve disco, ISAPI no sabe IPs. Handoff gateway → IPs → hikdevice.

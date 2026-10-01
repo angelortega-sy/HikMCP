@@ -3,7 +3,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
 import { createHppClient, loadEnvFile, readHppConfig, redact, VERSION, type HppClient } from '@hikmcp/shared';
-import { runTool, deviceAddBody, knowledgeBody } from './tools.js';
+import { runTool, deviceAddBody, knowledgeBody, siteHealthBody, defenceGetBody, defenceSetBody, webhookSaveBody, transparentBody } from './tools.js';
 import { TOOL_NAMES } from './toolNames.js';
 
 // See hikcentral-mcp: clients spawn us without operator secrets, so a .env
@@ -31,7 +31,7 @@ function readHppConfigSafe(env: NodeJS.ProcessEnv) {
 const getClient = (): HppClient => (client ??= createHppClient(readHppConfig(process.env)));
 
 const annFor = (name: string) => {
-  const isWrite = name === 'hpp_device_add';
+  const isWrite = name === 'hpp_device_add' || name === 'hpp_defence_set' || name === 'hpp_webhook_save' || name === 'hpp_isapi_passthrough';
   const isLocal = name === 'hpp_knowledge_search';
   return {
     title: name,
@@ -67,6 +67,12 @@ wrap('hpp_events_poll', {}, 'hpp_events_poll (HikPartner Pro) — drena la cola 
 wrap('hpp_alarm_picture', { deviceSerial: z.string().min(1), channelNo: z.number().int().min(1) }, 'hpp_alarm_picture (HikPartner Pro) — URL de la foto de evidencia de una alarma. La imagen puede venir cifrada (isEncrypt); devuelve la URL, no la imagen.');
 wrapLocal('hpp_knowledge_search', knowledgeBody.shape, 'hpp_knowledge_search (HikPartner Pro) — offline lexical search over the local HPP manual corpus (.knowledge/raw). No cloud, no credentials. Answers error codes, endpoint names and field contracts from the official docs.');
 wrap('hpp_device_add', deviceAddBody.shape, 'hpp_device_add (HikPartner Pro) — WRITE: registra un equipo en un sitio de la cuenta cloud (POST /v2/device/add) a partir del deviceSerial y el validateCode impresos en la etiqueta del equipo. Une el equipo al siteId indicado. Exige confirmed:true y por defecto corre en dry_run (imprime el cuerpo exacto sin enviarlo). El validateCode no se devuelve nunca. Comprueba el siteId real con hpp_site_list antes de usarlo.');
+wrap('hpp_site_health', siteHealthBody.shape, 'hpp_site_health (HikPartner Pro) — salud del parque cloud AGREGADA desde device/list (el endpoint site/health/report fue eliminado en la guia V2.15.500): conteos online/offline/unknown por sitio, con seriales offline. deviceOnlineStatus 2 o ausente = unknown, nunca offline. Sin siteId agrega todo el parque. Sin telemetria de disco: para HDD usa hd_* contra el equipo local.');
+wrap('hpp_defence_get', defenceGetBody.shape, 'hpp_defence_get (HikPartner Pro) — modo de armado actual (DEVICE_DEFENCE/MUTE_DEFENCE/DISARM) de uno o varios equipos. currentMode null (fallo de lectura) = unknown, no DISARM.');
+wrap('hpp_defence_set', defenceSetBody.shape, 'hpp_defence_set (HikPartner Pro) — WRITE: arma (DEVICE_DEFENCE), arma en silencio (MUTE_DEFENCE) o desarma (DISARM) equipos reales en campo. Exige confirmed:true y por defecto corre en dry_run. Con waitResult:false solo encola: confirmar despues con hpp_defence_get.');
+wrap('hpp_webhook_query', {}, 'hpp_webhook_query (HikPartner Pro) — configuracion actual del push webhook (callbackUrl/retryTimes/retryDelay). Incompatible con el poll MQ (hpp_events_poll) en la misma AppKey: solo uno de los dos recibe eventos.');
+wrap('hpp_webhook_save', webhookSaveBody.shape, 'hpp_webhook_save (HikPartner Pro) — WRITE: guarda el push webhook (una sola config por cuenta, callbackUrl obligatoriamente https). Exige confirmed:true y por defecto corre en dry_run. Activarlo corta hpp_events_poll en la misma AppKey. signSecret no se expone: la nube usa el SK si se omite.');
+wrap('hpp_isapi_passthrough', transparentBody.shape, 'hpp_isapi_passthrough (HikPartner Pro) — ISAPI transparente a un equipo remoto por cloud (GET/PUT/POST/DELETE + header X-Devserial, cuerpo crudo XML/JSON). Handoff para hd_*: llega donde no hay red local al equipo. PUT/POST/DELETE exigen confirmed:true y van en dry_run por defecto; GET es lectura directa. raw:true = el equipo respondio fuera del envelope HPP (ISAPI tal cual).');
 
 server.prompt('resumen-sitios', 'Resumen del parque HPP: sitios y equipos online/offline.', {}, async () => ({
   messages: [{ role: 'user', content: { type: 'text', text: `Resume el parque HikPartner Pro.\n\n1) hpp_whoami — confirma areaDomain y validez del token (validity_days).\n2) hpp_site_list pageNo:1 pageSize:50 — pagina hasta has_more:false (respeta total/returned/has_more).\n3) Por cada siteID usa hpp_device_list siteID:... pageNo:1 (y onlineOnly:true si solo quieres online) — identifica equipos offline.\n4) Reporta: total sitios, total equipos, cuantos offline, y lista por sitio.` } }],

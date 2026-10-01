@@ -11,4 +11,10 @@ export const TOOL_NAMES = [
   'hpp_alarm_picture',
   'hpp_knowledge_search',
   'hpp_device_add',
+  'hpp_site_health',
+  'hpp_defence_get',
+  'hpp_defence_set',
+  'hpp_webhook_query',
+  'hpp_webhook_save',
+  'hpp_isapi_passthrough',
 ] as const;

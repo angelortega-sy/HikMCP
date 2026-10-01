@@ -21,6 +21,10 @@ export interface HppAuth { accessToken: string; areaDomain: string; expireTime: 
 export interface HppClient {
   hppPost(path: string, body?: unknown): Promise<unknown>;
   hppPostPaged(path: string, body?: Record<string, unknown>): Promise<unknown[]>;
+  /** ISAPI transparente a un equipo remoto (GET/PUT/POST/DELETE + X-Devserial).
+   *  La respuesta del equipo viene FUERA del envelope HPP (XML/JSON crudo), asi
+   *  que esto devuelve cuerpo+headers en vez de solo `data`. */
+  hppTransparent(isapiUri: string, opts: HppTransparentOpts): Promise<HppTransparentResult>;
   currentAuth(): HppAuth;
   /** Fetch the token if we do not have a live one yet. `hpp_whoami` uses this:
    *  it is the first tool anyone calls, and currentAuth() is synchronous so it
@@ -31,6 +35,27 @@ export interface HppClient {
 type FetchFn = (url: string, init: RequestInit) => Promise<Response>;
 
 interface HppEnvelope { errorCode?: string; message?: string; data?: unknown }
+
+export type HppTransparentMethod = 'GET' | 'PUT' | 'POST' | 'DELETE';
+export interface HppTransparentOpts {
+  deviceSerial: string;
+  method?: HppTransparentMethod;
+  /** Cuerpo crudo tal cual (XML o JSON ISAPI). Solo se envia con PUT/POST. */
+  body?: string;
+  contentType?: 'xml' | 'json';
+}
+// Nombres sin 'token'/'secret' a proposito: redact() enmascara cualquier clave
+// que contenga esos substrings, y estos headers/codigos no son secretos.
+export interface HppTransparentResult {
+  status: number;
+  gatewayCode: string | null;
+  errorCode: string | null;
+  deviceCode: string | null;
+  /** true = el equipo respondio fuera del envelope HPP (XML/JSON ISAPI crudo,
+   *  incluidos los ResponseStatus de error con HTTP no-2xx: se devuelven, no se tiran). */
+  raw: boolean;
+  data: unknown;
+}
 
 async function parseEnvelope(res: Response, path: string): Promise<HppEnvelope> {
   if (!res.ok) throw new HppError(`HTTP_${res.status}`, `HPP HTTP ${res.status} on ${path} Know: ${describeError('hpp', `HTTP_${res.status}`)}`);
@@ -131,9 +156,84 @@ export function createHppClient(cfg: HppConfig, fetchFn: FetchFn = fetch, now: (
     return out;
   }
 
+  // Transparent (guia §3.7.1): el metodo viaja tal cual (GET/PUT/POST/DELETE), el
+  // serial va en el header X-Devserial (NO en el body), y el cuerpo ISAPI va
+  // crudo. Sin X-Username/X-Password a proposito: operaciones con usuario
+  // AX Pro pedirian password por chat, y los secretos no van por chat.
+  async function hppTransparent(isapiUri: string, opts: HppTransparentOpts): Promise<HppTransparentResult> {
+    const method = opts.method ?? 'GET';
+    const clean = isapiUri.replace(/^\/+/, '');
+    if (!/^ISAPI\//.test(clean)) {
+      throw new HppError('BAD_URI', `hpp transparent needs an ISAPI uri starting with 'ISAPI/' (got '${isapiUri}'). Cloud path: /v1/device/transparent/<isapi uri>.`);
+    }
+    if (clean.includes('..')) throw new HppError('BAD_URI', 'hpp transparent uri must not contain ..');
+    if (!opts.deviceSerial) throw new HppError('BAD_ARG', 'hpp transparent needs the target device serial for the X-Devserial header.');
+    if (method === 'GET' && opts.body !== undefined) throw new HppError('BAD_ARG', 'hpp transparent GET takes no body; use PUT/POST for writes.');
+    const mime = opts.contentType === 'json' ? 'application/json' : 'application/xml';
+    await ensureAuth();
+    const send = async (): Promise<Response> => {
+      try {
+        return await fetchFn(`${auth!.areaDomain}${HPP_GATEWAY_PREFIX}/v1/device/transparent/${clean}`, {
+          method,
+          headers: {
+            Accept: mime,
+            ...(method === 'PUT' || method === 'POST' ? { 'Content-Type': mime } : {}),
+            Authorization: `Bearer ${auth!.accessToken}`,
+            'X-Devserial': opts.deviceSerial,
+          },
+          ...(method === 'PUT' || method === 'POST' ? { body: opts.body ?? '' } : {}),
+          signal: AbortSignal.timeout(HPP_TIMEOUT_MS),
+        });
+      } catch (e) {
+        throw new HppError('NETWORK', `HPP transparent unreachable: ${(e as Error).message}`);
+      }
+    };
+    const shape = (res: Response, text: string, data: unknown, raw: boolean): HppTransparentResult => ({
+      status: res.status,
+      gatewayCode: res.headers.get('X-EZO-Code'),
+      errorCode: res.headers.get('X-ErrorCode'),
+      deviceCode: res.headers.get('X-DeviceCode'),
+      raw,
+      data,
+    });
+    const parse = (text: string): HppEnvelope | null => {
+      try {
+        const o = JSON.parse(text) as HppEnvelope;
+        return o && typeof o === 'object' ? o : null;
+      } catch { return null; }
+    };
+    const fail = (env: HppEnvelope): HppError => {
+      const hint = /LAP500002|token|auth|expire/i.test(`${env.errorCode} ${env.message}`)
+        ? ' Hint: el token HPP caduca a los 7 dias; revisar HPP_APP_KEY/HPP_APP_SECRET.'
+        : '';
+      return new HppError(String(env.errorCode ?? 'UNKNOWN'), `HPP ${env.errorCode}: ${env.message}.${hint} Know: ${describeError('hpp', env.errorCode ?? 'UNKNOWN')}`);
+    };
+    let res = await send();
+    let text = await res.text();
+    let env = parse(text);
+    if (env && typeof env.errorCode === 'string') {
+      if (env.errorCode === 'LAP500002') {
+        // Token rechazado aunque parecia fresco: exactamente un reintento.
+        auth = null;
+        await ensureAuth();
+        res = await send();
+        text = await res.text();
+        env = parse(text);
+      }
+      if (env && typeof env.errorCode === 'string') {
+        if (env.errorCode !== '0') throw fail(env);
+        return shape(res, text, env.data ?? null, false);
+      }
+    }
+    // Respuesta cruda del equipo (XML/JSON ISAPI, incluso ResponseStatus con
+    // HTTP no-2xx): es el diagnostico, se devuelve tal cual, no se tira.
+    return shape(res, text, text, true);
+  }
+
   return {
     hppPost,
     hppPostPaged,
+    hppTransparent,
     ensureAuth,
     currentAuth: () => {
       if (!auth) throw new HppError('AUTH', 'HPP token not fetched yet (call ensureAuth() first)');

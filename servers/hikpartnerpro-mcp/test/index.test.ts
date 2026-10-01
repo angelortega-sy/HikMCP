@@ -2,18 +2,23 @@ import { describe, expect, it } from 'vitest';
 import { TOOL_NAMES } from '../src/toolNames.js';
 
 describe('tool registry', () => {
-  it('exposes exactly the 10 tools, one of them a write', () => {
+  it('exposes exactly the 16 tools, four of them writes', () => {
     expect(TOOL_NAMES).toEqual([
       'hpp_whoami', 'hpp_site_list', 'hpp_device_list', 'hpp_camera_list',
       'hpp_device_info', 'hpp_upgrade_state', 'hpp_events_poll', 'hpp_alarm_picture',
       'hpp_knowledge_search', 'hpp_device_add',
+      'hpp_site_health', 'hpp_defence_get', 'hpp_defence_set',
+      'hpp_webhook_query', 'hpp_webhook_save', 'hpp_isapi_passthrough',
     ]);
   });
-  it('has no write tool other than hpp_device_add', () => {
+  it('has no write tool other than hpp_device_add and hpp_defence_set', () => {
     // Anchored to name segments: an unanchored /arm/ also matches "alarm",
-    // so the read-only hpp_alarm_picture would be a false positive. hpp_device_add
-    // is the only write: it registers a device in the cloud account.
-    expect(TOOL_NAMES.filter((n) => /(^|_)(add|delete|update|set|arm|disarm|upload|send|control)(_|$)/.test(n))).toEqual(['hpp_device_add']);
+    // so the read-only hpp_alarm_picture would be a false positive. Writes:
+    // hpp_device_add registers a device; hpp_defence_set arms/disarms field
+    // units. hpp_webhook_save and hpp_isapi_passthrough ARE writes too, but
+    // their names carry no write segment (save/passthrough), so the real gate
+    // for them is confirmed+dry_run in runTool, covered in tools.test.ts.
+    expect(TOOL_NAMES.filter((n) => /(^|_)(add|delete|update|set|arm|disarm|upload|send|control)(_|$)/.test(n))).toEqual(['hpp_device_add', 'hpp_defence_set']);
   });
   it('boots unconfigured: full catalog on list, missing vars named on call', async () => {
     // Lazy config (2026-10-01): clients and CI spawn the server with zero

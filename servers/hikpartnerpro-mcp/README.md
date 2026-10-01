@@ -1,9 +1,11 @@
 # hikpartnerpro-mcp
 
 Servidor MCP para HikPartner Pro (HPP OpenAPI V2.15.500).
-Expone 10 tools: sitios, equipos, canales, firmware, estado de upgrade, eventos
-MQ, URL de foto de alarma y el alta de un equipo en un sitio. La única tool que
-escribe es `hpp_device_add`, con doble gate (`confirmed` + `dry_run`).
+Expone 16 tools: sitios, equipos, canales, firmware, estado de upgrade, eventos
+MQ, URL de foto de alarma, alta de un equipo, salud agregada del parque, armado,
+webhook push e ISAPI transparente a equipos remotos. Escriben 4
+(`hpp_device_add`, `hpp_defence_set`, `hpp_webhook_save`,
+`hpp_isapi_passthrough`), todas con doble gate (`confirmed` + `dry_run`).
 
 Es el único server que necesita **internet**: habla con la nube de Hik-Partner,
 no con tu red local.
@@ -85,13 +87,24 @@ pnpm --filter @hikmcp/hikpartnerpro-mcp build
 | `hpp_alarm_picture` | URL de la foto de evidencia (**puede ir cifrada**) |
 | `hpp_knowledge_search` | busca en el corpus local de manuales de HPP (`.knowledge/raw`). **No toca la nube ni pide credenciales** |
 | `hpp_device_add` | **WRITE**: da de alta un equipo en un sitio por `deviceSerial` + `validateCode` (los de la etiqueta). Exige `confirmed:true` y por defecto corre en `dry_run` |
+| `hpp_site_health` | Salud del parque **agregada desde `device/list`** (online/offline/unknown por sitio). El endpoint `site/health/report` fue eliminado en la guía V2.15.500 |
+| `hpp_defence_get` | Modo de armado actual (`DEVICE_DEFENCE`/`MUTE_DEFENCE`/`DISARM`) de uno o varios equipos |
+| `hpp_defence_set` | **WRITE**: arma, arma en silencio o desarma equipos. Exige `confirmed:true`, `dry_run` por defecto |
+| `hpp_webhook_query` | Config actual del push webhook. **Incompatible con el poll MQ en la misma AppKey**: solo uno recibe eventos |
+| `hpp_webhook_save` | **WRITE**: guarda el push webhook (una config por cuenta, solo https). Exige `confirmed:true`, `dry_run` por defecto; activarlo corta `hpp_events_poll` |
+| `hpp_isapi_passthrough` | ISAPI crudo a un equipo remoto por cloud (`GET` directo; `PUT`/`POST`/`DELETE` con `confirmed` + `dry_run`). Handoff para `hd_*` donde no hay red local |
 
 ## Seguridad
 
-- Solo lectura **por defecto**. La única escritura es `hpp_device_add`, y va
+- Solo lectura **por defecto**. Escriben `hpp_device_add`, `hpp_defence_set`,
+  `hpp_webhook_save` y `hpp_isapi_passthrough` (solo `PUT`/`POST`/`DELETE`),
   detrás de un doble gate: `confirmed: true` más `dry_run` (que por defecto es
-  `true` y devuelve el cuerpo exacto sin enviarlo). No arma, no desarma, no
-  manda audio, no crea ni borra sitios.
+  `true` y devuelve el cuerpo exacto sin enviarlo). No crea ni borra sitios.
+- `hpp_webhook_save` no expone `signSecret`: si se omite, la nube usa el SK.
+  Un secreto no viaja por chat ni por args.
+- `hpp_isapi_passthrough` no acepta usuario/password (operar un AX Pro con
+  usuario pediría password por chat). El serial viaja en el header
+  `X-Devserial`, nunca en el body.
 - El token nunca aparece en logs, en la salida de las tools ni en los errores.
 - `hpp_events_poll` hace el ACK del lote siempre; si el ACK falla devuelve
   `duplicate_risk: true` en vez de tragárselo. Es preferible que el agente sepa

@@ -28,6 +28,54 @@ export const knowledgeBody = z.object({
   topK: z.number().int().min(1).max(20).default(5),
 });
 
+// site/health/report fue ELIMINADO en la guia V2.15.500 (ago 2026): la salud se
+// agrega desde device/list, que trae deviceOnlineStatus (0 offline, 1 online,
+// 2 unknown) + siteID/siteName por equipo. El filtro es opcional: sin siteId
+// agrega todo el parque.
+export const siteHealthBody = z.object({
+  siteId: z.string().min(1).max(48).optional(),
+});
+
+// La guia pide seriales de 1-9 alfanumericos; la forma la valida la nube, aqui
+// solo el largo para frenar basura obvia sin un round-trip.
+const serialList = z.array(z.string().min(1).max(9)).min(1).max(50);
+export const defenceGetBody = z.object({ deviceSerials: serialList });
+export const defenceSetBody = z.object({
+  deviceSerials: serialList,
+  defenceMode: z.enum(['DEVICE_DEFENCE', 'MUTE_DEFENCE', 'DISARM']),
+  waitResult: z.boolean().default(true),
+  confirmed: z.boolean().default(false),
+  dry_run: z.boolean().default(true),
+});
+
+// Solo UNA config de webhook por cuenta, callbackUrl obligatoriamente https.
+// signSecret NO se expone: si se omite la nube usa el SecretKey (SK), y un
+// secreto no viaja por chat ni por args de tool.
+export const webhookSaveBody = z.object({
+  callbackUrl: z.string().url().max(256).refine((u) => u.startsWith('https://'), 'callbackUrl must be https (guide §3.10.2)'),
+  retryTimes: z.number().int().min(-1).max(5).default(3),
+  retryDelay: z.number().int().min(0).optional(),
+  confirmed: z.boolean().default(false),
+  dry_run: z.boolean().default(true),
+});
+
+export const WEBHOOK_MQ_NOTE = 'Webhook push y el poll MQ (hpp_events_poll) son incompatibles en la misma AppKey: solo uno de los dos recibe eventos. Activar webhook corta el poll.';
+
+// ISAPI transparente (guia §3.7.1): el uri se valida aqui para frenar antes de
+// red; el cliente revalida. Sin user/password: operaciones con usuario AX Pro
+// pedirian password por chat.
+export const transparentBody = z.object({
+  deviceSerial: z.string().min(1).max(9),
+  method: z.enum(['GET', 'PUT', 'POST', 'DELETE']).default('GET'),
+  isapiUri: z.string().min(1).max(500)
+    .refine((u) => /^\/?ISAPI\//.test(u), "isapiUri must start with 'ISAPI/' (e.g. ISAPI/System/time)")
+    .refine((u) => !u.includes('..'), 'isapiUri must not contain ..'),
+  body: z.string().max(65536).optional(),
+  contentType: z.enum(['xml', 'json']).default('xml'),
+  confirmed: z.boolean().default(false),
+  dry_run: z.boolean().default(true),
+});
+
 export async function runTool(name: string, args: Record<string, unknown>, deps: RunToolDeps): Promise<unknown> {
   const start = Date.now();
   try {
@@ -142,6 +190,132 @@ async function runInner(name: string, args: Record<string, unknown>, client: Hpp
         // Live truth: subscribed devices on this account encrypt alarm stills.
         is_encrypted: data?.isEncrypt === 1 || data?.isEncrypted === true,
         note: 'Las fotos de alarma pueden venir cifradas (isEncrypt). Esta tool devuelve la URL, no una imagen.',
+      };
+    }
+    case 'hpp_site_health': {
+      const p = siteHealthBody.parse(args);
+      // Agregacion, no endpoint: health/report no existe en V2.15.500.
+      const devices = await client.hppPostPaged('/v1/device/list', {
+        pageSize: 100, ...(p.siteId ? { siteID: p.siteId } : {}),
+      }) as Array<Record<string, unknown>>;
+      interface SiteRow { siteID: string; siteName: unknown; total: number; online: number; offline: number; unknown: number; offline_devices: string[]; }
+      const sites: Record<string, SiteRow> = {};
+      let online = 0, offline = 0, unknown = 0;
+      for (const d of devices) {
+        const sid = typeof d.siteID === 'string' && d.siteID ? d.siteID : 'unknown';
+        const s = (sites[sid] ??= { siteID: sid, siteName: d.siteName ?? 'unknown', total: 0, online: 0, offline: 0, unknown: 0, offline_devices: [] });
+        const serial = typeof d.deviceSerial === 'string' ? d.deviceSerial : '?';
+        s.total += 1;
+        // Regla del repo: sin campo no es offline, es unknown. La guia dice
+        // 2 = unknown; cualquier otro valor inesperado tambien va a unknown.
+        if (d.deviceOnlineStatus === 1) { online += 1; s.online += 1; }
+        else if (d.deviceOnlineStatus === 0) { offline += 1; s.offline += 1; s.offline_devices.push(serial); }
+        else { unknown += 1; s.unknown += 1; }
+      }
+      return {
+        total_devices: devices.length, online, offline, unknown,
+        sites: Object.values(sites),
+        note: 'Agregado desde device/list (site/health/report fue eliminado en la guia V2.15.500). Sin telemetria de disco en cloud: para HDD usa hd_* contra el equipo local.',
+      };
+    }
+    case 'hpp_defence_get': {
+      const p = defenceGetBody.parse(args);
+      const data = await client.hppPost('/device/v1/defence/get', { deviceSerials: p.deviceSerials }) as {
+        devices?: Array<{ deviceSerial?: string; currentMode?: string | null; errorCode?: string | null }>;
+      } | null;
+      const devices = (data?.devices ?? []).map((d) => ({
+        deviceSerial: d.deviceSerial ?? '?',
+        // null = fallo de lectura o ajustes inaudibles (guia §3.6.6): unknown, no DISARM.
+        currentMode: d.currentMode ?? 'unknown',
+        errorCode: d.errorCode ?? null,
+      }));
+      return {
+        devices,
+        armed_count: devices.filter((d) => d.currentMode === 'DEVICE_DEFENCE' || d.currentMode === 'MUTE_DEFENCE').length,
+        disarmed_count: devices.filter((d) => d.currentMode === 'DISARM').length,
+        failed_count: devices.filter((d) => d.currentMode === 'unknown').length,
+      };
+    }
+    case 'hpp_defence_set': {
+      const p = defenceSetBody.parse(args);
+      const path = '/device/v1/defence/set';
+      const body = { deviceSerials: p.deviceSerials, defenceMode: p.defenceMode, waitResult: p.waitResult };
+      if (!p.confirmed) {
+        throw new Error(
+          'Refused: retry with confirmed:true after explicit user approval. This arms/disarms real alarm panels and cameras in the field.',
+        );
+      }
+      if (p.dry_run) {
+        return {
+          dry_run: true, path, method: 'POST', body,
+          note: 'Nothing was sent. MUTE_DEFENCE silencia la alarma audible del equipo; DEVICE_DEFENCE la deja sonar.',
+        };
+      }
+      const data = await client.hppPost(path, body) as {
+        successCount?: number; failedCount?: number; successDevices?: unknown[]; failedDevices?: unknown[];
+      } | null;
+      // waitResult:false devuelve data null: solo se encolo, hay que confirmar.
+      if (!data) return { submitted: true, waitResult: false, note: 'Tasks submitted, not applied yet. Confirm with hpp_defence_get.' };
+      return {
+        successCount: data.successCount ?? 0,
+        failedCount: data.failedCount ?? 0,
+        successDevices: data.successDevices ?? [],
+        failedDevices: data.failedDevices ?? [],
+      };
+    }
+    case 'hpp_webhook_query': {
+      const data = await client.hppPost('/webhook/v1/config/query', {}) as {
+        callbackUrl?: string; retryTimes?: number; retryDelay?: number;
+      } | null;
+      return {
+        callbackUrl: data?.callbackUrl ?? null,
+        retryTimes: data?.retryTimes ?? null,
+        retryDelay: data?.retryDelay ?? null,
+        note: WEBHOOK_MQ_NOTE,
+      };
+    }
+    case 'hpp_webhook_save': {
+      const p = webhookSaveBody.parse(args);
+      const path = '/webhook/v1/config/save';
+      const body = { callbackUrl: p.callbackUrl, retryTimes: p.retryTimes, ...(p.retryDelay !== undefined ? { retryDelay: p.retryDelay } : {}) };
+      if (!p.confirmed) {
+        throw new Error(
+          'Refused: retry with confirmed:true after explicit user approval. This rewrites the single account-wide push config and cuts hpp_events_poll on this AppKey.',
+        );
+      }
+      if (p.dry_run) {
+        return {
+          dry_run: true, path, method: 'POST', body,
+          note: `Nothing was sent. ${WEBHOOK_MQ_NOTE} signSecret defaults to the SK cloud-side; it is not exposed here.`,
+        };
+      }
+      await client.hppPost(path, body);
+      return { saved: true, callbackUrl: p.callbackUrl, note: WEBHOOK_MQ_NOTE };
+    }
+    case 'hpp_isapi_passthrough': {
+      const p = transparentBody.parse(args);
+      const clean = p.isapiUri.replace(/^\/+/, '');
+      if (p.method !== 'GET') {
+        if (!p.confirmed) {
+          throw new Error(
+            'Refused: retry with confirmed:true after explicit user approval. This sends a raw ISAPI write to a remote device through the cloud.',
+          );
+        }
+        if (p.dry_run) {
+          return {
+            dry_run: true, method: p.method, path: `/v1/device/transparent/${clean}`,
+            headers: { 'X-Devserial': p.deviceSerial }, contentType: p.contentType,
+            body: p.body ?? '',
+            note: 'Nothing was sent. GET needs neither confirmed nor dry_run; PUT/POST/DELETE do.',
+          };
+        }
+      }
+      const res = await client.hppTransparent(p.isapiUri, {
+        deviceSerial: p.deviceSerial, method: p.method, body: p.body, contentType: p.contentType,
+      });
+      return {
+        ...res,
+        note: 'Handoff para hd_*: llega por cloud donde no hay red local al equipo. raw:true = el equipo respondio fuera del envelope HPP (ISAPI tal cual); los errores del equipo vienen como ResponseStatus, no como HppError.',
       };
     }
     default: throw new Error(`Unknown tool: ${name}`);

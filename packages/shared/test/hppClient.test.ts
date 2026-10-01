@@ -217,3 +217,86 @@ describe('hppPostPaged', () => {
     expect(await c.hppPostPaged('/v1/site/search', {})).toEqual([]);
   });
 });
+
+describe('hppTransparent', () => {
+  const tok = () => ok({ accessToken: 't', expireTime: BASE + 7 * 86400_000, areaDomain: 'https://d.hik-partner.com' });
+  const rawXml = (status = 200) => new Response('<NTPServer><id>1</id></NTPServer>', {
+    status, headers: { 'content-type': 'application/xml', 'X-EZO-Code': '0', 'X-DeviceCode': '1' },
+  });
+
+  it('GETs the transparent path with the serial in X-Devserial, not the body', async () => {
+    const fetchFn = vi.fn()
+      .mockResolvedValueOnce(tok())
+      .mockResolvedValueOnce(rawXml());
+    const c = createHppClient(cfg, fetchFn, () => BASE);
+    const out = await c.hppTransparent('ISAPI/System/time', { deviceSerial: 'GR7399999' });
+    const [url, init] = fetchFn.mock.calls[1] as [string, RequestInit];
+    expect(url).toBe('https://d.hik-partner.com/api/hpcgw/v1/device/transparent/ISAPI/System/time');
+    expect(init.method).toBe('GET');
+    expect((init.headers as Record<string, string>)['X-Devserial']).toBe('GR7399999');
+    expect(init.body).toBeUndefined();
+    expect(out.raw).toBe(true);
+    expect(out.data).toContain('<NTPServer>');
+    expect(out.gatewayCode).toBe('0');
+  });
+
+  it('PUTs the raw body with the matching content type', async () => {
+    const fetchFn = vi.fn()
+      .mockResolvedValueOnce(tok())
+      .mockResolvedValueOnce(rawXml());
+    const c = createHppClient(cfg, fetchFn, () => BASE);
+    await c.hppTransparent('/ISAPI/System/time/ntpServers/1', {
+      deviceSerial: 'GR7399999', method: 'PUT', body: '<NTPServer/>', contentType: 'xml',
+    });
+    const [url, init] = fetchFn.mock.calls[1] as [string, RequestInit];
+    expect(url).toContain('/transparent/ISAPI/System/time/ntpServers/1');
+    expect(init.method).toBe('PUT');
+    expect((init.headers as Record<string, string>)['Content-Type']).toBe('application/xml');
+    expect(init.body).toBe('<NTPServer/>');
+  });
+
+  it('returns raw device errors (non-2xx ResponseStatus) instead of throwing them away', async () => {
+    const fetchFn = vi.fn()
+      .mockResolvedValueOnce(tok())
+      .mockResolvedValueOnce(new Response('<ResponseStatus><statusCode>4</statusCode></ResponseStatus>', { status: 400 }));
+    const c = createHppClient(cfg, fetchFn, () => BASE);
+    const out = await c.hppTransparent('ISAPI/Bad/path', { deviceSerial: 'GR7399999' });
+    expect(out.status).toBe(400);
+    expect(out.raw).toBe(true);
+    expect(out.data).toContain('statusCode');
+  });
+
+  it('unwraps the HPP envelope when the cloud answers with one', async () => {
+    const fetchFn = vi.fn()
+      .mockResolvedValueOnce(tok())
+      .mockResolvedValueOnce(ok({ ok: true }));
+    const c = createHppClient(cfg, fetchFn, () => BASE);
+    const out = await c.hppTransparent('ISAPI/System/time', { deviceSerial: 'GR7399999' });
+    expect(out.raw).toBe(false);
+    expect(out.data).toEqual({ ok: true });
+  });
+
+  it('throws the envelope error when the cloud rejects the call', async () => {
+    const fetchFn = vi.fn()
+      .mockResolvedValueOnce(tok())
+      .mockResolvedValueOnce(err('EVZ20007', 'device offline'));
+    const c = createHppClient(cfg, fetchFn, () => BASE);
+    await expect(c.hppTransparent('ISAPI/System/time', { deviceSerial: 'K52996719' })).rejects.toMatchObject({ code: 'EVZ20007' });
+  });
+
+  it('rejects a non-ISAPI uri and traversal before any network call', async () => {
+    const fetchFn = vi.fn().mockResolvedValueOnce(tok());
+    const c = createHppClient(cfg, fetchFn, () => BASE);
+    await expect(c.hppTransparent('System/time', { deviceSerial: 'GR7399999' })).rejects.toMatchObject({ code: 'BAD_URI' });
+    await expect(c.hppTransparent('ISAPI/../System/time', { deviceSerial: 'GR7399999' })).rejects.toMatchObject({ code: 'BAD_URI' });
+    // La validacion va ANTES del token: un rechazo barato no gasta ni un fetch.
+    expect(fetchFn).not.toHaveBeenCalled();
+  });
+
+  it('rejects GET with a body before any transparent call', async () => {
+    const fetchFn = vi.fn().mockResolvedValueOnce(tok());
+    const c = createHppClient(cfg, fetchFn, () => BASE);
+    await expect(c.hppTransparent('ISAPI/System/time', { deviceSerial: 'GR7399999', body: '<x/>' })).rejects.toMatchObject({ code: 'BAD_ARG' });
+    expect(fetchFn).not.toHaveBeenCalled();
+  });
+});
