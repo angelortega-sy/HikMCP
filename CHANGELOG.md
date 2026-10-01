@@ -3,7 +3,9 @@
 Formato: `añadido / cambiado / arreglado / seguridad` por versión.
 Versiones: un solo número para todo el monorepo.
 
-## [Unreleased]
+## [1.5.0] — 2026-10-01
+
+Funciones nuevas compatibles: alta de credenciales de plataformas, canales del grabador y alta de equipo en la nube.
 
 ### Añadido
 
