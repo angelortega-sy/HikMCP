@@ -32,7 +32,7 @@ El manual ISAPI describe el protocolo pero **el firmware real se desvía en punt
 | HTTP firmware | 404 = no existe | **403** = permiso denegado, **503** = no implementado o id inexistente (descubrir el id real, no inventarlo), 404 casi nunca |
 | `hd_channel_search` | instantáneo | **Tarda 6–7s** (el equipo reexplora la LAN); lista vacía = respuesta válida (nada sin adoptar), no error |
 | `hd_event_subscribe` | configurable con admin | **403 con cuenta operator** (GET también; pendiente admin). Arming Mode (`hd_event_stream` + `hd_event_capabilities`) no afectado |
-| `hd_event_http_set` con 200 | push funciona | **Un PUT 200 no prueba reachability**; la única prueba e2e es `hd_event_http_test` con el receptor corriendo (`pnpm listen-events`). Ojo: medido con operator, el `.../httpHosts/<id>/test` da **403** (pendiente admin); si el admin también falla, la prueba final es una alarma real |
+| `hd_event_http_set` con 200 | push funciona | **Un PUT 200 no prueba reachability**. En este firmware el `.../httpHosts/<id>/test` da **403 con operator y con admin** (verificado 2026-10-01): la única prueba e2e es una alarma real con el receptor corriendo (`pnpm listen-events`) |
 | `hd_event_http_set` body | nodo `HttpHostNotification` pelado | El endpoint configura TODOS los hosts: quiere el wrapper **`HttpHostNotificationList`** (pelado = 400). Misma lección que `channel_add` |
 | TCP refused en `hd_net_check` | host caído | **No**: `host_up` / `ports_closed` / `host_down` son distintos; un refused es IP viva sin servicio |
 | `hd_event_stream` sin cierre | stream completo | **`truncated:true` es lo normal**; `isapiStream` nunca cierra sola, exige `AbortController` + `budgetMs`/`maxParts` o cuelga el cliente |

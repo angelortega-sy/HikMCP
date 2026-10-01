@@ -716,7 +716,7 @@ async function runInner(name: string, args: Record<string, unknown>, cfg: Device
         if (e instanceof HcError && e.code === 'FORBIDDEN') {
           throw new HcError(
             'FORBIDDEN',
-            `This recorder refused the listening-host test (HTTP 403) on ${path}. Measured on a DS-7616NXI-K2/16P/VPro, V4.90.310 (2026-10-01) with an operator-level account (lab-ro, 10/12 reads): several /Event/notification writes are refused to this account, so suspect the account level before the unit — re-measure with an Administrator profile. Reading the config still works (hd_event_http_hosts), and Arming Mode is unaffected (hd_event_stream + hd_event_capabilities).`,
+            `This recorder refused the listening-host test (HTTP 403) on ${path}. Measured on a DS-7616NXI-K2/16P/VPro, V4.90.310 (2026-10-01) with both the operator-level account (lab-ro, 10/12 reads) and the Administrator account (admin, 12/12): the test endpoint is closed on this unit regardless of account, so use a real alarm for the end-to-end proof instead. Reading the config still works (hd_event_http_hosts), and Arming Mode is unaffected (hd_event_stream + hd_event_capabilities).`,
           );
         }
         throw e;

@@ -72,7 +72,7 @@ Fuente completa: `servers/hikcentral-mcp/LIMITACIONES.md`, `docs/LIMITACIONES-HI
 - `unknown` si falta campo, nunca `offline`. Fallo parcial = `*_UNREPORTED` + `degraded[]`, nunca lista vacía.
 - `HPP_TIMEOUT_MS` etc. son **constantes**, no env vars. `hpp_whoami` requiere `ensureAuth()`, no `currentAuth()`.
 - `hd_channel_add` es `PUT` de `<InputProxyChannelList>` (namespace `hikvision.com/ver20`, sin `<?xml?>`), no `POST`; `hd_channel_remove` es `DELETE` (403 con cuenta operator, pendiente admin). `hd_channel_search` tarda 6–7s (sube `HIKDEVICE_TIMEOUT_MS` si caduca).
-- `hd_event_http_set` va como `PUT` del wrapper `<HttpHostNotificationList>` (namespace `isapi.org/ver20`): nodo pelado o JSON = 400. `hd_event_http_test` da 403 con cuenta operator (pendiente admin): si el admin también falla, la prueba e2e final es una alarma real con `pnpm listen-events` corriendo.
+- `hd_event_http_set` va como `PUT` del wrapper `<HttpHostNotificationList>` (namespace `isapi.org/ver20`): nodo pelado o JSON = 400. `hd_event_http_test` da 403 con operator Y con admin (firmware, verificado): la prueba e2e es una alarma real con `pnpm listen-events` corriendo.
 - `hc_site_health` (gateway) + `hd_site_health` (ISAPI) son complementarias: gateway no ve disco, ISAPI no sabe IPs. Handoff gateway → IPs → hikdevice.
 - Knowledge es búsqueda **léxica**, no semántica: dale el código/endpoint exacto. Descubrimiento: `cwd` → `import.meta.url`, exige `manifest.json`, override `HIKMCP_KNOWLEDGE_DIR`.
 
