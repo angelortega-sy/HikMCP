@@ -86,6 +86,26 @@ larga vida. El receptor imprime en JSON lo que llega (XML, JSON o
 configura el equipo con `hd_event_http_set` (`confirmed: true`, primero con
 `dry_run`) y comprueba la cadena con `hd_event_http_test`.
 
+### La cadena completa, verificada en vivo
+
+`hd_event_http_test` da **403 en este firmware** (con operator y con admin), así
+que la única prueba real es una alarma de verdad. Secuencia verificada el
+2026-10-01 sobre un DS-7616NXI-K2/16P/VPro (V4.90.310):
+
+1. `pnpm listen-events` en la máquina que va a recibir (debe escuchar en
+   `0.0.0.0`).
+2. `hd_event_http_set` con la **IP LAN de esa máquina** (p. ej.
+   `192.168.10.11:8899`), nunca `localhost`.
+3. `hd_event_trigger_set` sobre el trigger del canal (p. ej. `VMD-8`) con la
+   acción `center` apuntando al slot `<ID>` de arriba. Sin `center` el NVR no
+   empuja nada al host HTTP aunque el trigger tenga `record`.
+4. Al pasar una persona llega el POST: `eventType: VMD`, `eventState: active`,
+   `channelID: 8`, `targetType: human`, y `Extensions.eventPush` con
+   `VMD&&<serial>,<fecha>,8,1.0`, que confirma el linkage.
+
+El `channelID` del POST es la prueba de que el linkage es el que querías: si sale
+otro canal, el trigger apuntaba a otro.
+
 ## Configuración
 
 ```sh
