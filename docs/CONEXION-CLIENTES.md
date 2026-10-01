@@ -10,7 +10,7 @@ el `.env` de la raíz y en `secrets/*.env`, que nunca se commitean.
 cd C:\Users\angel\Documents\HikMCP
 pnpm install                    # Node >= 22.12
 pnpm bootstrap                  # build (el cliente corre dist/, no src/) + selfcheck
-pnpm verify-registration        # debe decir 26 hikcentral, 25 hikdevice, 16 hikpartnerpro
+pnpm verify-registration        # debe decir 26 hikcentral, 26 hikdevice, 16 hikpartnerpro
 ```
 
 Si `verify-registration` da 26/16/9, los binarios están sanos y el problema

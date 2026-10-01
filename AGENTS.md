@@ -6,7 +6,7 @@ Monorepo pnpm: 3 servidores MCP independientes + `packages/shared/`.
 |---|---|---|---|
 | `servers/hikcentral-mcp/` | `hc_*` (26) | gateway Artemis OpenAPI (HMAC) | puertas/PTZ/alarmas de un sitio |
 | `servers/hikpartnerpro-mcp/` | `hpp_*` (16) | HPP OpenAPI cloud (Bearer) | cuenta partner cloud |
-| `servers/hikdevice-mcp/` | `hd_*` (25) | ISAPI nativa del equipo (Digest, puerto 80) | disco/firmware: puede formatear |
+| `servers/hikdevice-mcp/` | `hd_*` (26) | ISAPI nativa del equipo (Digest, puerto 80) | disco/firmware: puede formatear |
 
 No unificar: auth, red y blast-radius distintos (on-prem vs cloud vs device). Cada server se instala solo si el cliente tiene esa tecnología.
 
@@ -26,7 +26,7 @@ pnpm lint                       # solo check-no-secrets (bloquea .env/.pem/.key)
 pnpm check-versions             # VERSION == 5 manifests
 pnpm verify-registration        # spawn real + tools/list vs TOOL_DEFS (sin creds)
 pnpm typecheck
-pnpm test                       # 533 tests (shared 213 + hpp 56 + hc 117 + hd 147)
+pnpm test                       # 554 tests (shared 226 + hpp 56 + hc 117 + hd 155)
 pnpm selfcheck                  # 17 checks, sin secretos, exit 1 si hay errores
 pnpm add-device                 # ISAPI -> secrets/<alias>.env (600), nunca vía chat
 pnpm add-device --central | --hpp | --web | --list
@@ -78,6 +78,7 @@ Fuente completa: `servers/hikcentral-mcp/LIMITACIONES.md`, `docs/LIMITACIONES-HI
 - **`hd_event_watch` (Listening Mode desde el MCP) VERIFICADO en vivo 2026-10-01**: con `budgetMs: 2000` capturó un POST real del NVR (`eventType: VMD`, `eventState: active`, `channel: 8`, `eventDescription: "Motion alarm"`, `ipAddress: 192.168.10.164`, `dateTime: 2026-10-01T16:14:10-06:00`) sin terminal ni script. Hace bind del **`portNo` del slot**, no de un puerto libre (el destino está fijo en el equipo), avisa con `target_is_this_machine:false` si la `ipAddress` del slot no es una IP local, y EADDRINUSE casi siempre es un `pnpm listen-events` vivo: pararlo o cambiar el puerto del slot. La lógica de parseo (Buffers, para no corromper el JPEG) vive en `packages/shared/src/eventHttp.ts` y la comparten el script y la tool, así que la tool hereda los 43 POSTs verificados.
 - `hc_site_health` (gateway) + `hd_site_health` (ISAPI) son complementarias: gateway no ve disco, ISAPI no sabe IPs. Handoff gateway → IPs → hikdevice.
 - **`hd_video_search` (`POST /ISAPI/ContentMgmt/search`), medido en V4.90.310**: el track de un canal es `canal x 100 + 1` (canal 8 = **801**; el id crudo da `400 statusCode 6: Invalid track id`). El firmware **ignora el offset y el `TimeType`**: compara los dígitos contra UTC (naive+`local` = naive+`UTC` = con `Z`; el mismo instante con `-06:00` da 0 matches) → todo timestamp se normaliza a UTC en la tool, leyendo antes `/System/time` para el offset (`localTime` lo tiene; `timeZone` es POSIX y `windowsZone` es prosa, no sirven). `matchList` es un CONTENEDOR: los items están en `matchList.searchMatchItem`. `responseStatus` es el **string** `'true'`. `record/tracks` miente (`Enable=false`, `Size=1`) aunque haya video. `playbackURI` es RTSP (formato compacto `20170314T103201Z`), ningún navegador lo reproduce. **ISAPI no tiene historial de eventos**: el cap. 12 es solo push y streaming, por eso se investiga por ventana de video y no por la alarma.
+- `*_doctor` es una tool de **solo lectura y sin credenciales** a propósito: un doctor que necesita credenciales funcionantes no puede reportar que ese es el problema. Cada check devuelve un `DoctorFinding` con `fix`, nunca lanza, y `probe:true` es lo único que toca la red. Regla heredada de `doctor.mjs`: **un finding nombra variables, ficheros, hosts y conteos; jamás un valor**, para que la salida sea pegable en un ticket.
 - Knowledge es búsqueda **léxica**, no semántica: dale el código/endpoint exacto. Descubrimiento: `cwd` → `import.meta.url`, exige `manifest.json`, override `HIKMCP_KNOWLEDGE_DIR`.
 
 ## Fuentes de verdad

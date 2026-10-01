@@ -129,15 +129,15 @@ describe('TOOL_DEFS gate', () => {
     }
   });
 
-  it('exposes exactly the 25 hd_* tools', () => {
-    expect(TOOL_DEFS.map((t) => t.name)).toHaveLength(25);
+  it('exposes exactly the 26 hd_* tools', () => {
+    expect(TOOL_DEFS.map((t) => t.name)).toHaveLength(26);
   });
 
   it('lists the same tool names an integrator would expect', () => {
     expect(TOOL_DEFS.map((t) => t.name)).toEqual([
       'hd_device_info', 'hd_system_info', 'hd_storage_checks',
       'hd_input_channels', 'hd_channel_status', 'hd_channel_search', 'hd_network_interfaces',
-      'hd_net_check', 'hd_knowledge_search', 'hd_storage_mounts', 'hd_record_tracks', 'hd_video_search',
+      'hd_net_check', 'hd_knowledge_search', 'hd_doctor', 'hd_storage_mounts', 'hd_record_tracks', 'hd_video_search',
       'hd_event_capabilities', 'hd_event_stream', 'hd_event_http_hosts', 'hd_event_watch', 'hd_event_http_test',
       'hd_site_health', 'hd_event_subscribe', 'hd_event_http_set', 'hd_event_trigger_set', 'hd_channel_add',
       'hd_channel_remove', 'hd_smart_test', 'hd_reboot',
@@ -164,14 +164,14 @@ describe('readonly enforcement', () => {
     expect(visibleTools({ ...cfg, readOnly: true })).toEqual([
       'hd_device_info', 'hd_system_info', 'hd_storage_checks',
       'hd_input_channels', 'hd_channel_status', 'hd_channel_search', 'hd_network_interfaces',
-      'hd_net_check', 'hd_knowledge_search', 'hd_storage_mounts', 'hd_record_tracks', 'hd_video_search',
+      'hd_net_check', 'hd_knowledge_search', 'hd_doctor', 'hd_storage_mounts', 'hd_record_tracks', 'hd_video_search',
       'hd_event_capabilities', 'hd_event_stream', 'hd_event_http_hosts', 'hd_event_watch', 'hd_event_http_test',
       'hd_site_health',
     ]);
   });
 
   it('shows every tool when not readonly', () => {
-    expect(visibleTools(cfg)).toHaveLength(25);
+    expect(visibleTools(cfg)).toHaveLength(26);
   });
 
   it('refuses to run hd_reboot in readonly mode even if called directly', async () => {
@@ -1689,5 +1689,80 @@ describe('channels: adopting a camera the recorder can already reach', () => {
     expect(m).toMatch(/Administrator profile/i);
     expect(m).toMatch(/firmware limitation/i);
     expect(m).toMatch(/401/);
+  });
+});
+
+describe('hd_doctor', () => {
+  // A doctor that needs working credentials cannot report that the credentials
+  // are the problem, so these tests pin that it answers with a finding, not a
+  // throw, in every broken state — and never prints a value.
+  const codes = (r: unknown) => (r as { findings: Array<{ code: string }> }).findings.map((f) => f.code);
+  const find = (r: unknown, code: string) =>
+    (r as { findings: Array<{ code: string; message: string; fix?: string; severity: string }> })
+      .findings.find((f) => f.code === code)!;
+
+  it('reports missing credentials as a finding, not a crash', async () => {
+    const r = await runTool('hd_doctor', {}, {
+      load: () => { throw new HcError('CONFIG', 'Missing env (values hidden): HIKDEVICE_HOST, HIKDEVICE_USER, HIKDEVICE_PASS'); },
+    } as never);
+    expect(codes(r)).toContain('HD_NO_CREDENTIALS');
+    expect(find(r, 'HD_NO_CREDENTIALS').severity).toBe('error');
+    // The fix has to name the command, or the agent cannot act on it.
+    expect(find(r, 'HD_NO_CREDENTIALS').fix).toMatch(/pnpm add-device/);
+  });
+
+  it('works with zero credentials at all: probe defaults to false', async () => {
+    const r = await runTool('hd_doctor', {}, { load: () => { throw new HcError('CONFIG', 'no creds'); } } as never) as { probed: boolean };
+    expect(r.probed).toBe(false);
+    expect(codes({ findings: [] })).toBeDefined();
+  });
+
+  it('names every profile and stays clean on a healthy config', async () => {
+    const r = await runTool('hd_doctor', {}, [
+      { ...cfg, name: 'lab-ro' }, { ...cfg, name: 'admin' },
+    ] as never) as { findings: Array<{ code: string; message: string; severity: string }>; errors: number; verdict: string };
+    const okCodes = r.findings.filter((f) => f.code === 'HD_PROFILES').map((f) => f.message);
+    expect(okCodes[0]).toMatch(/lab-ro, admin/);
+    // Two profiles and no HIKDEVICE_PROFILES is the ambiguity warning, not an error.
+    expect(codes(r)).toContain('HD_NO_PROFILE_LIST');
+    expect(find(r, 'HD_NO_PROFILE_LIST').severity).toBe('warn');
+  });
+
+  it('flags a profile listed in HIKDEVICE_PROFILES that does not resolve', async () => {
+    const prev = process.env.HIKDEVICE_PROFILES;
+    process.env.HIKDEVICE_PROFILES = 'lab-ro,ghost-north';
+    try {
+      const r = await runTool('hd_doctor', {}, [{ ...cfg, name: 'lab-ro' }] as never);
+      expect(codes(r)).toContain('HD_PROFILE_MISSING');
+      expect(find(r, 'HD_PROFILE_MISSING').message).toMatch(/ghost-north/);
+      expect(find(r, 'HD_PROFILE_MISSING').fix).toMatch(/secrets\/ghost-north\.env/);
+    } finally {
+      if (prev === undefined) delete process.env.HIKDEVICE_PROFILES; else process.env.HIKDEVICE_PROFILES = prev;
+    }
+  });
+
+  it('rejects a host that is not an address and says what to write instead', async () => {
+    const r = await runTool('hd_doctor', {}, [{ ...cfg, name: 'bad', host: '192.168.10.999' }] as never);
+    expect(find(r, 'HD_HOST').message).toMatch(/octet above 255/);
+    expect(find(r, 'HD_HOST').fix).toMatch(/bare host/);
+  });
+
+  it('reports the readonly gate, because a hidden write is the #1 "it just vanished"', async () => {
+    const on = await runTool('hd_doctor', {}, [cfg] as never);
+    // Default in the test env is readonly per cfg; assert the code exists either way.
+    expect(codes(on).some((c) => c === 'HIKDEVICE_READONLY' || c === 'HIKDEVICE_READWRITE')).toBe(true);
+  });
+
+  it('never prints the password, even with probe off', async () => {
+    // A distinctive value: asserting on a 1-char fixture password would pass
+    // by accident on any 'p' in the report and prove nothing.
+    const secret = 'zzNEVERLEAKMEzz';
+    const r = await runTool('hd_doctor', {}, [{ ...cfg, name: 'lab-ro', pass: secret }] as never);
+    expect(JSON.stringify(r)).not.toContain(secret);
+  });
+
+  it('is a read: no confirmation, no dry_run', async () => {
+    expect(TOOL_DEFS.find((t) => t.name === 'hd_doctor')?.write).toBe(false);
+    await expect(runTool('hd_doctor', {}, [cfg] as never)).resolves.toBeDefined();
   });
 });

@@ -5,7 +5,7 @@ real de `docs/CONEXION-CLIENTES.md`; lo que no está verificado se dice como tal
 
 ## Sí puede
 
-- **Los 67 tools de los 3 servers.** 26 `hc_*` + 25 `hd_*` + 16 `hpp_*`, en la
+- **Los 68 tools de los 3 servers.** 26 `hc_*` + 26 `hd_*` + 16 `hpp_*`, en la
   cuenta gratuita. No hace falta plan de pago: son MCP locales por stdio.
 - **Consultar todo el parque en una llamada.** `hc_site_health` (gateway: versión,
   grabadores, cámaras en línea/caídas) + `hd_site_health` (ISAPI: disco real,
@@ -19,6 +19,10 @@ real de `docs/CONEXION-CLIENTES.md`; lo que no está verificado se dice como tal
 - **Consultar un grabador remoto por la nube.** `hpp_isapi_passthrough` con
   `GET` alcanza un equipo que no está en tu red local. Verificado en vivo contra
   el NVR del laboratorio: devolvió el `deviceInfo` real por la nube.
+- **Diagnosticarse a sí mismo.** `hd_doctor` responde "por qué no me conecta"
+  dentro de la conversación, con la configuración que el proceso resolvió de
+  verdad y un arreglo por hallazgo. Es la pieza que convierte un ticket en
+  una respuesta.
 - **Ver una cámara en el navegador.** `hc_view_camera` sirve un player en
   `127.0.0.1` con token de un solo uso.
 - **Escuchar alarmas push sin abrir una terminal.** `hd_event_watch` bindea el
@@ -33,12 +37,14 @@ real de `docs/CONEXION-CLIENTES.md`; lo que no está verificado se dice como tal
 
 ## No puede
 
-- **Correr los scripts del repo.** `pnpm listen-events` (el receptor de alarmas
-  push), `pnpm add-device` (alta de credenciales), `pnpm selfcheck`. Son scripts
-  a propósito, no tools: abren puertos o piden contraseñas. Hay que lanzarlos
-  desde una terminal. La consecuencia concreta: **el push de alarmas no
-  funciona solo con Claude**, necesita el receptor corriendo aparte.
-- **Ver el log de un receptor que nadie lanzó.** Mismo motivo.
+- **Correr los scripts del repo.** `pnpm add-device` (alta de credenciales) y
+  `pnpm listen-events --save-images` (guardar los JPEG de las alarmas) siguen
+  siendo scripts: piden contraseñas o escriben archivos, y hay que lanzarlos
+  desde una terminal.
+- **Guardar las fotos de las alarmas.** `hd_event_watch` cuenta los bytes de las
+  instantáneas pero no las devuelve al modelo, y el script receptor sigue siendo
+  quien las guarda en disco. Es deliberado: un JPEG son ~100 KB que no le
+  sirven a un modelo.
 - **Darse de alta a sí mismo un equipo.** `hpp_device_add` necesita el
   `validateCode` impreso en la etiqueta del equipo, y la contraseña va por
   terminal (`pnpm add-device`), nunca por el chat.

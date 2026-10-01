@@ -1,8 +1,9 @@
 # hikdevice-mcp
 
 Servidor MCP para hablar con el **grabador** por su API nativa (ISAPI), no con
-la plataforma de gestión. 25 tools: inventario real por cámara, espacio en disco
-local, estado de cada canal, búsqueda de video grabado y eventos (push y poll).
+la plataforma de gestión. 26 tools: inventario real por cámara, espacio en disco
+local, estado de cada canal, búsqueda de video grabado, eventos (push y poll) y
+autodiagnóstico.
 Verificado en vivo contra un
 `DS-7616NXI-K2/16P/VPro` con firmware `V4.90.310`.
 
@@ -27,7 +28,7 @@ gestor esté vivo.
 
 ## Tools
 
-### Lectura (18)
+### Lectura (19)
 
 | Tool | Qué responde |
 | --- | --- |
@@ -44,6 +45,7 @@ gestor esté vivo.
 | `hd_network_interfaces` | interfaces de red del equipo |
 | `hd_net_check` | **¿red o equipo?** TCP directo a grabador + cámaras (descubiertas por IP): `host_up` / `ports_closed` / `host_down` con `advice`. Un refused NO es host caído |
 | `hd_knowledge_search` | **sin equipo ni credenciales.** Búsqueda léxica offline en el corpus de manuales ISAPI local (`.knowledge/raw`): códigos de error, endpoints, enums. Si no hay corpus, dice cómo generarlo |
+| `hd_doctor` | **sin equipo ni credenciales.** Por qué no conecta este server, según la config que el proceso resolvió de verdad (no la del `.env` en disco): perfiles, `HIKDEVICE_PROFILES`, forma del host y si `HIKDEVICE_READONLY=1` está ocultando escrituras. `probe:true` añade un TCP al 80 y un `deviceInfo` autenticado, que separa "config mal" de "red caída" y distingue 403 (faltan permisos) de 401 (credenciales). Cada hallazgo trae su `fix`. Nunca imprime un valor de secreto |
 | `hd_event_capabilities` | qué tipos de evento soporta el equipo (el del laboratorio reporta 53) |
 | `hd_event_stream` | ventana de eventos en vivo (Arming Mode). `truncated: true` es el resultado **normal** |
 | `hd_event_http_hosts` | listening servers configurados para eventos push (Listening Mode). Traduce cada slot a `state` (`configured`/`empty`) + `target` + `advice` |

@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { createServer } from 'node:http';
 import { networkInterfaces } from 'node:os';
-import { auditLog, HcError, isapiDelete, isapiGet, isapiPost, isapiPut, isapiStream, parseAlarmBody, resolveDeviceProfile, searchManuals, summarizeAlarm, tcpProbe, type AlarmBrief, type DeviceConfig, type DeviceProfile, type DeviceProfileLoader } from '@hikmcp/shared';
+import { auditLog, HcError, Findings, isapiDelete, isapiGet, isapiPost, isapiPut, isapiStream, hostProblem, parseAlarmBody, readonlyFinding, resolveDeviceProfile, searchManuals, summarizeAlarm, tcpProbe, type AlarmBrief, type DeviceConfig, type DeviceProfile, type DeviceProfileLoader } from '@hikmcp/shared';
 
 // ISAPI (Hikvision's native REST API on the device itself) is a different API
 // from the HikCentral artemis gateway, and it is deliberately a different MCP
@@ -22,6 +22,7 @@ export const TOOL_DEFS = [
   { name: 'hd_network_interfaces', write: false },
   { name: 'hd_net_check', write: false },
   { name: 'hd_knowledge_search', write: false },
+  { name: 'hd_doctor', write: false },
   { name: 'hd_storage_mounts', write: false },
   { name: 'hd_record_tracks', write: false },
   { name: 'hd_video_search', write: false },
@@ -51,6 +52,17 @@ export function visibleTools(cfg: DeviceConfig): ToolName[] {
 // ISAPI takes no body for these. Kept as a zod object so the MCP layer
 // validates input before anything is sent to the device.
 export const infoBody = z.object({});
+
+/**
+ * Diagnosis, not a probe: it never contacts the device unless `probe` is set.
+ * Default false because the common question is "why does this not connect at
+ * all?", and answering that with a 10 s TCP timeout would hide the answer
+ * behind the symptom.
+ */
+export const doctorBody = z.object({
+  probe: z.boolean().default(false),
+  device: z.string().optional(),
+});
 
 export const rebootBody = z.object({
   confirmed: z.boolean(),
@@ -718,6 +730,103 @@ function collect(source: PromiseSettledResult<unknown>, endpoint: string, degrad
  * Accepts the loader so credentials hot-reload per call: a rotated secret file
  * is picked up by the next tool call without restarting the MCP client.
  */
+/**
+ * Live configuration diagnosis for hikdevice.
+ *
+ * Reports what THIS process resolved, which is the only version of the answer
+ * that matters: the .env on disk can be perfect while the client spawned the
+ * server with a different cwd, and vice versa. `probe` adds one TCP connect and
+ * one authenticated GET, so a clean report plus a successful probe separates
+ * "your config is fine, the network is broken" from the reverse without the
+ * caller having to guess.
+ */
+async function deviceDoctor(
+  probe: boolean,
+  wanted: string | undefined,
+  source: DeviceConfig | DeviceProfile[] | DeviceProfileLoader,
+): Promise<unknown> {
+  const f = new Findings('hikdevice-mcp');
+  const env = process.env;
+
+  // --- credentials and profiles -------------------------------------------
+  let profiles: DeviceProfile[] = [];
+  try {
+    // A bare DeviceConfig has no alias; label it so the rest of the report can
+    // name one profile the same way it names several.
+    profiles = ('load' in source ? source.load() : Array.isArray(source) ? source : [{ ...source, name: 'default' }]) as DeviceProfile[];
+  } catch (e) {
+    // CONFIG here is the finding, not a crash: it is the single most common
+    // state of a fresh install.
+    f.error('HD_NO_CREDENTIALS', `No device credentials resolved: ${(e as Error).message}`,
+      'Run: pnpm add-device (it asks for host, user and password in the terminal and writes secrets/<alias>.env), or set HIKDEVICE_HOST / HIKDEVICE_USER / HIKDEVICE_PASS.');
+  }
+  if (profiles.length) {
+    f.ok('HD_PROFILES', `${profiles.length} device profile(s) resolved: ${profiles.map((p) => p.name).join(', ')}.`);
+    const declared = env.HIKDEVICE_PROFILES?.split(',').map((s) => s.trim()).filter(Boolean);
+    if (declared) {
+      const have = new Set(profiles.map((p) => p.name.toLowerCase()));
+      const missing = declared.filter((d) => !have.has(d.toLowerCase()));
+      if (missing.length) {
+        f.error('HD_PROFILE_MISSING', `HIKDEVICE_PROFILES lists ${declared.join(', ')} but none resolve for: ${missing.join(', ')}.`,
+          `Create secrets/${missing[0]}.env or drop them from HIKDEVICE_PROFILES. A listed-but-missing profile makes every call without "device" fail.`);
+      } else {
+        f.ok('HD_PROFILE_LIST', `HIKDEVICE_PROFILES (${declared.join(', ')}) all resolve, so a call without "device" is deterministic.`);
+      }
+    } else if (profiles.length > 1) {
+      f.warn('HD_NO_PROFILE_LIST', `${profiles.length} devices found but HIKDEVICE_PROFILES is not set, so a call that omits "device" picks an arbitrary one.`,
+        `Set HIKDEVICE_PROFILES=${profiles.slice(0, 2).map((p) => p.name).join(',')} to make the default explicit.`);
+    }
+    const target = wanted ? profiles.find((p) => p.name === wanted) : undefined;
+    if (wanted && !target) {
+      f.error('HD_UNKNOWN_DEVICE', `device "${wanted}" is not one of: ${profiles.map((p) => p.name).join(', ')}.`, 'Use one of the listed aliases, or omit "device".');
+    } else {
+      const t = target ?? profiles[0];
+      const problem = hostProblem(t.host);
+      if (problem) {
+        f.error('HD_HOST', `Host ${t.host} is not usable: ${problem}.`, 'Use the bare host, e.g. 192.168.10.164. A scheme or /ISAPI suffix is tolerated but not needed.');
+      } else {
+        f.ok('HD_HOST', `Host ${t.host} is a usable address.`);
+      }
+    }
+  }
+
+  // --- safety posture -----------------------------------------------------
+  f.add(readonlyFinding('HIKDEVICE', 'ISAPI', /^(1|true|yes)$/i.test(env.HIKDEVICE_READONLY ?? ''),
+    WRITE_TOOL_NAMES.length,
+    `Registered reads: ${TOOL_DEFS.length - WRITE_TOOL_NAMES.length} of ${TOOL_DEFS.length} tools.`,
+    'A device-level user can also wipe disks outside these tools.'));
+
+  // --- optional live probe ------------------------------------------------
+  let probeResult: Record<string, unknown> | null = null;
+  if (probe && profiles.length) {
+    const t = (wanted ? profiles.find((p) => p.name === wanted) : undefined) ?? profiles[0];
+    try {
+      const tcp = await tcpProbe(t.host, 80);
+      f.ok('HD_TCP', `Port 80 answered on ${t.host} (${tcp.latencyMs} ms).`);
+    } catch (e) {
+      f.error('HD_TCP', `Cannot open a TCP connection to ${t.host}:80 — ${(e as Error).message}`,
+        'ECONNREFUSED means the host is alive but nothing serves ISAPI there (wrong port, or that IP is not a recorder). ETIMEDOUT means no route: firewall, VLAN or wrong IP. hd_net_check with discover:true separates the two.');
+    }
+    try {
+      const info = await isapiGet(t, '/System/deviceInfo') as Record<string, unknown>;
+      f.ok('HD_AUTH', `Authenticated as ${t.user} and read deviceInfo: model ${info?.model ?? 'unknown'}.`);
+      probeResult = { authenticated: true, model: info?.model ?? null, serial_tail: typeof info?.serialNumber === 'string' ? info.serialNumber.slice(-6) : null };
+    } catch (e) {
+      // A 403 on deviceInfo is a permissions story, not a credentials story,
+      // and conflating them sends people to rotate a password that works.
+      const code = (e as { code?: string })?.code ?? 'UNKNOWN';
+      f.error('HD_AUTH', `Credentials were sent but the device refused the call (${code}): ${(e as Error).message}`,
+        code === 'FORBIDDEN'
+          ? 'The user exists and the password is fine; the account lacks the permission. Probe real rights with: node servers/hikdevice-mcp/scripts/probe-privileges.mjs <alias>'
+          : 'Check HIKDEVICE_USER and the password in secrets/<alias>.env. Remember this is the RECORDER account, not the HikCentral one.');
+    }
+  } else if (!probe) {
+    f.info('HD_PROBE_SKIPPED', 'No network check was made.', 'Pass probe:true to test port 80 and authenticate once. Useful once credentials exist, since it separates "config is wrong" from "network is down".');
+  }
+
+  return { ...f.report(), probed: probe, probe: probeResult, note: 'This tool never contacts the device unless probe:true, and never prints a secret value. Its output is safe to paste into a ticket.' };
+}
+
 export async function runTool(name: string, args: Record<string, unknown>, source: DeviceConfig | DeviceProfile[] | DeviceProfileLoader): Promise<unknown> {
   const start = Date.now();
   try {
@@ -727,6 +836,15 @@ export async function runTool(name: string, args: Record<string, unknown>, sourc
     if (name === 'hd_knowledge_search') {
       const p = knowledgeBody.parse(args);
       const data = searchManuals(p.query, { docPrefix: 'ISAPI', topK: p.topK });
+      auditLog({ tool: name, ok: true, ms: Date.now() - start, args });
+      return data;
+    }
+    // Same reasoning, one step further: a doctor that needs working credentials
+    // cannot report that the credentials are the problem. Resolved from the
+    // loader directly, and every check is a finding rather than a throw.
+    if (name === 'hd_doctor') {
+      const p = doctorBody.parse(args);
+      const data = deviceDoctor(p.probe, args.device as string | undefined, source);
       auditLog({ tool: name, ok: true, ms: Date.now() - start, args });
       return data;
     }

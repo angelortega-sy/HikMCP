@@ -9,8 +9,8 @@ cliente de red.
 | --- | --- | --- | --- | --- |
 | `servers/hikcentral-mcp` | HikCentral Professional (on-prem) | Artemis OpenAPI, HMAC | 26 `hc_*` (20 read + 6 write) | V3.1.0.0 |
 | `servers/hikpartnerpro-mcp` | Hik-Partner Pro (cloud) | OpenAPI V2.15.500, Bearer | 16 `hpp_*` (12 read + 4 write) | gateway real |
-| `servers/hikdevice-mcp` | ISAPI nativa del grabador | Digest MD5, HTTP puerto 80 | 25 `hd_*` (18 read + 7 write) | V4.90.310 |
-| `packages/shared` | — | — | — | 533 tests en total |
+| `servers/hikdevice-mcp` | ISAPI nativa del grabador | Digest MD5, HTTP puerto 80 | 26 `hd_*` (19 read + 7 write) | V4.90.310 |
+| `packages/shared` | — | — | — | 554 tests en total |
 
 ## Por qué tres servidores y no uno
 
@@ -300,7 +300,7 @@ Códigos de error: `servers/hikcentral-mcp/APENDICE-A.md`.
 packages/shared/            auth (HMAC, Digest), paging, audit, redacción, XML de ISAPI
 servers/hikcentral-mcp/     26 tools  · README + LIMITACIONES + APENDICE-A
 servers/hikpartnerpro-mcp/  16 tools  · alta de equipo, armado, webhook, ISAPI remoto
-servers/hikdevice-mcp/      24 tools  · canales, eventos push, video grabado y SMART test/reboot
+servers/hikdevice-mcp/      26 tools  · canales, eventos push, video grabado y SMART test/reboot
 secrets/                    credenciales por equipo (git-ignored)
 doc/                        PDFs del fabricante + el OpenAPI de HikCentral
 docs/superpowers/           specs y planes de implementación
@@ -309,6 +309,9 @@ docs/superpowers/           specs y planes de implementación
 ## Empezar por aquí
 
 Si algo no arranca o una tool no aparece, ve a `pnpm selfcheck` antes de nada.
+Para la pregunta equivalente **desde dentro de la conversación**, cada server
+tiene su `*_doctor`: contesta por qué ese server no conecta usando la config
+que el proceso resolvió de verdad, y cada hallazgo trae su arreglo.
 
 Después, las dos primeras tools de la lista son las que dan la respuesta
 completa con una sola llamada, y cada finding dice qué tool hay que usar para
