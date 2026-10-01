@@ -1,19 +1,9 @@
 {
   "name": "@hikmcp/hikdevice-mcp",
   "version": "1.5.0",
-  "description": "MCP server for Hikvision ISAPI (Digest/port 80) — 22 tools for channels, storage, SMART, events and firmware",
   "license": "Apache-2.0",
   "type": "module",
-  "mcpName": "io.github.4ngel0rtega/hikdevice-mcp",
-  "repository": {
-    "type": "git",
-    "url": "https://github.com/4ngel0rtega/HikMCP.git",
-    "directory": "servers/hikdevice-mcp"
-  },
-  "homepage": "https://github.com/4ngel0rtega/HikMCP#readme",
-  "keywords": ["mcp", "model-context-protocol", "hikvision", "isapi", "nvr", "videovigilancia"],
   "engines": { "node": ">=22.12" },
-  "files": ["dist"],
   "bin": {
     "hikdevice-mcp": "./dist/index.js"
   },

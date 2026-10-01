@@ -1,19 +1,9 @@
 {
   "name": "@hikmcp/hikcentral-mcp",
   "version": "1.5.0",
-  "description": "MCP server for HikCentral Professional (Artemis OpenAPI/HMAC) — 26 tools for cameras, doors, PTZ, alarms, health and offline manual search",
   "license": "Apache-2.0",
   "type": "module",
-  "mcpName": "io.github.4ngel0rtega/hikcentral-mcp",
-  "repository": {
-    "type": "git",
-    "url": "https://github.com/4ngel0rtega/HikMCP.git",
-    "directory": "servers/hikcentral-mcp"
-  },
-  "homepage": "https://github.com/4ngel0rtega/HikMCP#readme",
-  "keywords": ["mcp", "model-context-protocol", "hikvision", "hikcentral", "artemis", "videovigilancia", "ptz"],
   "engines": { "node": ">=22.12" },
-  "files": ["dist"],
   "bin": {
     "hikcentral-mcp": "./dist/index.js"
   },

@@ -1,19 +1,9 @@
 {
   "name": "@hikmcp/hikpartnerpro-mcp",
   "version": "1.5.0",
-  "description": "MCP server for Hik-Partner Pro cloud (OpenAPI Bearer) — 10 tools for partner sites, devices, alarms and offline manual search",
   "license": "Apache-2.0",
   "type": "module",
-  "mcpName": "io.github.4ngel0rtega/hikpartnerpro-mcp",
-  "repository": {
-    "type": "git",
-    "url": "https://github.com/4ngel0rtega/HikMCP.git",
-    "directory": "servers/hikpartnerpro-mcp"
-  },
-  "homepage": "https://github.com/4ngel0rtega/HikMCP#readme",
-  "keywords": ["mcp", "model-context-protocol", "hikvision", "hik-partner-pro", "cloud", "videovigilancia"],
   "engines": { "node": ">=22.12" },
-  "files": ["dist"],
   "bin": {
     "hikpartnerpro-mcp": "./dist/index.js"
   },
