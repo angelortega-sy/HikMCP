@@ -982,13 +982,13 @@ async function runInner(name: string, args: Record<string, unknown>, cfg: Device
       try {
         return await isapiPut(cfg, path, body);
       } catch (e) {
-        // Verified live 2026-09-30: this model refuses the subscription on both
-        // GET and PUT to an operator-level account (lab-ro), so the generic 403
-        // wording ("the user lacks the permission") may be exactly right here.
-        // Say what was actually measured, flag the pending admin re-measure,
-        // and where the alarms can still be read on this unit.
+        // Verified live 2026-09-30 (operator) and re-measured 2026-10-01
+        // (Administrator): this model refuses the subscription on both GET
+        // and PUT regardless of account, so the generic 403 wording ("the
+        // user lacks the permission") is wrong here. Say what was actually
+        // measured, and where the alarms can still be read on this unit.
         if (e instanceof HcError && e.code === 'FORBIDDEN') {
-          throw new HcError('FORBIDDEN', `This recorder refused to configure alarm subscriptions (HTTP 403) on ${path}, and GET on the same path is refused too, so the current subscription cannot be read back either. Measured on 2026-09-30 with an operator-level account (lab-ro, 10/12 reads) on a DS-7616NXI-K2/16P/VPro, V4.90.310: Digest auth succeeded, so it is not a credentials problem (a wrong password answers 401, not 403), but this account may simply lack the right — re-measure with an Administrator profile before calling it a firmware/configuration limitation of the unit. Alarms are still readable here: hd_event_stream opens the event stream, and hd_event_capabilities lists the event types this recorder offers.`);
+          throw new HcError('FORBIDDEN', `This recorder refused to configure alarm subscriptions (HTTP 403) on ${path}, and GET on the same path is refused too, so the current subscription cannot be read back either. Measured on 2026-09-30 with an operator-level account (lab-ro, 10/12 reads) and re-measured on 2026-10-01 with an Administrator profile (admin, 12/12) on a DS-7616NXI-K2/16P/VPro, V4.90.310: Digest auth succeeded both times, so it is not a credentials problem (a wrong password answers 401, not 403) — this unit closes the subscription endpoint regardless of account, a firmware/configuration limitation. Alarms are still readable here: hd_event_stream opens the event stream, and hd_event_capabilities lists the event types this recorder offers.`);
         }
         throw e;
       }
@@ -1068,7 +1068,7 @@ async function runInner(name: string, args: Record<string, unknown>, cfg: Device
         if (e instanceof HcError && e.code === 'FORBIDDEN') {
           throw new HcError(
             'FORBIDDEN',
-            `This recorder refused the channel delete (HTTP 403) on ${path}. Measured on 2026-10-01: writes under /Event/notification answer 403 on this firmware even for an Administrator, so a refusal here reads as a unit limitation rather than a wrong password.`,
+            `This recorder refused the channel delete (HTTP 403) on ${path}. Measured on 2026-10-01 with an Administrator profile (admin, 12/12) on a DS-7616NXI-K2/16P/VPro, V4.90.310: deleting a real adopted channel (id 16) is refused, same as the /Event/notification writes on this unit, so a refusal here reads as a firmware limitation rather than a wrong password (a wrong password answers 401, not 403).`,
           );
         }
         throw e;

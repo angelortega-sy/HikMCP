@@ -26,7 +26,7 @@ pnpm lint                       # solo check-no-secrets (bloquea .env/.pem/.key)
 pnpm check-versions             # VERSION == 5 manifests
 pnpm verify-registration        # spawn real + tools/list vs TOOL_DEFS (sin creds)
 pnpm typecheck
-pnpm test                       # 462 tests (shared 194 + hpp 35 + hc 117 + hd 116)
+pnpm test                       # 463 tests (shared 194 + hpp 35 + hc 117 + hd 117)
 pnpm selfcheck                  # 17 checks, sin secretos, exit 1 si hay errores
 pnpm add-device                 # ISAPI -> secrets/<alias>.env (600), nunca vía chat
 pnpm add-device --central | --hpp | --web | --list
@@ -71,7 +71,7 @@ Fuente completa: `servers/hikcentral-mcp/LIMITACIONES.md`, `docs/LIMITACIONES-HI
 - Disco local solo en `/ContentMgmt/Storage/hdd` (MB); `/ISAPI/Storage/checks` da 403. Gateway no expone disco (`NO_DISK_TELEMETRY` en `hc_site_health` con IPs para handoff a `hd_*`).
 - `unknown` si falta campo, nunca `offline`. Fallo parcial = `*_UNREPORTED` + `degraded[]`, nunca lista vacía.
 - `HPP_TIMEOUT_MS` etc. son **constantes**, no env vars. `hpp_whoami` requiere `ensureAuth()`, no `currentAuth()`.
-- `hd_channel_add` es `PUT` de `<InputProxyChannelList>` (namespace `hikvision.com/ver20`, sin `<?xml?>`), no `POST`; `hd_channel_remove` es `DELETE` (403 con cuenta operator, pendiente admin). `hd_channel_search` tarda 6–7s (sube `HIKDEVICE_TIMEOUT_MS` si caduca).
+- `hd_channel_add` es `PUT` de `<InputProxyChannelList>` (namespace `hikvision.com/ver20`, sin `<?xml?>`), no `POST`; `hd_channel_remove` es `DELETE` (**403 con operator Y con admin** = firmware; DELETE real del canal 16 rechazado 2026-10-01, round-trip bloqueado, canal intacto). `hd_channel_search` tarda 6–7s (sube `HIKDEVICE_TIMEOUT_MS` si caduca).
 - `hd_event_http_set` va como `PUT` del wrapper `<HttpHostNotificationList>` (namespace `isapi.org/ver20`): nodo pelado o JSON = 400. `hd_event_http_test` da 403 con operator Y con admin (firmware, verificado): la prueba e2e es una alarma real con `pnpm listen-events` corriendo.
 - `hc_site_health` (gateway) + `hd_site_health` (ISAPI) son complementarias: gateway no ve disco, ISAPI no sabe IPs. Handoff gateway → IPs → hikdevice.
 - Knowledge es búsqueda **léxica**, no semántica: dale el código/endpoint exacto. Descubrimiento: `cwd` → `import.meta.url`, exige `manifest.json`, override `HIKMCP_KNOWLEDGE_DIR`.

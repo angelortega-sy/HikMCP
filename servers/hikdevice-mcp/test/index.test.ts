@@ -462,12 +462,14 @@ describe('alarm events (ISAPI chapter 12, arming mode)', () => {
   });
 
   // Verified live 2026-09-30 on a DS-7616NXI-K2/16P/VPro V4.90.310 with an
-  // operator-level account (lab-ro): GET and PUT on
-  // /Event/notification/subscribeEvent both answer 403. Digest auth
-  // succeeded, so the password is fine; whether an Administrator profile
-  // passes is still unmeasured. The message must not blame credentials that
-  // already work, and must flag the pending admin re-measure.
-  it('explains a refused subscription as an account-or-firmware limit, not a wrong password', async () => {
+  // operator-level account (lab-ro), re-measured 2026-10-01 with an
+  // Administrator profile (admin): GET and PUT on
+  // /Event/notification/subscribeEvent both answer 403 regardless of
+  // account. Digest auth succeeded both times, so the password is fine;
+  // the endpoint is closed on this firmware. The message must say what was
+  // measured on both accounts, never blame credentials that already work,
+  // and never fall back to the generic "lacks the permission" wording.
+  it('explains a refused subscription as a firmware limit, not a wrong password', async () => {
     vi.mocked(isapiPut).mockRejectedValue(new HcError('FORBIDDEN', 'Device refused this operation (HTTP 403) on PUT /Event/notification/subscribeEvent. The credentials were accepted...'));
     const err = await runTool('hd_event_subscribe', { eventTypes: ['VMD'], confirmed: true, dry_run: false }, cfg)
       .then(() => null, (e) => e as HcError);
@@ -476,8 +478,9 @@ describe('alarm events (ISAPI chapter 12, arming mode)', () => {
     const m = (err as HcError).message;
     expect(m).toMatch(/firmware\/configuration limitation/i);
     expect(m).toMatch(/not a credentials problem/i);
-    // The 403 was measured with an operator account: the message must say so
-    // and point at the pending admin re-measure instead of acquitting accounts.
+    // The 403 was measured with both an operator account and an
+    // Administrator profile: the message must say so instead of acquitting
+    // or blaming accounts.
     expect(m).toMatch(/operator-level/i);
     expect(m).toMatch(/Administrator profile/i);
     // It must route the reader to what still works on this unit.
@@ -1244,5 +1247,22 @@ describe('channels: adopting a camera the recorder can already reach', () => {
     vi.mocked(isapiDelete).mockResolvedValue({ statusCode: 1, statusString: 'OK' });
     await runTool('hd_channel_remove', { id: 3, confirmed: true, dry_run: false }, cfg);
     expect(vi.mocked(isapiDelete).mock.calls[0][1]).toBe('/ContentMgmt/InputProxy/channels/3');
+  });
+
+  // Verified live 2026-10-01: DELETE /ContentMgmt/InputProxy/channels/16
+  // answers 403 even with an Administrator profile (admin, 12/12) on a
+  // DS-7616NXI-K2/16P/VPro V4.90.310 — the channel round-trip is blocked by
+  // firmware, not by account level. The message must carry the admin
+  // measurement and read as a firmware limitation, never as credentials.
+  it('explains a refused channel delete as a firmware limit measured as admin', async () => {
+    vi.mocked(isapiDelete).mockRejectedValue(new HcError('FORBIDDEN', 'Device refused this operation (HTTP 403) on DELETE /ContentMgmt/InputProxy/channels/16. The credentials were accepted...'));
+    const err = await runTool('hd_channel_remove', { id: 16, confirmed: true, dry_run: false }, cfg)
+      .then(() => null, (e) => e as HcError);
+    expect(err).toBeInstanceOf(HcError);
+    expect((err as HcError).code).toBe('FORBIDDEN');
+    const m = (err as HcError).message;
+    expect(m).toMatch(/Administrator profile/i);
+    expect(m).toMatch(/firmware limitation/i);
+    expect(m).toMatch(/401/);
   });
 });
