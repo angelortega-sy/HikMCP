@@ -1266,6 +1266,22 @@ describe('channels: adopting a camera the recorder can already reach', () => {
     ).rejects.toThrow(/user/);
   });
 
+  it('mirrors the recorder web shape (name, streamType, tails)', async () => {
+    const r = (await runTool(
+      'hd_channel_add',
+      { id: 2, name: 'IPCamera 02', ipAddress: '192.168.254.2', user: 'admin', password: 'labtest12', confirmed: true },
+      cfg,
+    )) as AddDry;
+    expect(r.body).toContain('<name>IPCamera 02</name>');
+    expect(r.body).toContain('<streamType>auto</streamType>');
+    expect(r.body).toContain('<model/>');
+    expect(r.body).toContain('<certificateValidationEnabled>false</certificateValidationEnabled>');
+    expect(r.body).toContain('<defaultAdminPortEnabled>false</defaultAdminPortEnabled>');
+    // The web flips plug&play to manual keeping the address first and only
+    // then edits the params, so the name rides along untouched in both steps.
+    expect(isapiPut).not.toHaveBeenCalled();
+  });
+
   it('refuses to delete a channel without confirmation, then DELETEs it', async () => {
     await expect(runTool('hd_channel_remove', { id: 3 }, cfg)).rejects.toThrow(/confirmed:true/);
     expect(isapiDelete).not.toHaveBeenCalled();

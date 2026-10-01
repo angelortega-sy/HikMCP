@@ -167,6 +167,7 @@ export const channelAddBody = z
   .object({
     id: z.coerce.number().int().min(1).max(512),
     connMode: z.enum(['manual', 'plugplay']).optional(),
+    name: z.string().min(1).max(64).optional(),
     ipAddress: z.string().min(7).max(64).optional(),
     host: z.string().min(1).max(64).optional(),
     managePortNo: z.coerce.number().int().min(1).max(65535).default(8000),
@@ -237,6 +238,7 @@ function channelXml(p: {
   id: number;
   protocol: string;
   connMode?: 'manual' | 'plugplay';
+  name?: string;
   ipAddress?: string;
   host?: string;
   managePortNo: number;
@@ -257,13 +259,21 @@ function channelXml(p: {
   const channel = [
     '<InputProxyChannel version="1.0" xmlns="http://www.hikvision.com/ver20/XMLSchema">',
     `<id>${p.id}</id>`,
+    `${p.name !== undefined ? `<name>${xmlEscape(p.name)}</name>` : ''}`,
     '<sourceInputPortDescriptor>',
     `<proxyProtocol>${p.protocol}</proxyProtocol>`,
     address,
     `<managePortNo>${p.managePortNo}</managePortNo>`,
     `<srcInputPort>${p.srcInputPort}</srcInputPort>`,
     credentials,
+    '<streamType>auto</streamType>',
+    '<model/>',
+    '<serialNumber/>',
+    '<firmwareVersion/>',
+    '<deviceID/>',
     '</sourceInputPortDescriptor>',
+    '<certificateValidationEnabled>false</certificateValidationEnabled>',
+    '<defaultAdminPortEnabled>false</defaultAdminPortEnabled>',
     '</InputProxyChannel>',
   ].join('');
   return channel;
