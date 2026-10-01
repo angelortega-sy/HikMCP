@@ -4,4 +4,4 @@
 // matches it. To release: bump here, sync the package.json files, run
 // `pnpm check-versions`. See AGENTS.md (Versiones semver) for what each
 // bump level means.
-export const VERSION = '1.5.0';
+export const VERSION = '1.5.1';
