@@ -29,6 +29,7 @@ export const TOOL_DEFS = [
   { name: 'hd_site_health', write: false },
   { name: 'hd_event_subscribe', write: true },
   { name: 'hd_event_http_set', write: true },
+  { name: 'hd_event_trigger_set', write: true },
   { name: 'hd_channel_add', write: true },
   { name: 'hd_channel_remove', write: true },
   { name: 'hd_smart_test', write: true },
@@ -317,6 +318,81 @@ function httpHostXml(p: {
     '</HttpHostNotification>',
   ].join('');
   return `<HttpHostNotificationList version="2.0" xmlns="http://www.isapi.org/ver20/XMLSchema">${node}</HttpHostNotificationList>`;
+}
+
+// ISAPI chapter 15.3.18: the linkage of one trigger (which actions fire when
+// the event happens). PUT replaces the whole trigger document, so this tool
+// never builds the document from scratch: it GETs the current trigger, keeps
+// every notification already there, and only adds the requested ones. That is
+// what makes re-running it idempotent and what keeps e.g. the `record`
+// linkage alive while adding `center` (notify the surveillance center, which
+// is what pushes the alarm to the HTTP host from hd_event_http_set).
+export const eventTriggerSetBody = z.object({
+  triggerId: z
+    .string()
+    .min(1)
+    .max(64)
+    .regex(/^[A-Za-z0-9_-]+$/, 'triggerId travels in the URL path, so only letters, digits, dash and underscore'),
+  notifications: z
+    .array(
+      z.object({
+        id: z
+          .string()
+          .min(1)
+          .max(64)
+          .regex(/^[A-Za-z0-9_-]+$/, 'notification id travels inside XML, so only letters, digits, dash and underscore'),
+        notificationMethod: z.enum(['center', 'record', 'email', 'beep', 'IO', 'monitorAlarm', 'FTP', 'HTTP']),
+        // Dependent fields (§16.2.134): only record needs a channel, only IO
+        // needs a port. center/email/beep need nothing else.
+        dynVideoInputID: z.coerce.number().int().min(1).optional(),
+        videoInputID: z.coerce.number().int().min(1).optional(),
+        outputIOPortID: z.coerce.number().int().min(1).optional(),
+        dynOutputIOPortID: z.coerce.number().int().min(1).optional(),
+      }),
+    )
+    .min(1)
+    .max(16),
+  confirmed: z.boolean().default(false),
+  dry_run: z.boolean().default(true),
+});
+
+function triggerNotificationXml(n: {
+  id: string;
+  notificationMethod: string;
+  dynVideoInputID?: number;
+  videoInputID?: number;
+  outputIOPortID?: number;
+  dynOutputIOPortID?: number;
+}): string {
+  const opt = (tag: string, v: number | undefined) => (v === undefined ? '' : `<${tag}>${v}</${tag}>`);
+  return [
+    '<EventTriggerNotification>',
+    `<id>${xmlEscape(n.id)}</id>`,
+    `<notificationMethod>${xmlEscape(n.notificationMethod)}</notificationMethod>`,
+    opt('dynVideoInputID', n.dynVideoInputID),
+    opt('videoInputID', n.videoInputID),
+    opt('outputIOPortID', n.outputIOPortID),
+    opt('dynOutputIOPortID', n.dynOutputIOPortID),
+    '</EventTriggerNotification>',
+  ].join('');
+}
+
+function eventTriggerXml(
+  t: { id: string; eventType: string; dynVideoInputChannelID?: unknown; videoInputChannelID?: unknown; intervalBetweenEvents?: unknown },
+  notifications: string[],
+): string {
+  const opt = (tag: string, v: unknown) =>
+    v === undefined || v === null || v === '' ? '' : `<${tag}>${xmlEscape(String(v))}</${tag}>`;
+  return [
+    '<EventTrigger version="2.0" xmlns="http://www.isapi.org/ver20/XMLSchema">',
+    `<id>${xmlEscape(t.id)}</id>`,
+    `<eventType>${xmlEscape(t.eventType)}</eventType>`,
+    opt('dynVideoInputChannelID', t.dynVideoInputChannelID),
+    opt('videoInputChannelID', t.videoInputChannelID),
+    opt('intervalBetweenEvents', t.intervalBetweenEvents),
+    `<EventTriggerNotificationList>${notifications.join('')}</EventTriggerNotificationList>`,
+    '</EventTrigger>',
+  ].join('');
 }
 
 // A camera the recorder offers to adopt. userName/password are dropped on
@@ -1008,6 +1084,76 @@ async function runInner(name: string, args: Record<string, unknown>, cfg: Device
           throw new HcError(
             'FORBIDDEN',
             `This recorder refused to configure a listening host (HTTP 403) on ${path}. Measured on a DS-7616NXI-K2/16P/VPro, V4.90.310 (2026-10-01): GET on the same path is allowed (even for a Guest account) while capabilities and the writes are refused, so this is a firmware/account limitation of the unit rather than a wrong password. Alarms stay readable without it: hd_event_stream (Arming Mode) + hd_event_capabilities.`,
+          );
+        }
+        throw e;
+      }
+    }
+    // Configuring the linkage of a trigger changes device state (it decides
+    // which actions fire on the next alarm), so it is a write with the double
+    // gate. The read-before-write is load-bearing: PUT replaces the whole
+    // trigger, and sending only the new notification would silently drop the
+    // linkage the site already relies on (e.g. record).
+    case 'hd_event_trigger_set': {
+      const p = eventTriggerSetBody.parse(args);
+      const path = `/Event/triggers/${p.triggerId}`;
+      const current = asRecord(await isapiGet(cfg, path));
+      if (!current || typeof current.id !== 'string' || typeof current.eventType !== 'string') {
+        throw new Error(
+          `No trigger ${p.triggerId} on this device (GET ${path} did not return a trigger document), so there is nothing to link. List the trigger ids first: they look like VMD-8, IO-1, videoloss-8.`,
+        );
+      }
+      const kept = listOf(current.EventTriggerNotificationList, 'EventTriggerNotification');
+      const haveIds = new Set(kept.map((n) => String(n.id ?? '')));
+      const fresh = p.notifications.filter((n) => !haveIds.has(n.id));
+      const merged = [
+        ...kept.map((n) =>
+          triggerNotificationXml({
+            id: String(n.id ?? ''),
+            notificationMethod: String(n.notificationMethod ?? ''),
+            dynVideoInputID: n.dynVideoInputID !== undefined ? Number(n.dynVideoInputID) : undefined,
+            videoInputID: n.videoInputID !== undefined ? Number(n.videoInputID) : undefined,
+            outputIOPortID: n.outputIOPortID !== undefined ? Number(n.outputIOPortID) : undefined,
+            dynOutputIOPortID: n.dynOutputIOPortID !== undefined ? Number(n.dynOutputIOPortID) : undefined,
+          }),
+        ),
+        ...fresh.map((n) => triggerNotificationXml(n)),
+      ];
+      const xml = eventTriggerXml(
+        {
+          id: String(current.id),
+          eventType: String(current.eventType),
+          dynVideoInputChannelID: current.dynVideoInputChannelID,
+          videoInputChannelID: current.videoInputChannelID,
+          intervalBetweenEvents: current.intervalBetweenEvents,
+        },
+        merged,
+      );
+      if (!p.confirmed) {
+        throw new Error(
+          'Refused: retry with confirmed:true after explicit user approval. This changes which actions fire on the next alarm of this trigger.',
+        );
+      }
+      if (p.dry_run) {
+        return {
+          dry_run: true,
+          path,
+          method: 'PUT',
+          triggerId: p.triggerId,
+          kept: kept.map((n) => n.id),
+          added: fresh.map((n) => n.id),
+          skipped: p.notifications.filter((n) => haveIds.has(n.id)).map((n) => n.id),
+          body: xml,
+          note: 'Nothing was sent. The XML shown is the exact document that would go to the recorder, with the existing linkage kept and only the listed notifications added.',
+        };
+      }
+      try {
+        return await isapiPut(cfg, path, xml);
+      } catch (e) {
+        if (e instanceof HcError && e.code === 'FORBIDDEN') {
+          throw new HcError(
+            'FORBIDDEN',
+            `This recorder refused the trigger write (HTTP 403) on ${path}. A wrong password answers 401, not 403, so this reads as a firmware limitation rather than a broken tool.`,
           );
         }
         throw e;

@@ -127,8 +127,8 @@ describe('TOOL_DEFS gate', () => {
     }
   });
 
-  it('exposes exactly the 22 hd_* tools', () => {
-    expect(TOOL_DEFS.map((t) => t.name)).toHaveLength(22);
+  it('exposes exactly the 23 hd_* tools', () => {
+    expect(TOOL_DEFS.map((t) => t.name)).toHaveLength(23);
   });
 
   it('lists the same tool names an integrator would expect', () => {
@@ -137,7 +137,7 @@ describe('TOOL_DEFS gate', () => {
       'hd_input_channels', 'hd_channel_status', 'hd_channel_search', 'hd_network_interfaces',
       'hd_net_check', 'hd_knowledge_search', 'hd_storage_mounts', 'hd_record_tracks',
       'hd_event_capabilities', 'hd_event_stream', 'hd_event_http_hosts', 'hd_event_http_test',
-      'hd_site_health', 'hd_event_subscribe', 'hd_event_http_set', 'hd_channel_add',
+      'hd_site_health', 'hd_event_subscribe', 'hd_event_http_set', 'hd_event_trigger_set', 'hd_channel_add',
       'hd_channel_remove', 'hd_smart_test', 'hd_reboot',
     ]);
   });
@@ -153,7 +153,7 @@ describe('TOOL_DEFS gate', () => {
         expect(t.write, `${t.name} looks destructive but is not marked write`).toBe(true);
       }
     }
-    expect(TOOL_DEFS.filter((t) => t.write).map((t) => t.name)).toEqual(['hd_event_subscribe', 'hd_event_http_set', 'hd_channel_add', 'hd_channel_remove', 'hd_smart_test', 'hd_reboot']);
+    expect(TOOL_DEFS.filter((t) => t.write).map((t) => t.name)).toEqual(['hd_event_subscribe', 'hd_event_http_set', 'hd_event_trigger_set', 'hd_channel_add', 'hd_channel_remove', 'hd_smart_test', 'hd_reboot']);
   });
 });
 
@@ -169,7 +169,7 @@ describe('readonly enforcement', () => {
   });
 
   it('shows every tool when not readonly', () => {
-    expect(visibleTools(cfg)).toHaveLength(22);
+    expect(visibleTools(cfg)).toHaveLength(23);
   });
 
   it('refuses to run hd_reboot in readonly mode even if called directly', async () => {
@@ -631,6 +631,74 @@ describe('hd_event_http_*: Listening Mode, the push counterpart of Arming Mode',
     vi.mocked(isapiGet).mockResolvedValue({ HttpHostNotification: { id: 1, url: 'http://10.0.0.5:8899/' } });
     vi.mocked(isapiPost).mockRejectedValue(new HcError('FORBIDDEN', 'Device refused this operation (HTTP 403)'));
     await expect(runTool('hd_event_http_test', { id: 1 }, cfg)).rejects.toThrow(/V4\.90\.310[\s\S]*Arming Mode|Arming Mode/);
+  });
+
+  it('refuses to touch a trigger without explicit approval and PUTs nothing', async () => {
+    vi.mocked(isapiGet).mockResolvedValue({
+      id: 'VMD-8',
+      eventType: 'VMD',
+      dynVideoInputChannelID: 8,
+      EventTriggerNotificationList: {
+        EventTriggerNotification: { id: 'record-8', notificationMethod: 'record', dynVideoInputID: 8 },
+      },
+    });
+    await expect(runTool('hd_event_trigger_set', { triggerId: 'VMD-8', notifications: [{ id: 'center-8', notificationMethod: 'center' }] }, cfg)).rejects.toThrow(/Refused/);
+    expect(isapiPut).not.toHaveBeenCalled();
+  });
+
+  it('merges: keeps the existing linkage and only adds the missing notification', async () => {
+    vi.mocked(isapiGet).mockResolvedValue({
+      id: 'VMD-8',
+      eventType: 'VMD',
+      dynVideoInputChannelID: 8,
+      EventTriggerNotificationList: {
+        EventTriggerNotification: { id: 'record-8', notificationMethod: 'record', dynVideoInputID: 8 },
+      },
+    });
+    const out = (await runTool('hd_event_trigger_set', { triggerId: 'VMD-8', notifications: [{ id: 'center-8', notificationMethod: 'center' }], confirmed: true }, cfg)) as {
+      dry_run: boolean;
+      kept: string[];
+      added: string[];
+      body: string;
+    };
+    expect(out.dry_run).toBe(true);
+    expect(out.kept).toEqual(['record-8']);
+    expect(out.added).toEqual(['center-8']);
+    // Full trigger document (§16.2.132, isapi.org namespace), never a bare node.
+    expect(out.body).toContain('<EventTrigger version="2.0"');
+    expect(out.body).toContain('<id>VMD-8</id>');
+    expect(out.body).toContain('<notificationMethod>center</notificationMethod>');
+    expect(out.body).toContain('<notificationMethod>record</notificationMethod>');
+    expect(out.body).toContain('<dynVideoInputID>8</dynVideoInputID>');
+    expect(isapiPut).not.toHaveBeenCalled();
+  });
+
+  it('is idempotent: a notification that is already there is skipped, not duplicated', async () => {
+    vi.mocked(isapiGet).mockResolvedValue({
+      id: 'VMD-8',
+      eventType: 'VMD',
+      dynVideoInputChannelID: 8,
+      EventTriggerNotificationList: {
+        EventTriggerNotification: [
+          { id: 'record-8', notificationMethod: 'record', dynVideoInputID: 8 },
+          { id: 'center-8', notificationMethod: 'center' },
+        ],
+      },
+    });
+    const out = (await runTool('hd_event_trigger_set', { triggerId: 'VMD-8', notifications: [{ id: 'center-8', notificationMethod: 'center' }], confirmed: true }, cfg)) as {
+      added: string[];
+      skipped: string[];
+      body: string;
+    };
+    expect(out.added).toEqual([]);
+    expect(out.skipped).toEqual(['center-8']);
+    expect(out.body.match(/<id>center-8<\/id>/g)).toHaveLength(1);
+  });
+
+  it('says there is nothing to link when the trigger id does not exist', async () => {
+    vi.mocked(isapiGet).mockResolvedValue({});
+    await expect(runTool('hd_event_trigger_set', { triggerId: 'VMD-99', notifications: [{ id: 'center-99', notificationMethod: 'center' }], confirmed: true }, cfg)).rejects.toThrow(/No trigger VMD-99/);
+    expect(isapiPut).not.toHaveBeenCalled();
   });
 });
 

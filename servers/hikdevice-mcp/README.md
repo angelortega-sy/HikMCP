@@ -1,7 +1,7 @@
 # hikdevice-mcp
 
 Servidor MCP para hablar con el **grabador** por su API nativa (ISAPI), no con
-la plataforma de gestión. 22 tools: inventario real por cámara, espacio en disco
+la plataforma de gestión. 23 tools: inventario real por cámara, espacio en disco
 local, estado de cada canal, y eventos (push y poll). Verificado en vivo contra un
 `DS-7616NXI-K2/16P/VPro` con firmware `V4.90.310`.
 
@@ -47,7 +47,7 @@ gestor esté vivo.
 | `hd_event_http_hosts` | listening servers configurados para eventos push (Listening Mode). Traduce cada slot a `state` (`configured`/`empty`) + `target` + `advice` |
 | `hd_event_http_test` | `POST /Event/notification/httpHosts/<ID>/test`: comprueba que el equipo alcanza el listening server ya configurado |
 
-### Escritura (6) — doble gate
+### Escritura (7) — doble gate
 
 Exigen `confirmed: true` y soportan `dry_run` (que por defecto **no envía nada**).
 `HIKDEVICE_READONLY=1` las desregistra y `runTool` las rechaza igual.
@@ -56,6 +56,7 @@ Exigen `confirmed: true` y soportan `dry_run` (que por defecto **no envía nada*
 | --- | --- |
 | `hd_event_subscribe` | activa tipos de evento en el equipo |
 | `hd_event_http_set` | configura el listening server al que el equipo sube los eventos (Listening Mode) |
+| `hd_event_trigger_set` | agrega acciones al linkage de un trigger (`PUT /Event/triggers/<id>`, p. ej. `VMD-8`) sin quitar las que ya tiene: lee el trigger, conserva sus notificaciones y solo suma las pedidas. Sirve para activar `center` (notificar al centro de vigilancia, que es lo que empuja la alarma al host HTTP) manteniendo `record` |
 | `hd_channel_add` | edita un canal del grabador (`PUT /channels/<id>` de un solo nodo XML_InputProxyChannel, no `POST` ni lista completa); la contraseña de la cámara nunca se devuelve. PUT por canal verificado en vivo 2026-10-01 con admin (ch15→192.168.1.83: OK, canal online). Con `connMode` se cambia el método: `manual` ata la dirección dada, `plugplay` devuelve el slot a la adopción del grabador (entonces reasigna IP PoE y renombre él solo). Reglas medidas en vivo: **un slot plug&play rechaza (403) cualquier edición de parámetros** — primero se flipea a manual con la forma de la web (`name`, `streamType`, tails; el usuario en claro vale, no hace falta el hash); **dos canales no pueden apuntar a la misma IP** (el segundo PUT da 403 hasta liberar la IP); el revert a plug&play sin dirección da 400 (hay que mandar dirección+credenciales y el NVR las sustituye al adoptar). Mudanza completa verificada 2026-10-01: ch15→plugplay (reasignado a 192.168.254.17) y ch2→192.168.1.83 manual, online. |
 | `hd_channel_remove` | quita un canal del grabador; sus grabaciones dejan de ser alcanzables. Medido con cuentas **operator y admin**: responde **403** en ambos casos (firmware — DELETE real del canal 16 rechazado el 2026-10-01, el canal quedó intacto) |
 | `hd_smart_test` | lanza un SMART test en un disco. **Puede afectar al disco.** |
