@@ -1159,9 +1159,9 @@ describe('channels: adopting a camera the recorder can already reach', () => {
 
   it('refuses to bind a channel until the user confirms', async () => {
     await expect(
-      runTool('hd_channel_add', { id: 3, ipAddress: '192.168.254.20', user: 'admin', password: 'x' }, cfg),
+      runTool('hd_channel_add', { id: 3, ipAddress: '192.168.254.20', user: 'admin', password: 'labtest1' }, cfg),
     ).rejects.toThrow(/confirmed:true/);
-    expect(isapiPost).not.toHaveBeenCalled();
+    expect(isapiPut).not.toHaveBeenCalled();
   });
 
   it('shows the exact XML on dry_run and sends nothing', async () => {
@@ -1172,8 +1172,12 @@ describe('channels: adopting a camera the recorder can already reach', () => {
     )) as AddDry;
     expect(r.dry_run).toBe(true);
     expect(r.path).toBe('/ContentMgmt/InputProxy/channels');
-    expect(r.method).toBe('POST');
+    expect(r.method).toBe('PUT');
     expect(r.srcInputPort).toBe(3);
+    // The recorder wants the whole list, and counts an XML declaration as a
+    // second root tag ("two root tags"), so the document carries no <?xml ...?>.
+    expect(r.body).toContain('<InputProxyChannelList');
+    expect(r.body).not.toContain('<?xml');
     expect(r.body).toContain('<id>3</id>');
     expect(r.body).toContain('<proxyProtocol>HIKVISION</proxyProtocol>');
     expect(r.body).toContain('<ipAddress>192.168.254.20</ipAddress>');
@@ -1182,18 +1186,18 @@ describe('channels: adopting a camera the recorder can already reach', () => {
     expect(r.body).toContain('<userName>admin</userName>');
     // Escaped, never concatenated raw into the document.
     expect(r.body).toContain('<password>p&amp;ss&quot;word</password>');
-    expect(isapiPost).not.toHaveBeenCalled();
+    expect(isapiPut).not.toHaveBeenCalled();
   });
 
-  it('POSTs that same XML once confirmed, with a hostname instead of an IP', async () => {
-    vi.mocked(isapiPost).mockResolvedValue({ statusCode: 1, statusString: 'OK' });
+  it('PUTs the list once confirmed, with a hostname instead of an IP', async () => {
+    vi.mocked(isapiPut).mockResolvedValue({ statusCode: 1, statusString: 'OK' });
     const r = await runTool(
       'hd_channel_add',
-      { id: 4, host: 'cam-lab.lan', user: 'admin', password: 'pw', confirmed: true, dry_run: false },
+      { id: 4, host: 'cam-lab.lan', user: 'admin', password: 'labtest1', confirmed: true, dry_run: false },
       cfg,
     );
     expect(r).toEqual({ statusCode: 1, statusString: 'OK' });
-    const [callCfg, path, body] = vi.mocked(isapiPost).mock.calls[0];
+    const [callCfg, path, body] = vi.mocked(isapiPut).mock.calls[0];
     expect(callCfg).toMatchObject({ host: '1.2.3.4', user: 'u' });
     expect(path).toBe('/ContentMgmt/InputProxy/channels');
     expect(String(body)).toContain('<addressingFormatType>hostname</addressingFormatType>');
@@ -1203,10 +1207,10 @@ describe('channels: adopting a camera the recorder can already reach', () => {
 
   it('demands exactly one of ipAddress or host', async () => {
     await expect(
-      runTool('hd_channel_add', { id: 3, user: 'u', password: 'p', confirmed: true }, cfg),
+      runTool('hd_channel_add', { id: 3, user: 'u', password: 'labtest1', confirmed: true }, cfg),
     ).rejects.toThrow();
     await expect(
-      runTool('hd_channel_add', { id: 3, ipAddress: '192.168.254.20', host: 'cam-lab.lan', user: 'u', password: 'p', confirmed: true }, cfg),
+      runTool('hd_channel_add', { id: 3, ipAddress: '192.168.254.20', host: 'cam-lab.lan', user: 'u', password: 'labtest1', confirmed: true }, cfg),
     ).rejects.toThrow();
   });
 

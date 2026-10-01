@@ -56,8 +56,8 @@ Exigen `confirmed: true` y soportan `dry_run` (que por defecto **no envía nada*
 | --- | --- |
 | `hd_event_subscribe` | activa tipos de evento en el equipo |
 | `hd_event_http_set` | configura el listening server al que el equipo sube los eventos (Listening Mode) |
-| `hd_channel_add` | da de alta una cámara IP en un canal del grabador; la contraseña de la cámara nunca se devuelve. **En el NVR del laboratorio responde 403** (limitación medida del equipo, no de la tool) |
-| `hd_channel_remove` | quita un canal del grabador; sus grabaciones dejan de ser alcanzables |
+| `hd_channel_add` | da de alta una cámara IP en un canal del grabador (`PUT` de la lista, no `POST`); la contraseña de la cámara nunca se devuelve. Con cuenta **admin** el `PUT` da 200 y el canal queda configurado; con **operador** responde 403 |
+| `hd_channel_remove` | quita un canal del grabador; sus grabaciones dejan de ser alcanzables. Medido: este firmware responde **403 incluso con admin** → la baja está cerrada en el equipo, no es la tool |
 | `hd_smart_test` | lanza un SMART test en un disco. **Puede afectar al disco.** |
 | `hd_reboot` | reinicia el grabador |
 

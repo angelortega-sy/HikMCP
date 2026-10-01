@@ -26,13 +26,17 @@ Versiones: un solo número para todo el monorepo.
   lista vacía es una respuesta válida (nada que adoptar), no un error. Tarda
   6,4–7,5 s, porque es el equipo quien reexplora la LAN: con el timeout por
   defecto de 10 s roza el límite, así que si caduca se sube `HIKDEVICE_TIMEOUT_MS`.
-  En el NVR del laboratorio la escritura responde 403 (limitación medida del
-  equipo, no de la tool), así que un alta real no llegó a completarse.
 - `hd_channel_add` y `hd_channel_remove` (escritura, doble gate con `confirmed`
-  y `dry_run`): dan de alta una cámara IP en un canal del grabador
-  (`POST /ContentMgmt/InputProxy/channels`) y la quitan
+  y `dry_run`): dan de alta una cámara IP en un canal del grabador y la quitan
   (`DELETE /ContentMgmt/InputProxy/channels/<id>`). El alta muestra el XML
   exacto antes de enviarlo y nunca devuelve la contraseña de la cámara.
+  **El alta es un `PUT` con el documento de lista, no un `POST`**: medido contra
+  el equipo, `POST /ContentMgmt/InputProxy/channels` responde 400 `Invalid XML
+  Content` en seis formas distintas, mientras que `PUT` con
+  `<InputProxyChannelList>` (namespace `hikvision.com/ver20`) devuelve 200. Con
+  cuenta **Administrator** el alta funciona; con **operador** da 403 y la
+  **baja responde 403 incluso con Administrator**, así que en este firmware solo
+  la adopción está disponible.
 - `packages/shared`: un contenedor XML **vacío** se lee como `{}` en vez de
   fallar (el NVR responde `<VideoSourceList/>` cuando no hay nada que adoptar) y
   un `body` que llega como string empezando por `<` se envía verbatim con

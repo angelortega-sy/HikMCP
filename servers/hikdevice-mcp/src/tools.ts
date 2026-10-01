@@ -154,9 +154,12 @@ export const channelSearchBody = z.object({});
 
 // hd_channel_add binds a network camera to one of the recorder's channels.
 // This firmware wants XML for writes (a JSON body is answered with
-// `statusCode 5 Invalid XML Format`, measured on POST sourceCapability), so the
-// document is built by hand in channelXml(). srcInputPort defaults to the
-// channel id, which is what a plain IP camera on its own channel uses.
+// `statusCode 5 Invalid XML Format`, measured on POST sourceCapability), and the
+// channel document has to travel inside a list (see channelXml): measured on
+// V4.90.310, the add is a PUT of the whole list, not a POST of one node.
+// srcInputPort defaults to the channel id, which is what a plain IP camera on
+// its own channel uses. password is 8..16 chars because the recorder's own
+// capabilities say so; a 1-char password is rejected as invalid XML content.
 export const channelAddBody = z
   .object({
     id: z.coerce.number().int().min(1).max(512),
@@ -166,7 +169,7 @@ export const channelAddBody = z
     srcInputPort: z.coerce.number().int().min(1).max(64).optional(),
     protocol: z.enum(['HIKVISION', 'SONY', 'ISAPI', 'ONVIF']).default('HIKVISION'),
     user: z.string().min(1).max(64),
-    password: z.string().min(1).max(64),
+    password: z.string().min(8).max(64),
     confirmed: z.boolean().default(false),
     dry_run: z.boolean().default(true),
   })
@@ -193,9 +196,19 @@ function xmlEscape(value: string): string {
   return value.replace(/[&<>"']/g, (c) => map[c] as string);
 }
 
-// XML_InputProxyChannel, element order as the manual describes it (§16.2.169).
-// The recorder validates the document it receives, so a reordered or missing
-// element is rejected rather than guessed.
+// XML_InputProxyChannel, element order as the manual describes it (§16.2.169),
+// wrapped in the XML_InputProxyChannelList the firmware actually wants.
+//
+// Measured live on V4.90.310 (2026-10-01), and the manual does not say this:
+//   - POST /ContentMgmt/InputProxy/channels → 400 "Invalid XML Content" for every
+//     shape tried (bare document, with name, with connMode/streamType, with the
+//     list wrapper, with the isapi.org namespace).
+//   - PUT  /ContentMgmt/InputProxy/channels → 200 with the list document below.
+// So adding a channel here means sending the whole list via PUT, not adding one
+// node via POST. Element values follow the recorder's own output: the namespace
+// is hikvision.com/ver20 and password must be 8..16 chars (capabilities).
+// The XML declaration is deliberately absent: the device counts it as a root tag
+// and answers "Tag 11 is invalid (two root tags)".
 function channelXml(p: {
   id: number;
   protocol: string;
@@ -210,9 +223,8 @@ function channelXml(p: {
     p.ipAddress !== undefined
       ? `<addressingFormatType>ipaddress</addressingFormatType><ipAddress>${xmlEscape(p.ipAddress)}</ipAddress>`
       : `<addressingFormatType>hostname</addressingFormatType><hostName>${xmlEscape(p.host ?? '')}</hostName>`;
-  return [
-    '<?xml version="1.0" encoding="UTF-8"?>',
-    '<InputProxyChannel version="2.0" xmlns="http://www.isapi.org/ver20/XMLSchema">',
+  const channel = [
+    '<InputProxyChannel version="1.0" xmlns="http://www.hikvision.com/ver20/XMLSchema">',
     `<id>${p.id}</id>`,
     '<sourceInputPortDescriptor>',
     `<proxyProtocol>${p.protocol}</proxyProtocol>`,
@@ -223,6 +235,11 @@ function channelXml(p: {
     `<password>${xmlEscape(p.password)}</password>`,
     '</sourceInputPortDescriptor>',
     '</InputProxyChannel>',
+  ].join('');
+  return [
+    '<InputProxyChannelList version="1.0" xmlns="http://www.hikvision.com/ver20/XMLSchema">',
+    channel,
+    '</InputProxyChannelList>',
   ].join('');
 }
 
@@ -985,7 +1002,7 @@ async function runInner(name: string, args: Record<string, unknown>, cfg: Device
         return {
           dry_run: true,
           path,
-          method: 'POST',
+          method: 'PUT',
           id: p.id,
           address,
           srcInputPort,
@@ -994,12 +1011,15 @@ async function runInner(name: string, args: Record<string, unknown>, cfg: Device
         };
       }
       try {
-        return await isapiPost(cfg, path, xml);
+        // PUT, not POST: measured on V4.90.310, POST answers 400 "Invalid XML
+        // Content" for every shape of the document, while PUT with the list
+        // wrapper is accepted (200). See channelXml above.
+        return await isapiPut(cfg, path, xml);
       } catch (e) {
         if (e instanceof HcError && e.code === 'FORBIDDEN') {
           throw new HcError(
             'FORBIDDEN',
-            `This recorder refused the channel write (HTTP 403) on ${path}. Measured on 2026-10-01: writes under /Event/notification answer 403 on this firmware even for an Administrator, so a refusal here reads as a unit limitation rather than a wrong password. The read paths (hd_input_channels, hd_channel_search) do work.`,
+            `This recorder refused the channel write (HTTP 403) on ${path}. Measured on 2026-10-01: an operator account is refused while an Administrator is accepted (the same write then answers 200), so a 403 here reads as a permission level rather than a broken tool.`,
           );
         }
         throw e;
