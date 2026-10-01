@@ -56,7 +56,7 @@ Exigen `confirmed: true` y soportan `dry_run` (que por defecto **no envía nada*
 | --- | --- |
 | `hd_event_subscribe` | activa tipos de evento en el equipo |
 | `hd_event_http_set` | configura el listening server al que el equipo sube los eventos (Listening Mode) |
-| `hd_channel_add` | da de alta una cámara IP en un canal del grabador (`PUT` de la lista, no `POST`); la contraseña de la cámara nunca se devuelve. PUT real pendiente de verificar en vivo (con admin; operator recibe 403 en otras escrituras) |
+| `hd_channel_add` | edita un canal del grabador (`PUT /channels/<id>` de un solo nodo XML_InputProxyChannel, no `POST` ni lista completa); la contraseña de la cámara nunca se devuelve. PUT real pendiente de verificar en vivo con admin (el DELETE da 403 incluso como admin en este firmware) |
 | `hd_channel_remove` | quita un canal del grabador; sus grabaciones dejan de ser alcanzables. Medido con cuentas **operator y admin**: responde **403** en ambos casos (firmware — DELETE real del canal 16 rechazado el 2026-10-01, el canal quedó intacto) |
 | `hd_smart_test` | lanza un SMART test en un disco. **Puede afectar al disco.** |
 | `hd_reboot` | reinicia el grabador |

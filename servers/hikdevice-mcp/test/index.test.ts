@@ -1185,12 +1185,14 @@ describe('channels: adopting a camera the recorder can already reach', () => {
       cfg,
     )) as AddDry;
     expect(r.dry_run).toBe(true);
-    expect(r.path).toBe('/ContentMgmt/InputProxy/channels');
+    expect(r.path).toBe('/ContentMgmt/InputProxy/channels/3');
     expect(r.method).toBe('PUT');
     expect(r.srcInputPort).toBe(3);
-    // The recorder wants the whole list, and counts an XML declaration as a
-    // second root tag ("two root tags"), so the document carries no <?xml ...?>.
-    expect(r.body).toContain('<InputProxyChannelList');
+    // One bare node per channel (manual §15.2.8): the list endpoint sets ALL
+    // channels, so a one-entry list could clear the other slots. No <?xml ?>:
+    // the recorder counts a declaration as a second root tag ("two root tags").
+    expect(r.body).toContain('<InputProxyChannel version=');
+    expect(r.body).not.toContain('<InputProxyChannelList');
     expect(r.body).not.toContain('<?xml');
     expect(r.body).toContain('<id>3</id>');
     expect(r.body).toContain('<proxyProtocol>HIKVISION</proxyProtocol>');
@@ -1203,7 +1205,7 @@ describe('channels: adopting a camera the recorder can already reach', () => {
     expect(isapiPut).not.toHaveBeenCalled();
   });
 
-  it('PUTs the list once confirmed, with a hostname instead of an IP', async () => {
+  it('PUTs the single channel node once confirmed, with a hostname instead of an IP', async () => {
     vi.mocked(isapiPut).mockResolvedValue({ statusCode: 1, statusString: 'OK' });
     const r = await runTool(
       'hd_channel_add',
@@ -1213,7 +1215,7 @@ describe('channels: adopting a camera the recorder can already reach', () => {
     expect(r).toEqual({ statusCode: 1, statusString: 'OK' });
     const [callCfg, path, body] = vi.mocked(isapiPut).mock.calls[0];
     expect(callCfg).toMatchObject({ host: '1.2.3.4', user: 'u' });
-    expect(path).toBe('/ContentMgmt/InputProxy/channels');
+    expect(path).toBe('/ContentMgmt/InputProxy/channels/4');
     expect(String(body)).toContain('<addressingFormatType>hostname</addressingFormatType>');
     expect(String(body)).toContain('<hostName>cam-lab.lan</hostName>');
     expect(String(body)).not.toContain('<ipAddress>');
