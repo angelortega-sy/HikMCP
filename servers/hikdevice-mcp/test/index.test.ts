@@ -1,10 +1,17 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { isapiGet, isapiPost, isapiPut, isapiStream, HcError, type DeviceConfig } from '@hikmcp/shared';
+import { isapiDelete, isapiGet, isapiPost, isapiPut, isapiStream, HcError, type DeviceConfig } from '@hikmcp/shared';
 import { TOOL_DEFS, runTool, visibleTools } from '../src/tools.js';
 
 vi.mock('@hikmcp/shared', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@hikmcp/shared')>();
-  return { ...actual, isapiGet: vi.fn(), isapiPost: vi.fn(), isapiPut: vi.fn(), isapiStream: vi.fn() };
+  return {
+    ...actual,
+    isapiGet: vi.fn(),
+    isapiPost: vi.fn(),
+    isapiPut: vi.fn(),
+    isapiDelete: vi.fn(),
+    isapiStream: vi.fn(),
+  };
 });
 
 const cfg: DeviceConfig = { host: '1.2.3.4', user: 'u', pass: 'p' };
@@ -19,6 +26,7 @@ afterEach(() => {
   vi.mocked(isapiGet).mockReset();
   vi.mocked(isapiPost).mockReset();
   vi.mocked(isapiPut).mockReset();
+  vi.mocked(isapiDelete).mockReset();
   vi.mocked(isapiStream).mockReset();
 });
 
@@ -119,17 +127,18 @@ describe('TOOL_DEFS gate', () => {
     }
   });
 
-  it('exposes exactly the 19 hd_* tools', () => {
-    expect(TOOL_DEFS.map((t) => t.name)).toHaveLength(19);
+  it('exposes exactly the 22 hd_* tools', () => {
+    expect(TOOL_DEFS.map((t) => t.name)).toHaveLength(22);
   });
 
   it('lists the same tool names an integrator would expect', () => {
     expect(TOOL_DEFS.map((t) => t.name)).toEqual([
       'hd_device_info', 'hd_system_info', 'hd_storage_checks',
-      'hd_input_channels', 'hd_channel_status', 'hd_network_interfaces',
+      'hd_input_channels', 'hd_channel_status', 'hd_channel_search', 'hd_network_interfaces',
       'hd_net_check', 'hd_knowledge_search', 'hd_storage_mounts', 'hd_record_tracks',
       'hd_event_capabilities', 'hd_event_stream', 'hd_event_http_hosts', 'hd_event_http_test',
-      'hd_site_health', 'hd_event_subscribe', 'hd_event_http_set', 'hd_smart_test', 'hd_reboot',
+      'hd_site_health', 'hd_event_subscribe', 'hd_event_http_set', 'hd_channel_add',
+      'hd_channel_remove', 'hd_smart_test', 'hd_reboot',
     ]);
   });
 
@@ -144,7 +153,7 @@ describe('TOOL_DEFS gate', () => {
         expect(t.write, `${t.name} looks destructive but is not marked write`).toBe(true);
       }
     }
-    expect(TOOL_DEFS.filter((t) => t.write).map((t) => t.name)).toEqual(['hd_event_subscribe', 'hd_event_http_set', 'hd_smart_test', 'hd_reboot']);
+    expect(TOOL_DEFS.filter((t) => t.write).map((t) => t.name)).toEqual(['hd_event_subscribe', 'hd_event_http_set', 'hd_channel_add', 'hd_channel_remove', 'hd_smart_test', 'hd_reboot']);
   });
 });
 
@@ -152,7 +161,7 @@ describe('readonly enforcement', () => {
   it('hides the write tools when the device config is readonly', () => {
     expect(visibleTools({ ...cfg, readOnly: true })).toEqual([
       'hd_device_info', 'hd_system_info', 'hd_storage_checks',
-      'hd_input_channels', 'hd_channel_status', 'hd_network_interfaces',
+      'hd_input_channels', 'hd_channel_status', 'hd_channel_search', 'hd_network_interfaces',
       'hd_net_check', 'hd_knowledge_search', 'hd_storage_mounts', 'hd_record_tracks',
       'hd_event_capabilities', 'hd_event_stream', 'hd_event_http_hosts', 'hd_event_http_test',
       'hd_site_health',
@@ -160,7 +169,7 @@ describe('readonly enforcement', () => {
   });
 
   it('shows every tool when not readonly', () => {
-    expect(visibleTools(cfg)).toHaveLength(19);
+    expect(visibleTools(cfg)).toHaveLength(22);
   });
 
   it('refuses to run hd_reboot in readonly mode even if called directly', async () => {
@@ -1096,5 +1105,129 @@ describe('hd_knowledge_search: offline docs, no device needed', () => {
 
   it('rejects a query that is too short before doing anything', async () => {
     await expect(runTool('hd_knowledge_search', { query: 'a' }, cfg)).rejects.toThrow();
+  });
+});
+
+describe('channels: adopting a camera the recorder can already reach', () => {
+  // The shape the recorder reports for a camera that is not on a channel yet.
+  // It carries the camera's OWN credentials; those must never come back out.
+  const CANDIDATE = {
+    id: '1',
+    proxyProtocol: 'HIKVISION',
+    addressingFormatType: 'ipaddress',
+    ipAddress: '192.168.254.20',
+    managePortNo: 8000,
+    srcInputPortNums: 1,
+    serialNumber: 'DS-2CD2043G2-IU20220101AAWR123456789',
+    deviceModel: 'DS-2CD2043G2-IU',
+    firmwareVersion: 'V5.7.3',
+    macAddress: '01:17:24:45:D9:F4',
+    userName: 'admin',
+    password: 'camera-secret',
+  };
+
+  type Candidate = { address: string; protocol: string; managePort: unknown; model: unknown };
+  type Search = { total: number; candidates: Candidate[]; hint: string };
+  type AddDry = { dry_run: boolean; path: string; method: string; srcInputPort: number; body: string };
+
+  it('lists what could be adopted, minus the camera credentials', async () => {
+    mockDevice({ '/ContentMgmt/InputProxy/search': { VideoSourceDescriptor: CANDIDATE } });
+    const r = (await runTool('hd_channel_search', {}, cfg)) as Search;
+    expect(lastGet()[1]).toBe('/ContentMgmt/InputProxy/search');
+    expect(r.total).toBe(1);
+    expect(r.candidates[0]).toMatchObject({
+      address: '192.168.254.20',
+      protocol: 'HIKVISION',
+      managePort: 8000,
+      model: 'DS-2CD2043G2-IU',
+    });
+    // Handing the agent the camera's password would be a leak with no use.
+    expect(r.candidates[0]).not.toHaveProperty('password');
+    expect(r.candidates[0]).not.toHaveProperty('userName');
+    expect(JSON.stringify(r)).not.toContain('camera-secret');
+  });
+
+  it('reads an empty answer as "nothing to adopt", never as a broken endpoint', async () => {
+    // Measured live on V4.90.310: 200 with a bare <VideoSourceList/> when every
+    // camera the recorder can reach is already on a channel.
+    mockDevice({ '/ContentMgmt/InputProxy/search': {} });
+    const r = (await runTool('hd_channel_search', {}, cfg)) as Search;
+    expect(r.total).toBe(0);
+    expect(r.candidates).toEqual([]);
+    expect(r.hint).toMatch(/hd_net_check/);
+  });
+
+  it('refuses to bind a channel until the user confirms', async () => {
+    await expect(
+      runTool('hd_channel_add', { id: 3, ipAddress: '192.168.254.20', user: 'admin', password: 'x' }, cfg),
+    ).rejects.toThrow(/confirmed:true/);
+    expect(isapiPost).not.toHaveBeenCalled();
+  });
+
+  it('shows the exact XML on dry_run and sends nothing', async () => {
+    const r = (await runTool(
+      'hd_channel_add',
+      { id: 3, ipAddress: '192.168.254.20', user: 'admin', password: 'p&ss"word', confirmed: true },
+      cfg,
+    )) as AddDry;
+    expect(r.dry_run).toBe(true);
+    expect(r.path).toBe('/ContentMgmt/InputProxy/channels');
+    expect(r.method).toBe('POST');
+    expect(r.srcInputPort).toBe(3);
+    expect(r.body).toContain('<id>3</id>');
+    expect(r.body).toContain('<proxyProtocol>HIKVISION</proxyProtocol>');
+    expect(r.body).toContain('<ipAddress>192.168.254.20</ipAddress>');
+    expect(r.body).toContain('<srcInputPort>3</srcInputPort>');
+    expect(r.body).toContain('<managePortNo>8000</managePortNo>');
+    expect(r.body).toContain('<userName>admin</userName>');
+    // Escaped, never concatenated raw into the document.
+    expect(r.body).toContain('<password>p&amp;ss&quot;word</password>');
+    expect(isapiPost).not.toHaveBeenCalled();
+  });
+
+  it('POSTs that same XML once confirmed, with a hostname instead of an IP', async () => {
+    vi.mocked(isapiPost).mockResolvedValue({ statusCode: 1, statusString: 'OK' });
+    const r = await runTool(
+      'hd_channel_add',
+      { id: 4, host: 'cam-lab.lan', user: 'admin', password: 'pw', confirmed: true, dry_run: false },
+      cfg,
+    );
+    expect(r).toEqual({ statusCode: 1, statusString: 'OK' });
+    const [callCfg, path, body] = vi.mocked(isapiPost).mock.calls[0];
+    expect(callCfg).toMatchObject({ host: '1.2.3.4', user: 'u' });
+    expect(path).toBe('/ContentMgmt/InputProxy/channels');
+    expect(String(body)).toContain('<addressingFormatType>hostname</addressingFormatType>');
+    expect(String(body)).toContain('<hostName>cam-lab.lan</hostName>');
+    expect(String(body)).not.toContain('<ipAddress>');
+  });
+
+  it('demands exactly one of ipAddress or host', async () => {
+    await expect(
+      runTool('hd_channel_add', { id: 3, user: 'u', password: 'p', confirmed: true }, cfg),
+    ).rejects.toThrow();
+    await expect(
+      runTool('hd_channel_add', { id: 3, ipAddress: '192.168.254.20', host: 'cam-lab.lan', user: 'u', password: 'p', confirmed: true }, cfg),
+    ).rejects.toThrow();
+  });
+
+  it('refuses to delete a channel without confirmation, then DELETEs it', async () => {
+    await expect(runTool('hd_channel_remove', { id: 3 }, cfg)).rejects.toThrow(/confirmed:true/);
+    expect(isapiDelete).not.toHaveBeenCalled();
+
+    const dry = (await runTool('hd_channel_remove', { id: 3, confirmed: true }, cfg)) as {
+      dry_run: boolean;
+      path: string;
+      method: string;
+    };
+    expect(dry).toMatchObject({
+      dry_run: true,
+      path: '/ContentMgmt/InputProxy/channels/3',
+      method: 'DELETE',
+    });
+    expect(isapiDelete).not.toHaveBeenCalled();
+
+    vi.mocked(isapiDelete).mockResolvedValue({ statusCode: 1, statusString: 'OK' });
+    await runTool('hd_channel_remove', { id: 3, confirmed: true, dry_run: false }, cfg);
+    expect(vi.mocked(isapiDelete).mock.calls[0][1]).toBe('/ContentMgmt/InputProxy/channels/3');
   });
 });

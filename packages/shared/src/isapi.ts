@@ -107,8 +107,13 @@ type FetchFn = (url: string, init: RequestInit) => Promise<Response>;
 
 /**
  * Two-legged request: devices always answer 401 with a fresh challenge first,
- * so we probe, build the Digest header, then replay. `body` must be an object
- * (ISAPI speaks JSON when asked with Content-Type: application/json).
+ * so we probe, build the Digest header, then replay.
+ *
+ * `body` is normally an object and goes out as JSON (most endpoints accept it).
+ * A string that starts with `<` is sent verbatim as XML instead: some POSTs
+ * reject JSON outright with `statusCode 5 Invalid XML Format` (measured on
+ * POST /ContentMgmt/InputProxy/sourceCapability, V4.90.310), and XML is the only
+ * way in for them.
  */
 export async function isapiRequest(
   cfg: DeviceConfig,
@@ -119,11 +124,17 @@ export async function isapiRequest(
 ): Promise<unknown> {
   const uri = `${ISAPI_PREFIX}${path}`;
   const base = `http://${cfg.host}${uri}`;
+  // A raw XML body goes out untouched; anything else is JSON. This firmware
+  // parses by content type and answers `statusCode 5 Invalid XML Format` when a
+  // POST that wants XML receives JSON.
+  const rawXml = typeof body === 'string' && body.trimStart().startsWith('<');
+  const sent = body === undefined ? {} : rawXml ? { body: body as string } : { body: JSON.stringify(body) };
+  const contentType = rawXml ? 'application/xml' : 'application/json';
   const send = (headers: Record<string, string>): Promise<Response> =>
     fetchFn(base, {
       method,
-      headers: { Accept: 'application/json', ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}), ...headers },
-      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+      headers: { Accept: 'application/json', ...(body !== undefined ? { 'Content-Type': contentType } : {}), ...headers },
+      ...sent,
       signal: AbortSignal.timeout(cfg.timeoutMs ?? 10_000),
     });
 
@@ -414,6 +425,11 @@ export function xmlToObject(xml: string): XmlNode {
   if (open === -1) throw new HcError('BAD_BODY', 'Device returned XML with no element to read.');
   const root = parseElement(xml, open);
   const value = root.value;
+  // An empty container is legal and real: the NVR answers
+  // `GET /ContentMgmt/InputProxy/search` with `<VideoSourceList ...></VideoSourceList>`
+  // when it finds nothing (measured live on V4.90.310). Reading that as {} is
+  // honest; refusing it would report a working endpoint as a broken one.
+  if (value === '') return {};
   if (value === null || typeof value !== 'object' || Array.isArray(value)) {
     throw new HcError('BAD_BODY', 'Device returned an XML document whose root is not a container element.');
   }
@@ -442,6 +458,9 @@ export const isapiPut = (cfg: DeviceConfig, path: string, body: unknown, fetchFn
   isapiRequest(cfg, 'PUT', path, body, fetchFn);
 export const isapiPost = (cfg: DeviceConfig, path: string, body: unknown, fetchFn?: FetchFn): Promise<unknown> =>
   isapiRequest(cfg, 'POST', path, body, fetchFn);
+// DELETE carries no body: ISAPI deletes what the path names (a channel, a rule).
+export const isapiDelete = (cfg: DeviceConfig, path: string, fetchFn?: FetchFn): Promise<unknown> =>
+  isapiRequest(cfg, 'DELETE', path, undefined, fetchFn);
 
 export interface DeviceProfile extends DeviceConfig { name: string; }
 

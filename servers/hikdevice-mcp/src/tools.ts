@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { auditLog, HcError, isapiGet, isapiPost, isapiPut, isapiStream, resolveDeviceProfile, searchManuals, tcpProbe, type DeviceConfig, type DeviceProfile, type DeviceProfileLoader } from '@hikmcp/shared';
+import { auditLog, HcError, isapiDelete, isapiGet, isapiPost, isapiPut, isapiStream, resolveDeviceProfile, searchManuals, tcpProbe, type DeviceConfig, type DeviceProfile, type DeviceProfileLoader } from '@hikmcp/shared';
 
 // ISAPI (Hikvision's native REST API on the device itself) is a different API
 // from the HikCentral artemis gateway, and it is deliberately a different MCP
@@ -16,6 +16,7 @@ export const TOOL_DEFS = [
   { name: 'hd_storage_checks', write: false },
   { name: 'hd_input_channels', write: false },
   { name: 'hd_channel_status', write: false },
+  { name: 'hd_channel_search', write: false },
   { name: 'hd_network_interfaces', write: false },
   { name: 'hd_net_check', write: false },
   { name: 'hd_knowledge_search', write: false },
@@ -28,6 +29,8 @@ export const TOOL_DEFS = [
   { name: 'hd_site_health', write: false },
   { name: 'hd_event_subscribe', write: true },
   { name: 'hd_event_http_set', write: true },
+  { name: 'hd_channel_add', write: true },
+  { name: 'hd_channel_remove', write: true },
   { name: 'hd_smart_test', write: true },
   { name: 'hd_reboot', write: true },
 ] as const;
@@ -141,6 +144,107 @@ export const knowledgeBody = z.object({
   query: z.string().min(2).max(300),
   topK: z.number().int().min(1).max(20).default(5),
 });
+
+// hd_channel_search asks the recorder which network cameras it can still
+// adopt (InputProxy, the same list hd_input_channels reads once they are in).
+// Read-only and cheap: measured on V4.90.310 it answers 200 even to a guest
+// account. An empty list is a valid answer — it means every camera the
+// recorder can reach is already on a channel — not a failure.
+export const channelSearchBody = z.object({});
+
+// hd_channel_add binds a network camera to one of the recorder's channels.
+// This firmware wants XML for writes (a JSON body is answered with
+// `statusCode 5 Invalid XML Format`, measured on POST sourceCapability), so the
+// document is built by hand in channelXml(). srcInputPort defaults to the
+// channel id, which is what a plain IP camera on its own channel uses.
+export const channelAddBody = z
+  .object({
+    id: z.coerce.number().int().min(1).max(512),
+    ipAddress: z.string().min(7).max(64).optional(),
+    host: z.string().min(1).max(64).optional(),
+    managePortNo: z.coerce.number().int().min(1).max(65535).default(8000),
+    srcInputPort: z.coerce.number().int().min(1).max(64).optional(),
+    protocol: z.enum(['HIKVISION', 'SONY', 'ISAPI', 'ONVIF']).default('HIKVISION'),
+    user: z.string().min(1).max(64),
+    password: z.string().min(1).max(64),
+    confirmed: z.boolean().default(false),
+    dry_run: z.boolean().default(true),
+  })
+  .refine((v) => (v.ipAddress === undefined) !== (v.host === undefined), {
+    message:
+      'give exactly one of ipAddress (IPv4) or host (a name the recorder itself can resolve), never both and never none',
+    path: ['ipAddress'],
+  });
+
+// hd_channel_remove takes a camera off a channel. Destructive: the channel
+// disappears from the recorder's UI and its recordings become unreachable, so
+// it is a write behind the same double gate as the rest.
+export const channelRemoveBody = z.object({
+  id: z.coerce.number().int().min(1).max(512),
+  confirmed: z.boolean().default(false),
+  dry_run: z.boolean().default(true),
+});
+
+// ISAPI writes want XML and there is no JSON schema to lean on. Values here
+// carry user input (hostnames, and a camera password), so every one is escaped
+// before it goes into the document.
+function xmlEscape(value: string): string {
+  const map: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' };
+  return value.replace(/[&<>"']/g, (c) => map[c] as string);
+}
+
+// XML_InputProxyChannel, element order as the manual describes it (§16.2.169).
+// The recorder validates the document it receives, so a reordered or missing
+// element is rejected rather than guessed.
+function channelXml(p: {
+  id: number;
+  protocol: string;
+  ipAddress?: string;
+  host?: string;
+  managePortNo: number;
+  srcInputPort: number;
+  user: string;
+  password: string;
+}): string {
+  const address =
+    p.ipAddress !== undefined
+      ? `<addressingFormatType>ipaddress</addressingFormatType><ipAddress>${xmlEscape(p.ipAddress)}</ipAddress>`
+      : `<addressingFormatType>hostname</addressingFormatType><hostName>${xmlEscape(p.host ?? '')}</hostName>`;
+  return [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<InputProxyChannel version="2.0" xmlns="http://www.isapi.org/ver20/XMLSchema">',
+    `<id>${p.id}</id>`,
+    '<sourceInputPortDescriptor>',
+    `<proxyProtocol>${p.protocol}</proxyProtocol>`,
+    address,
+    `<managePortNo>${p.managePortNo}</managePortNo>`,
+    `<srcInputPort>${p.srcInputPort}</srcInputPort>`,
+    `<userName>${xmlEscape(p.user)}</userName>`,
+    `<password>${xmlEscape(p.password)}</password>`,
+    '</sourceInputPortDescriptor>',
+    '</InputProxyChannel>',
+  ].join('');
+}
+
+// A camera the recorder offers to adopt. userName/password are dropped on
+// purpose: they are the camera's own credentials, and nothing good comes from
+// handing them back to the agent.
+function describeCandidate(raw: unknown): Record<string, unknown> {
+  const c = asRecord(raw) ?? {};
+  const ip = typeof c.ipAddress === 'string' && c.ipAddress ? c.ipAddress : undefined;
+  const host = typeof c.hostName === 'string' && c.hostName ? c.hostName : undefined;
+  return {
+    id: c.id ?? null,
+    address: ip ?? host ?? 'unknown',
+    protocol: c.proxyProtocol ?? 'unknown',
+    managePort: c.managePortNo ?? null,
+    srcInputPortNums: c.srcInputPortNums ?? null,
+    serial: c.serialNumber ?? null,
+    model: c.deviceModel ?? null,
+    firmware: c.firmwareVersion ?? null,
+    mac: c.macAddress ?? null,
+  };
+}
 
 // hd_site_health composes the read tools above into one verdict. Thresholds are
 // inputs because "full" is a site policy, not a firmware fact.
@@ -394,6 +498,22 @@ async function runInner(name: string, args: Record<string, unknown>, cfg: Device
         hint:
           'state is resolved for you: online | offline | unknown. An absent field is unknown, never offline. ' +
           'Each offline channel carries `detect` (why) and `advice` (what to check). Run hd_site_health for the whole-recorder verdict.',
+      };
+    }
+    case 'hd_channel_search': {
+      // The recorder scans the LAN for cameras that are not on a channel yet.
+      // Measured live (2026-10-01, V4.90.310): 200 even for a guest account,
+      // and a bare `<VideoSourceList/>` when it finds nothing. Empty is the
+      // honest answer, so it is reported as such and never as an error.
+      infoBody.parse(args);
+      const raw = asRecord(await isapiGet(cfg, '/ContentMgmt/InputProxy/search'));
+      const candidates = listOf(raw, 'VideoSourceDescriptor').map((c) => describeCandidate(c));
+      return {
+        total: candidates.length,
+        candidates,
+        hint: candidates.length
+          ? 'These cameras answer on the LAN and are not on a channel yet. Add one with hd_channel_add (dry_run first).'
+          : 'No camera to adopt: everything the recorder can reach is already on a channel, or the subnet is silent. hd_net_check separates a dead cable from a live camera that nobody adopted.',
       };
     }
     case 'hd_network_interfaces': {
@@ -849,6 +969,64 @@ async function runInner(name: string, args: Record<string, unknown>, cfg: Device
       if (!p.confirmed) throw new Error('Refused: retry with confirmed:true after explicit user approval. This reboots the recorder and interrupts all live video and recording.');
       if (p.dry_run) return { dry_run: true, path: '/System/reboot', method: 'PUT' };
       return isapiPut(cfg, '/System/reboot', {});
+    }
+    case 'hd_channel_add': {
+      const p = channelAddBody.parse(args);
+      const path = '/ContentMgmt/InputProxy/channels';
+      const srcInputPort = p.srcInputPort ?? p.id;
+      const xml = channelXml({ ...p, srcInputPort });
+      const address = p.ipAddress ?? p.host ?? '';
+      if (!p.confirmed) {
+        throw new Error(
+          'Refused: retry with confirmed:true after explicit user approval. This binds a network camera to a channel of the recorder and starts using it.',
+        );
+      }
+      if (p.dry_run) {
+        return {
+          dry_run: true,
+          path,
+          method: 'POST',
+          id: p.id,
+          address,
+          srcInputPort,
+          body: xml,
+          note: 'Nothing was sent. The XML shown is the exact document that would go to the recorder.',
+        };
+      }
+      try {
+        return await isapiPost(cfg, path, xml);
+      } catch (e) {
+        if (e instanceof HcError && e.code === 'FORBIDDEN') {
+          throw new HcError(
+            'FORBIDDEN',
+            `This recorder refused the channel write (HTTP 403) on ${path}. Measured on 2026-10-01: writes under /Event/notification answer 403 on this firmware even for an Administrator, so a refusal here reads as a unit limitation rather than a wrong password. The read paths (hd_input_channels, hd_channel_search) do work.`,
+          );
+        }
+        throw e;
+      }
+    }
+    case 'hd_channel_remove': {
+      const p = channelRemoveBody.parse(args);
+      const path = `/ContentMgmt/InputProxy/channels/${p.id}`;
+      if (!p.confirmed) {
+        throw new Error(
+          'Refused: retry with confirmed:true after explicit user approval. Removing a channel takes the camera off the recorder and its recordings stop being reachable.',
+        );
+      }
+      if (p.dry_run) {
+        return { dry_run: true, path, method: 'DELETE', id: p.id, note: 'Nothing was sent.' };
+      }
+      try {
+        return await isapiDelete(cfg, path);
+      } catch (e) {
+        if (e instanceof HcError && e.code === 'FORBIDDEN') {
+          throw new HcError(
+            'FORBIDDEN',
+            `This recorder refused the channel delete (HTTP 403) on ${path}. Measured on 2026-10-01: writes under /Event/notification answer 403 on this firmware even for an Administrator, so a refusal here reads as a unit limitation rather than a wrong password.`,
+          );
+        }
+        throw e;
+      }
     }
     default: {
       const known = TOOL_DEFS.map((t) => t.name);

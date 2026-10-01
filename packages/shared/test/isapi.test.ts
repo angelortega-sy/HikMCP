@@ -8,6 +8,7 @@ import {
   digestResponse,
   HcError,
   isapiGet,
+  isapiPost,
   parseDigestChallenge,
   parseIsapiBody,
   readDeviceProfiles,
@@ -556,10 +557,21 @@ describe('xmlToObject / parseIsapiBody', () => {
     expect(xmlToObject('<D>\n  <a>1</a>\n\n</D>')).toEqual({ a: 1 });
   });
 
-  it('rejects a document whose root is a bare value', async () => {
-    // `<ok/>` is valid XML but carries no structure: refuse rather than hand the
-    // agent a meaningless {}.
-    const err = await caught(async () => xmlToObject('<ok/>'));
+  it('reads an empty container root as {} instead of failing', () => {
+    // Measured live on V4.90.310: `GET /ContentMgmt/InputProxy/search` answers
+    // `<VideoSourceList ...></VideoSourceList>` when it finds no camera to add.
+    // The endpoint works; treating that body as an error would report a healthy
+    // device as broken.
+    expect(xmlToObject('<ok/>')).toEqual({});
+    expect(
+      xmlToObject('<VideoSourceList version="1.0" xmlns="http://www.hikvision.com/ver20/XMLSchema"></VideoSourceList>'),
+    ).toEqual({});
+  });
+
+  it('still rejects a root that carries bare text', async () => {
+    // An empty container is meaningful; a naked string is a body we cannot read
+    // as a document, so keep refusing it.
+    const err = await caught(async () => xmlToObject('<ok>hi</ok>'));
     expect(err.code).toBe('BAD_BODY');
   });
 
@@ -589,5 +601,42 @@ describe('xmlToObject / parseIsapiBody', () => {
     const err = await caught(async () => parseIsapiBody('not xml at all', '/System/deviceInfo'));
     expect(err.code).toBe('BAD_BODY');
     expect(err.message).toContain('/System/deviceInfo');
+  });
+});
+
+// Writes on this firmware want XML: a POST that expects XML answers
+// `statusCode 5 Invalid XML Format` when it receives JSON (measured on
+// POST /ContentMgmt/InputProxy/sourceCapability, V4.90.310). So a raw XML
+// string has to go out untouched and typed as XML, while objects keep going
+// out as JSON.
+describe('isapiRequest body encoding', () => {
+  const okXml = (seen: { init?: RequestInit }): typeof fetch =>
+    vi.fn(async (_url: string, init: RequestInit) => {
+      seen.init = init;
+      return new Response(
+        '<ResponseStatus><statusCode>1</statusCode><statusString>OK</statusString></ResponseStatus>',
+        { status: 200, headers: { 'content-type': 'application/xml' } },
+      );
+    }) as unknown as typeof fetch;
+
+  it('sends a raw XML string as application/xml, untouched', async () => {
+    const xml = '<InputProxyChannel version="2.0"><id>3</id></InputProxyChannel>';
+    const seen: { init?: RequestInit } = {};
+    const out = await isapiPost(
+      { host: 'h', user: 'u', pass: 'p' },
+      '/ContentMgmt/InputProxy/channels',
+      xml,
+      okXml(seen),
+    );
+    expect((seen.init?.headers as Record<string, string>)['Content-Type']).toBe('application/xml');
+    expect(seen.init?.body).toBe(xml);
+    expect(out).toEqual({ statusCode: 1, statusString: 'OK' });
+  });
+
+  it('still sends an object as JSON', async () => {
+    const seen: { init?: RequestInit } = {};
+    await isapiPost({ host: 'h', user: 'u', pass: 'p' }, '/System/deviceInfo', { a: 1 }, okXml(seen));
+    expect((seen.init?.headers as Record<string, string>)['Content-Type']).toBe('application/json');
+    expect(seen.init?.body).toBe('{"a":1}');
   });
 });

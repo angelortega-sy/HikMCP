@@ -20,6 +20,21 @@ Versiones: un solo número para todo el monorepo.
 - `pnpm add-device --list` lista también las plataformas (alias y host; de HPP
   solo dice si la APP_KEY está configurada) y nunca muestra valores.
 
+- `hd_channel_search` (lectura): lista las cámaras IP que el grabador alcanza y
+  aún no están en un canal, traducidas a `address`/`protocol`/`managePort`/
+  `model`/`serial`/`firmware`/`mac` y **sin** las credenciales de la cámara. Una
+  lista vacía es una respuesta válida (nada que adoptar), no un error.
+- `hd_channel_add` y `hd_channel_remove` (escritura, doble gate con `confirmed`
+  y `dry_run`): dan de alta una cámara IP en un canal del grabador
+  (`POST /ContentMgmt/InputProxy/channels`) y la quitan
+  (`DELETE /ContentMgmt/InputProxy/channels/<id>`). El alta muestra el XML
+  exacto antes de enviarlo y nunca devuelve la contraseña de la cámara.
+- `packages/shared`: un contenedor XML **vacío** se lee como `{}` en vez de
+  fallar (el NVR responde `<VideoSourceList/>` cuando no hay nada que adoptar) y
+  un `body` que llega como string empezando por `<` se envía verbatim con
+  `Content-Type: application/xml`, porque los POST de este firmware rechazan
+  JSON con `statusCode 5 Invalid XML Format`. Nuevo helper `isapiDelete`.
+
 ## [1.4.0] — 2026-10-01
 
 Funciones nuevas compatibles: eventos **push** del grabador (Listening Mode de

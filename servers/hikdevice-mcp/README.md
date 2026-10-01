@@ -1,7 +1,7 @@
 # hikdevice-mcp
 
 Servidor MCP para hablar con el **grabador** por su API nativa (ISAPI), no con
-la plataforma de gestión. 19 tools: inventario real por cámara, espacio en disco
+la plataforma de gestión. 22 tools: inventario real por cámara, espacio en disco
 local, estado de cada canal, y eventos (push y poll). Verificado en vivo contra un
 `DS-7616NXI-K2/16P/VPro` con firmware `V4.90.310`.
 
@@ -10,7 +10,7 @@ local, estado de cada canal, y eventos (push y poll). Verificado en vivo contra 
 `HIKDEVICE_USER` / `HIKDEVICE_PASS` son **cuenta admin del grabador**, no de
 HikCentral. No son equivalentes y no se pueden intercambiar. Quien conecte este
 server entrega **control total del equipo**: puede leer el video, ver las
-cámaras que tienen, y reiniciar el NVR. `HIKDEVICE_READONLY=1` desregistra las 4
+cámaras que tienen, y reiniciar el NVR. `HIKDEVICE_READONLY=1` desregistra las 6
 tools de escritura, pero el resto de la cuenta admin sigue dando mucho poder.
 
 No lo pongas en un cliente MCP compartido o accesible desde internet.
@@ -26,7 +26,7 @@ gestor esté vivo.
 
 ## Tools
 
-### Lectura (15)
+### Lectura (16)
 
 | Tool | Qué responde |
 | --- | --- |
@@ -38,6 +38,7 @@ gestor esté vivo.
 | `hd_record_tracks` | pistas de grabación |
 | `hd_input_channels` | inventario por cámara: IP, puerto de gestión, modelo, serial, firmware |
 | `hd_channel_status` | estado de cada canal ya traducido: `state` (`online`/`offline`/`unknown`), la causa (`detect`) y **qué revisar** (`advice`) |
+| `hd_channel_search` | cámaras IP de la LAN que el grabador ve y aún no están en un canal (para adoptarlas con `hd_channel_add`). Lista vacía = respuesta válida, no error |
 | `hd_network_interfaces` | interfaces de red del equipo |
 | `hd_net_check` | **¿red o equipo?** TCP directo a grabador + cámaras (descubiertas por IP): `host_up` / `ports_closed` / `host_down` con `advice`. Un refused NO es host caído |
 | `hd_knowledge_search` | **sin equipo ni credenciales.** Búsqueda léxica offline en el corpus de manuales ISAPI local (`.knowledge/raw`): códigos de error, endpoints, enums. Si no hay corpus, dice cómo generarlo |
@@ -46,7 +47,7 @@ gestor esté vivo.
 | `hd_event_http_hosts` | listening servers configurados para eventos push (Listening Mode). Traduce cada slot a `state` (`configured`/`empty`) + `target` + `advice` |
 | `hd_event_http_test` | `POST /Event/notification/httpHosts/<ID>/test`: comprueba que el equipo alcanza el listening server ya configurado |
 
-### Escritura (4) — doble gate
+### Escritura (6) — doble gate
 
 Exigen `confirmed: true` y soportan `dry_run` (que por defecto **no envía nada**).
 `HIKDEVICE_READONLY=1` las desregistra y `runTool` las rechaza igual.
@@ -55,6 +56,8 @@ Exigen `confirmed: true` y soportan `dry_run` (que por defecto **no envía nada*
 | --- | --- |
 | `hd_event_subscribe` | activa tipos de evento en el equipo |
 | `hd_event_http_set` | configura el listening server al que el equipo sube los eventos (Listening Mode) |
+| `hd_channel_add` | da de alta una cámara IP en un canal del grabador; la contraseña de la cámara nunca se devuelve |
+| `hd_channel_remove` | quita un canal del grabador; sus grabaciones dejan de ser alcanzables |
 | `hd_smart_test` | lanza un SMART test en un disco. **Puede afectar al disco.** |
 | `hd_reboot` | reinicia el grabador |
 
