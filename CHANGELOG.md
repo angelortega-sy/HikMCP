@@ -3,6 +3,97 @@
 Formato: `añadido / cambiado / arreglado / seguridad` por versión.
 Versiones: un solo número para todo el monorepo.
 
+## [1.6.1] — 2026-10-01
+
+### Seguridad
+
+- `HPP_READONLY=1`: el server de HikPartner Pro ya tenía tools que escriben
+  desde v1.6.0 pero era el único sin gate de solo-lectura. Con la variable, las
+  tres tools que escriben en la cuenta cloud (`hpp_device_add`,
+  `hpp_defence_set`, `hpp_webhook_save`) no se registran —no aparecen en
+  `tools/list`, así que un agente no puede ni pedirlas— y `runTool` las rechaza
+  igual por si se invocan por nombre. `hpp_isapi_passthrough` se queda
+  registrada pero **limitada a `GET`**: es el handoff de lectura hacia `hd_*`, y
+  con `PUT`/`POST`/`DELETE` es ISAPI crudo contra el grabador remoto, más
+  superficie que todo el catálogo curado de `hd_*` junto. El gate se lee del env
+  al arrancar, así que funciona aunque falten credenciales. `pnpm selfcheck`
+  reporta `HPP_READONLY` / `HPP_READWRITE`.
+- `.env.example` documenta los tres gates (`HIKCENTRAL_READONLY`,
+  `HPP_READONLY`, `HIKDEVICE_READONLY`), el audit a disco, las CA y los
+  timeouts. Antes solo listaba credenciales, así que el modelo de seguridad solo
+  vivía en el README.
+
+### Arreglado
+
+- Conteos de tools y de tests desfasados en `README.md` (decía 10 `hpp_*`,
+  22 `hd_*` y 441 tests) y en `docs/CONEXION-CLIENTES.md`. `README.md` además
+  afirmaba que `hpp_*` "no arma, no desarma": falso desde 1.6.0.
+
+## [1.6.0] — 2026-10-01
+
+Seis herramientas nuevas en Hik-Partner Pro y verificación en vivo del push de
+alarmas por ISAPI.
+
+### Añadido
+
+- `hpp_site_health`: salud del parque agregada por sitio (online / offline /
+  unknown). El endpoint `site/health/report` fue **eliminado** en la guía
+  V2.15.500, así que se agrega desde `device/list`. `deviceOnlineStatus` 2 o
+  ausente cuenta como unknown, nunca offline.
+- `hpp_defence_get` / `hpp_defence_set`: modo de armado actual y armado /
+  armado en silencio / desarmado de equipos. `set` es escritura, con
+  `confirmed:true` y `dry_run` por defecto.
+- `hpp_webhook_query` / `hpp_webhook_save`: configuración del push webhook (una
+  por cuenta, `callbackUrl` solo https). `save` es escritura. El secreto de firma
+  no se expone: si se omite, la nube usa el SecretKey.
+- `hpp_isapi_passthrough`: ISAPI crudo hacia un equipo remoto por cloud
+  (`GET`/`PUT`/`POST`/`DELETE`, header `X-Devserial`, cuerpo XML/JSON). Es el
+  handoff hacia `hd_*` para sitios sin red local. `PUT`/`POST`/`DELETE` son
+  escritura, con `confirmed:true` y `dry_run` por defecto.
+
+### Arreglado
+
+- `hd_event_http_set` envía el wrapper `<HttpHostNotificationList>`
+  (namespace `isapi.org/ver20`): el nodo pelado o en JSON devolvía 400.
+- `hd_channel_add` usa `PUT /ContentMgmt/InputProxy/channels/<id>` de un solo
+  nodo, con `connMode` manual/plug&play y la forma de XML de la web. Verificado
+  en vivo: los slots plug&play son de solo lectura (403 al editarlos), dos
+  canales no pueden compartir IP, y `hd_channel_remove` da 403 incluso como
+  administrador en este firmware.
+- `hc_preview_urls` y `hc_view_camera` adjuntan el estado de la cámara
+  (`offline`/`unknown`) con un `warning`, en vez de devolver una URL que no
+  reproduce nada.
+
+### Seguridad
+
+- Los `403` de `hd_event_http_test`, `hd_event_subscribe` y el borrado de canal
+  se midieron también con cuenta de administrador: son límites del firmware
+  V4.90.310, no del nivel de cuenta. La única prueba end-to-end del push es una
+  alarma real.
+
+## [1.5.2] — 2026-10-01
+
+### Añadido
+
+- `hd_event_trigger_set`: agrega acciones al linkage de un trigger
+  (`PUT /Event/triggers/<id>`, p. ej. `VMD-8`) sin quitar las que ya tiene —
+  lee el trigger, conserva sus notificaciones y suma las pedidas. El `PUT` pela
+  el trigger entero, así que mandar solo lo nuevo borraría el linkage anterior.
+  Sirve para activar `center` (notificar al centro de vigilancia, que es lo que
+  empuja la alarma al host HTTP) manteniendo `record`. Exige `confirmed:true` y
+  va en `dry_run` por defecto.
+
+## [1.5.1] — 2026-10-01
+
+### Arreglado
+
+- `hd_event_http_set` y `hd_channel_add` corregidos contra el grabador real
+  (`connMode` manual/plug&play, tails de la forma web, `srcInputPort`
+  explícito para cámaras de un solo canal).
+- Gates de `prompts/list` y `prompts/get` sobre los servidores reales: antes
+  `verify-registration` no cubría los prompts, así que un prompt roto no
+  rompía la CI.
+
 ## [1.5.0] — 2026-10-01
 
 Funciones nuevas compatibles: alta de credenciales de plataformas, canales del grabador y alta de equipo en la nube.

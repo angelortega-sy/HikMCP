@@ -8,9 +8,9 @@ cliente de red.
 | Servidor | Plataforma | API | Tools | Verificado en vivo |
 | --- | --- | --- | --- | --- |
 | `servers/hikcentral-mcp` | HikCentral Professional (on-prem) | Artemis OpenAPI, HMAC | 26 `hc_*` (20 read + 6 write) | V3.1.0.0 |
-| `servers/hikpartnerpro-mcp` | Hik-Partner Pro (cloud) | OpenAPI V2.15.500, Bearer | 10 `hpp_*` (9 read + 1 write) | gateway real |
-| `servers/hikdevice-mcp` | ISAPI nativa del grabador | Digest MD5, HTTP puerto 80 | 22 `hd_*` (16 read + 6 write) | V4.90.310 |
-| `packages/shared` | — | — | — | 441 tests en total |
+| `servers/hikpartnerpro-mcp` | Hik-Partner Pro (cloud) | OpenAPI V2.15.500, Bearer | 16 `hpp_*` (12 read + 4 write) | gateway real |
+| `servers/hikdevice-mcp` | ISAPI nativa del grabador | Digest MD5, HTTP puerto 80 | 23 `hd_*` (16 read + 7 write) | V4.90.310 |
+| `packages/shared` | — | — | — | 499 tests en total |
 
 ## Por qué tres servidores y no uno
 
@@ -18,9 +18,11 @@ Porque el **blast-radius** es distinto, y no es una decisión de gusto:
 
 - `hc_*` mueve cosas de una **instalación**: puertas, PTZ, alarmas. La
   credencial (`appKey`/`appSecret`) es de la plataforma de gestión.
-- `hpp_*` es una **cuenta cloud de partner**: no arma, no desarma, no manda
-  audio. Solo lectura salvo el alta de un equipo en un sitio (`hpp_device_add`,
-  doble gate `confirmed` + `dry_run`).
+- `hpp_*` es una **cuenta cloud de partner**: arma y desarma paneles
+  (`hpp_defence_set`), registra equipos, guarda el push webhook y tiene ISAPI
+  transparente a un grabador remoto (`hpp_isapi_passthrough`, que con
+  `PUT`/`POST`/`DELETE` alcanza el mismo hardware que `hd_*`). Con
+  `HPP_READONLY=1` se queda en solo lectura. No crea ni borra sitios.
 - `hd_*` habla con el **equipo**, con credenciales **admin del grabador**, y
   puede ejecutar un SMART test o reiniciar el NVR. Es el único que puede
   destruir hardware.

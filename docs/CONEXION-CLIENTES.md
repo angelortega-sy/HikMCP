@@ -10,7 +10,7 @@ el `.env` de la raíz y en `secrets/*.env`, que nunca se commitean.
 cd C:\Users\angel\Documents\HikMCP
 pnpm install                    # Node >= 22.12
 pnpm bootstrap                  # build (el cliente corre dist/, no src/) + selfcheck
-pnpm verify-registration        # debe decir 26 hikcentral, 16 hikdevice, 9 hikpartnerpro
+pnpm verify-registration        # debe decir 26 hikcentral, 23 hikdevice, 16 hikpartnerpro
 ```
 
 Si `verify-registration` da 26/16/9, los binarios están sanos y el problema
@@ -56,7 +56,9 @@ Síntomas típicos:
 | Ves | Es |
 | --- | --- |
 | `hikcentral Connection closed` y `verify-registration` da ok | sesión vieja / cwd mal — restart desde la raíz |
-| `hikcentral tools=24` en vez de 25 | catálogo cacheado de antes de `hc_site_health` — rebuild + restart |
+| `hikcentral tools=24` en vez de 26 | catálogo cacheado de antes de las tools nuevas — rebuild + restart |
+| `hikdevice tools=21` en vez de 23 | ídem, o un perfil con `HIKDEVICE_READONLY=1` (desregistra `hd_event_subscribe`) |
+| Faltan tools que sí están en el repo | revisa `*_READONLY` en el `.env` que carga el cliente: el gate esconde las escrituras del `tools/list` a propósito |
 | Solo conecta `hikdevice` | lo mismo: los otros dos se cayeron en un rebuild y no reintentaron |
 
 ## 2. Claude Desktop
@@ -175,17 +177,52 @@ archivo leyó) y `%LOCALAPPDATA%\Claude\logs\mcp.log` (intentos de spawn).
 Ojo: `%APPDATA%\Claude\logs` no existe en la versión Store; el bueno es el
 de `LOCALAPPDATA`.
 
-## 3. Orden de diagnóstico (ambos clientes)
+## 3. Cursor
 
-1. `pnpm verify-registration` → 26/16/9: binarios sanos, sigue al paso 2.
-   Si falla: `pnpm -r --if-present build` y repite.
+Cursor usa el mismo bloque `mcpServers` de Claude Desktop, así que el
+contenido de la sección 2.2 se copia tal cual. Solo cambian el archivo y cómo se
+recarga:
+
+| Sistema | Archivo |
+| --- | --- |
+| Windows | `%USERPROFILE%\.cursor\mcp.json` |
+| macOS / Linux | `~/.cursor/mcp.json` |
+
+Recarga con **Ctrl/Cmd+Shift+P → "MCP: Reload"** o reiniciando Cursor. No hay
+botón de per-server restart: si una tool no aparece tras un rebuild, recargar
+ Cursor entero.
+
+## 4. ChatGPT y otros clientes de nube
+
+**No se puede.** Los tres servidores son MCP por **stdio** (los lanza el cliente
+como proceso local). ChatGPT Custom Connectors exige un endpoint **HTTPS
+remoto** con OAuth 2.1, que es otra categoría de producto.
+
+El repo no trae bridge a propósito, y la razón no es técnica: exponer
+`hd_*` a internet significa poner credenciales de administrador de un grabador
+—con SMART test, reinicio y edición de canales— detrás de un endpoint web
+alcanzable por un modelo en la nube. Eso es otro orden de magnitud que un
+proceso local que nadie más ve.
+
+Si algún día hace falta, el orden sensato sería: bridge de solo lectura
+(`*_READONLY=1` en los tres, y `hpp_isapi_passthrough` excluido del
+allowlist), OAuth, y por encima de todo un allowlist de tools. Ese allowlist
+todavía no existe en el repo.
+
+## 5. Orden de diagnóstico (todos los clientes)
+
+1. `pnpm verify-registration` → 26 hikcentral, 23 hikdevice, 16 hikpartnerpro:
+   binarios sanos, sigue al paso 2. Si falla: `pnpm -r --if-present build` y
+   repite.
 2. `pnpm selfcheck` → 0 errores: config sana. Los warnings
-   `HC_READWRITE` / `HD_READWRITE` son esperables en laboratorio;
-   `HD_NO_PROFILE_LIST` se quita fijando `HIKDEVICE_PROFILES`.
-3. Recién entonces mira el cliente: cwd (OpenCode) o archivo real (Claude),
-   restart/Quit, y sus logs. El 90 % de los "no conecta" muere aquí.
+   `HC_READWRITE` / `HD_READWRITE` / `HPP_READWRITE` son esperables en
+   laboratorio; `HD_NO_PROFILE_LIST` se quita fijando `HIKDEVICE_PROFILES`.
+3. Recién entonces mira el cliente: cwd (OpenCode) o archivo real (Claude,
+   Cursor), restart/Quit, y sus logs. El 90 % de los "no conecta" muere aquí.
+4. Si las tools conectan pero faltan escrituras, casi siempre es
+   `*_READONLY=1` en el `.env` que carga el cliente, no un fallo.
 
-## 4. Ver una cámara en el navegador (HLS, RTSP y el resto)
+## 6. Ver una cámara en el navegador (HLS, RTSP y el resto)
 
 Dos tools, y la diferencia importa:
 
@@ -254,7 +291,7 @@ o `MediaMTX`, darle como origen el RTSP que ya te da `hc_preview_urls`, y abrir
 su salida WebRTC en el navegador. Ganas ~0,3–1 s frente al ~1–3 s del HLS con
 segmentos fMP4 de 0,35 s. Dentro de la LAN no hace falta TURN.
 
-## 5. Eventos del grabador: poll (Arming) o push (Listening)
+## 7. Eventos del grabador: poll (Arming) o push (Listening)
 
 El equipo puede contarte las alarmas de dos maneras, y no son intercambiables:
 
