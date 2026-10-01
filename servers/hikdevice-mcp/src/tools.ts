@@ -99,8 +99,6 @@ export const httpHostSetBody = z
     protocolType: z.enum(['HTTP', 'HTTPS', 'EHome']).default('HTTP'),
     parameterFormatType: z.enum(['XML', 'JSON']).default('XML'),
     uploadImagesDataType: z.enum(['URL', 'binary']).optional(),
-    eventMode: z.enum(['all', 'list']).default('all'),
-    eventTypes: z.array(z.string().min(1)).max(64).optional(),
     channels: z.string().max(64).optional(),
     id: z.number().int().min(1).max(16).default(1),
     confirmed: z.boolean().default(false),
@@ -109,10 +107,6 @@ export const httpHostSetBody = z
   .refine((v) => Boolean(v.ipAddress) !== Boolean(v.host), {
     message:
       'Give exactly one of ipAddress (the IPv4 the device should POST to) or host (a hostname): the device has to be told which kind of address it is.',
-  })
-  .refine((v) => v.eventMode !== 'list' || Boolean(v.eventTypes?.length), {
-    message: 'eventMode:"list" needs eventTypes; get valid names from hd_event_capabilities.',
-    path: ['eventTypes'],
   });
 
 // ISAPI chapter 11: /ContentMgmt/Storage/hdd/<ID>/SMARTTest/{start,status}.
@@ -241,6 +235,46 @@ function channelXml(p: {
     channel,
     '</InputProxyChannelList>',
   ].join('');
+}
+
+// HttpHostNotification write, element order as the manual describes it
+// (§16.2.156/158), namespace http://www.isapi.org/ver20/XMLSchema per the
+// guide (unlike InputProxy, which the firmware wants under hikvision.com).
+//
+// Measured live on V4.90.310 (2026-10-01): this endpoint sets ALL listening
+// servers, so it wants the List wrapper, not the bare node (bare answers
+// HTTP 400); and the `eventMode` element the tool used to send is not part
+// of the manual schema. JSON instead of XML also answers HTTP 400.
+function httpHostXml(p: {
+  id: number;
+  url: string;
+  protocolType: string;
+  parameterFormatType: string;
+  ipAddress?: string;
+  host?: string;
+  port: number;
+  channels?: string;
+  uploadImagesDataType?: string;
+}): string {
+  const address =
+    p.ipAddress !== undefined
+      ? `<addressingFormatType>ipaddress</addressingFormatType><ipAddress>${xmlEscape(p.ipAddress)}</ipAddress>`
+      : `<addressingFormatType>hostname</addressingFormatType><hostName>${xmlEscape(p.host ?? '')}</hostName>`;
+  const node = [
+    '<HttpHostNotification>',
+    `<id>${p.id}</id>`,
+    `<url>${xmlEscape(p.url)}</url>`,
+    `<protocolType>${p.protocolType}</protocolType>`,
+    `<parameterFormatType>${p.parameterFormatType}</parameterFormatType>`,
+    address,
+    `<portNo>${p.port}</portNo>`,
+    '<userName></userName>',
+    '<httpAuthenticationMethod>none</httpAuthenticationMethod>',
+    ...(p.channels ? [`<channels>${xmlEscape(p.channels)}</channels>`] : []),
+    ...(p.uploadImagesDataType ? [`<uploadImagesDataType>${p.uploadImagesDataType}</uploadImagesDataType>`] : []),
+    '</HttpHostNotification>',
+  ].join('');
+  return `<HttpHostNotificationList version="2.0" xmlns="http://www.isapi.org/ver20/XMLSchema">${node}</HttpHostNotificationList>`;
 }
 
 // A camera the recorder offers to adopt. userName/password are dropped on
@@ -894,29 +928,21 @@ async function runInner(name: string, args: Record<string, unknown>, cfg: Device
     case 'hd_event_http_set': {
       const p = httpHostSetBody.parse(args);
       const path = '/Event/notification/httpHosts';
-      const host: Record<string, unknown> = {
+      const xml = httpHostXml({
         id: p.id,
         url: p.url,
         protocolType: p.protocolType,
         parameterFormatType: p.parameterFormatType,
-        addressingFormatType: p.ipAddress ? 'ipaddress' : 'hostname',
-        ...(p.ipAddress ? { ipAddress: p.ipAddress } : { hostName: p.host }),
-        portNo: p.port,
-        // No password is accepted here (see httpHostSetBody): the receiver is
-        // meant to run on a trusted LAN without auth.
-        httpAuthenticationMethod: 'none',
-        eventMode: p.eventMode,
-        ...(p.eventTypes?.length && p.eventMode === 'list'
-          ? { EventList: { Event: p.eventTypes.map((type) => ({ type })) } }
-          : {}),
-        ...(p.channels ? { channels: p.channels } : {}),
-        ...(p.uploadImagesDataType ? { uploadImagesDataType: p.uploadImagesDataType } : {}),
-      };
+        ipAddress: p.ipAddress,
+        host: p.host,
+        port: p.port,
+        channels: p.channels,
+        uploadImagesDataType: p.uploadImagesDataType,
+      });
       // Key shape copied from a live GET (2026-10-01): this firmware answers
       // {"HttpHostNotification":{...}} and collapses the list wrapper when there
-      // is a single entry, so the write mirrors what was actually observed
-      // instead of the XML-only shape the guide documents.
-      const body = { HttpHostNotification: host };
+      // is a single entry. The write mirrors the manual (§16.2.156/158) as XML:
+      // the same document sent as JSON answers HTTP 400 on V4.90.310.
       const address = `${p.ipAddress ?? p.host}:${p.port}${p.url}`;
       if (!p.confirmed) {
         throw new Error(
@@ -928,13 +954,13 @@ async function runInner(name: string, args: Record<string, unknown>, cfg: Device
           dry_run: true,
           path,
           method: 'PUT',
-          body,
+          body: xml,
           address,
-          note: 'Nothing was sent. The recorder will POST each alarm to address; that machine must be reachable from the device (LAN/VPN, never 127.0.0.1). Verify afterwards with hd_event_http_hosts and then hd_event_http_test while pnpm listen-events is running.',
+          note: 'Nothing was sent. The XML shown is the exact document that would go to the recorder, which will POST each alarm to address; that machine must be reachable from the device (LAN/VPN, never 127.0.0.1). Verify afterwards with hd_event_http_hosts and then hd_event_http_test while pnpm listen-events is running.',
         };
       }
       try {
-        return await isapiPut(cfg, path, body);
+        return await isapiPut(cfg, path, xml);
       } catch (e) {
         if (e instanceof HcError && e.code === 'FORBIDDEN') {
           throw new HcError(

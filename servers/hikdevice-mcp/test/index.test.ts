@@ -569,20 +569,25 @@ describe('hd_event_http_*: Listening Mode, the push counterpart of Arming Mode',
     expect(isapiPut).not.toHaveBeenCalled();
   });
 
-  it('is dry_run by default, printing the exact body the device would receive', async () => {
+  it('is dry_run by default, printing the exact XML the device would receive', async () => {
     const out = (await runTool('hd_event_http_set', { ipAddress: '10.0.0.5', confirmed: true }, cfg)) as {
       dry_run: boolean;
-      body: { HttpHostNotification: Record<string, unknown> };
+      body: string;
     };
     expect(out.dry_run).toBe(true);
-    expect(out.body.HttpHostNotification.ipAddress).toBe('10.0.0.5');
-    expect(out.body.HttpHostNotification.addressingFormatType).toBe('ipaddress');
-    expect(out.body.HttpHostNotification.portNo).toBe(8899);
-    expect(out.body.HttpHostNotification.httpAuthenticationMethod).toBe('none');
+    // XML the firmware accepts (§16.2.156/158, List wrapper): no eventMode,
+    // isapi.org namespace. Bare node or JSON answers HTTP 400 on V4.90.310.
+    expect(out.body).toContain('<HttpHostNotificationList');
+    expect(out.body).toContain('<ipAddress>10.0.0.5</ipAddress>');
+    expect(out.body).toContain('<addressingFormatType>ipaddress</addressingFormatType>');
+    expect(out.body).toContain('<portNo>8899</portNo>');
+    expect(out.body).toContain('<httpAuthenticationMethod>none</httpAuthenticationMethod>');
+    expect(out.body).toContain('http://www.isapi.org/ver20/XMLSchema');
+    expect(out.body).not.toContain('eventMode');
     expect(isapiPut).not.toHaveBeenCalled();
   });
 
-  it('PUTs the host to the same path the device reported, once approved', async () => {
+  it('PUTs the host as XML to the same path the device reported, once approved', async () => {
     vi.mocked(isapiPut).mockResolvedValue({ statusCode: 1 });
     await runTool('hd_event_http_set', { ipAddress: '10.0.0.5', confirmed: true, dry_run: false }, cfg);
     const [callCfg, path, body] = vi.mocked(isapiPut).mock.calls.at(-1)!;
@@ -590,13 +595,13 @@ describe('hd_event_http_*: Listening Mode, the push counterpart of Arming Mode',
     // the connection fields, not object identity.
     expect(callCfg).toMatchObject({ host: '1.2.3.4', user: 'u' });
     expect(path).toBe('/Event/notification/httpHosts');
-    expect((body as { HttpHostNotification: Record<string, unknown> }).HttpHostNotification).toMatchObject({ ipAddress: '10.0.0.5', eventMode: 'all' });
+    expect(typeof body).toBe('string');
+    expect(body as string).toContain('<ipAddress>10.0.0.5</ipAddress>');
   });
 
-  it('needs exactly one kind of address, and eventTypes when eventMode is list', async () => {
+  it('needs exactly one kind of address', async () => {
     await expect(runTool('hd_event_http_set', { ipAddress: '10.0.0.5', host: 'nvr', confirmed: true }, cfg)).rejects.toThrow();
     await expect(runTool('hd_event_http_set', { confirmed: true }, cfg)).rejects.toThrow();
-    await expect(runTool('hd_event_http_set', { ipAddress: '10.0.0.5', eventMode: 'list', confirmed: true }, cfg)).rejects.toThrow(/eventTypes/);
   });
 
   it('tests the chain against the host already stored on the device', async () => {
