@@ -309,9 +309,10 @@ docs/superpowers/           specs y planes de implementación
 ## Empezar por aquí
 
 Si algo no arranca o una tool no aparece, ve a `pnpm selfcheck` antes de nada.
-Para la pregunta equivalente **desde dentro de la conversación**, cada server
-tiene su `*_doctor`: contesta por qué ese server no conecta usando la config
-que el proceso resolvió de verdad, y cada hallazgo trae su arreglo.
+Para la pregunta equivalente **desde dentro de la conversación**, `hd_doctor`
+contesta por qué hikdevice no conecta usando la config que el proceso resolvió
+de verdad, y cada hallazgo trae su arreglo. Los otros dos servers aún no lo
+tienen: ahí el diagnóstico es `pnpm selfcheck` o el log del cliente.
 
 Después, las dos primeras tools de la lista son las que dan la respuesta
 completa con una sola llamada, y cada finding dice qué tool hay que usar para

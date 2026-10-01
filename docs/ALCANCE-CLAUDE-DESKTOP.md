@@ -22,7 +22,8 @@ real de `docs/CONEXION-CLIENTES.md`; lo que no está verificado se dice como tal
 - **Diagnosticarse a sí mismo.** `hd_doctor` responde "por qué no me conecta"
   dentro de la conversación, con la configuración que el proceso resolvió de
   verdad y un arreglo por hallazgo. Es la pieza que convierte un ticket en
-  una respuesta.
+  una respuesta. Hoy solo existe en hikdevice: para `hc_*` y `hpp_*` el
+  diagnóstico equivalente es `pnpm selfcheck` desde una terminal.
 - **Ver una cámara en el navegador.** `hc_view_camera` sirve un player en
   `127.0.0.1` con token de un solo uso.
 - **Escuchar alarmas push sin abrir una terminal.** `hd_event_watch` bindea el
