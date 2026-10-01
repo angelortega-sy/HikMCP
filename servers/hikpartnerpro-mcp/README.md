@@ -23,6 +23,7 @@ no con tu red local.
 | `HPP_APP_KEY` | AppKey de la integración (obligatoria) |
 | `HPP_APP_SECRET` | SecretKey de la integración (obligatoria) |
 | `HPP_ENV_FILE` | otro `.env` en vez del de la raíz (opcional) |
+| `HPP_READONLY` | `1` desregistra las 3 tools que escriben en la cuenta cloud (`hpp_device_add`, `hpp_defence_set`, `hpp_webhook_save`) y limita `hpp_isapi_passthrough` a `GET`. Acepta `1`/`true`/`yes` |
 
 El `accessToken` que se obtiene con ellas dura **7 días** y se refresca solo
 (margen de 24 h). El host del token está fijo en `https://api.hik-partner.com`;
@@ -100,6 +101,14 @@ pnpm --filter @hikmcp/hikpartnerpro-mcp build
   `hpp_webhook_save` y `hpp_isapi_passthrough` (solo `PUT`/`POST`/`DELETE`),
   detrás de un doble gate: `confirmed: true` más `dry_run` (que por defecto es
   `true` y devuelve el cuerpo exacto sin enviarlo). No crea ni borra sitios.
+- `HPP_READONLY=1` es el gate duro, y funciona aunque el server arranque sin
+  credenciales: no registra las 3 tools que escriben (no aparecen en
+  `tools/list`, así que un agente ni puede reintentarlas) y `runTool` las rechaza
+  igual, por si alguien las invoca por nombre. `hpp_isapi_passthrough` se queda
+  registrada pero **solo `GET`**: es el handoff de lectura hacia `hd_*` y quitarlo
+  dejaría al cliente sin forma de consultar un equipo remoto. Con `PUT`/`POST`/
+  `DELETE` es ISAPI crudo contra el grabador (disco, firmware, lo que sea), o sea
+  más superficie que todo el catálogo curado de `hd_*` junto.
 - `hpp_webhook_save` no expone `signSecret`: si se omite, la nube usa el SK.
   Un secreto no viaja por chat ni por args.
 - `hpp_isapi_passthrough` no acepta usuario/password (operar un AX Pro con

@@ -2,7 +2,19 @@ import { z } from 'zod';
 import { auditLog, HppError, fetchPage, searchManuals, type HppClient } from '@hikmcp/shared';
 import { pollEvents } from './events.js';
 
-export interface RunToolDeps { client: HppClient | null; }
+export interface RunToolDeps { client: HppClient | null; readOnly?: boolean; }
+
+// HPP_READONLY mirrors HIKCENTRAL_READONLY/HIKDEVICE_READONLY: the cloud account
+// is the blast radius here, and hpp_isapi_passthrough can reach an arbitrary raw
+// ISAPI on a remote recorder (disk, firmware, anything) that the curated hd_*
+// catalog deliberately never exposes. Without this knob the least-guarded server
+// was also the only one with unfiltered ISAPI.
+// hpp_isapi_passthrough is NOT in this list: its GET half is a read (the whole
+// point of the hpp->hd handoff), so in READONLY mode it stays registered and
+// runTool rejects any method other than GET.
+export const HPP_WRITE_TOOLS = ['hpp_device_add', 'hpp_defence_set', 'hpp_webhook_save'] as const;
+export const isHppWriteTool = (name: string): boolean => (HPP_WRITE_TOOLS as readonly string[]).includes(name);
+export const hppReadOnlyEnv = (env: NodeJS.ProcessEnv): boolean => /^(1|true|yes)$/i.test(env.HPP_READONLY ?? '');
 
 export const cameraListBody = z.object({ deviceSerial: z.string().min(1) });
 export const deviceBody = z.object({ deviceSerial: z.string().min(1) });
@@ -86,6 +98,12 @@ export async function runTool(name: string, args: Record<string, unknown>, deps:
       const data = searchManuals(p.query, { docPrefix: 'HikPartnerPro', topK: p.topK });
       auditLog({ tool: name, ok: true, ms: Date.now() - start, args });
       return data;
+    }
+    if (deps.readOnly && isHppWriteTool(name)) {
+      throw new Error(`Refused: server runs with HPP_READONLY=1, write tool '${name}' is disabled.`);
+    }
+    if (deps.readOnly && name === 'hpp_isapi_passthrough' && String((args as { method?: string }).method ?? 'GET') !== 'GET') {
+      throw new Error(`Refused: server runs with HPP_READONLY=1, hpp_isapi_passthrough is limited to GET; '${String((args as { method?: string }).method)}' would write to the remote device.`);
     }
     if (!deps.client) throw new HppError('AUTH', 'HPP client not configured (set HPP_APP_KEY and HPP_APP_SECRET).');
     const data = await runInner(name, args, deps.client);

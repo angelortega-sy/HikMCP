@@ -176,6 +176,13 @@ function reportCentral(env) {
 }
 
 function reportHpp(env) {
+  // READONLY is reported even with no credentials: the gate is a catalog
+  // decision, not a credential one, and an unconfigured server still serves one.
+  if (/^(1|true|yes)$/i.test(env.HPP_READONLY ?? '')) {
+    ok('HPP_READONLY', 'HPP_READONLY is on: hpp_device_add, hpp_defence_set and hpp_webhook_save are not registered, hpp_isapi_passthrough is GET-only.');
+  } else {
+    warn('HPP_READWRITE', 'HikPartner Pro is read/write: 3 tools write to the cloud account and hpp_isapi_passthrough can send raw ISAPI writes to a remote recorder.', 'Set HPP_READONLY=1 to drop the writes and keep only the GET half of the passthrough.');
+  }
   if (!has(env, 'HPP_APP_KEY', 'HPP_APP_SECRET')) {
     add('info', 'HPP_NOT_CONFIGURED', 'hikpartnerpro-mcp is not configured (no HPP_APP_KEY / HPP_APP_SECRET). That is fine if you do not use this server.');
     return;
@@ -184,7 +191,7 @@ function reportHpp(env) {
   // These look configurable and are not. Grep finds them, people set them, nothing happens.
   const fake = ['HPP_TIMEOUT_MS', 'HPP_TOKEN_HOST', 'HPP_GATEWAY_PREFIX', 'HPP_REFRESH_MARGIN_MS'].filter((k) => env[k]);
   if (fake.length) {
-    warn('HPP_CONSTANTS', `These are set but are client CONSTANTS, not env vars: ${fake.join(', ')}. They have no effect.`, 'Remove them. The only real HPP env vars are HPP_APP_KEY, HPP_APP_SECRET and HPP_ENV_FILE.');
+    warn('HPP_CONSTANTS', `These are set but are client CONSTANTS, not env vars: ${fake.join(', ')}. They have no effect.`, 'Remove them. The only real HPP env vars are HPP_APP_KEY, HPP_APP_SECRET, HPP_READONLY and HPP_ENV_FILE.');
   }
 }
 

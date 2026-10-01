@@ -26,7 +26,7 @@ pnpm lint                       # solo check-no-secrets (bloquea .env/.pem/.key)
 pnpm check-versions             # VERSION == 5 manifests
 pnpm verify-registration        # spawn real + tools/list vs TOOL_DEFS (sin creds)
 pnpm typecheck
-pnpm test                       # 493 tests (shared 201 + hpp 50 + hc 117 + hd 125)
+pnpm test                       # 499 tests (shared 201 + hpp 56 + hc 117 + hd 125)
 pnpm selfcheck                  # 17 checks, sin secretos, exit 1 si hay errores
 pnpm add-device                 # ISAPI -> secrets/<alias>.env (600), nunca vía chat
 pnpm add-device --central | --hpp | --web | --list
@@ -54,7 +54,7 @@ Foco por paquete: `pnpm --filter @hikmcp/shared exec vitest run test/<file>.test
 
 ## Seguridad (no negociable)
 
-- Solo lectura por defecto. Escritura = `confirmed:true` + `dry_run` (default true). `HIKCENTRAL_READONLY=1` / `HIKDEVICE_READONLY=1` desregistra writes (enforce en `runTool`, no solo catálogo).
+- Solo lectura por defecto. Escritura = `confirmed:true` + `dry_run` (default true). `HIKCENTRAL_READONLY=1` / `HIKDEVICE_READONLY=1` / `HPP_READONLY=1` desregistran writes (enforce en `runTool`, no solo catálogo). Los 3 se leen del env al boot, así que sirven aunque el server arranque sin credenciales. En HPP el gate deja `hpp_isapi_passthrough` registrada pero **solo GET** (es el handoff de lectura a `hd_*`); `PUT`/`POST`/`DELETE` es ISAPI crudo contra el grabador remoto, más superficie que todo `hd_*` junto.
 - Secretos solo por env / `secrets/*.env` (git-ignored, 600). Errores nombran vars, nunca valores. `authorization` nunca al audit. `pnpm add-device` nunca vía chat.
 - Video = solo URLs. `isapiStream` es la única lectura larga: `AbortController` creado ANTES del fetch + `budgetMs`/`maxParts` o cuelga el cliente (`truncated:true` es lo normal). `hc_view_camera` sirve player en `127.0.0.1` con token 1 uso (file:// no reproduce HLS en Chrome/Firefox).
 - TLS: `HIKCENTRAL_CA_FILE` + `NODE_EXTRA_CA_CERTS` al mismo PEM (Node lo lee solo al arrancar). `NODE_TLS_REJECT_UNAUTHORIZED=0` solo lab — `selfcheck` lo marca `TLS_DISABLED`.

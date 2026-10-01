@@ -3,13 +3,19 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
 import { createHppClient, loadEnvFile, readHppConfig, redact, VERSION, type HppClient } from '@hikmcp/shared';
-import { runTool, deviceAddBody, knowledgeBody, siteHealthBody, defenceGetBody, defenceSetBody, webhookSaveBody, transparentBody } from './tools.js';
+import { runTool, deviceAddBody, knowledgeBody, siteHealthBody, defenceGetBody, defenceSetBody, webhookSaveBody, transparentBody, isHppWriteTool, hppReadOnlyEnv } from './tools.js';
 import { TOOL_NAMES } from './toolNames.js';
 
 // See hikcentral-mcp: clients spawn us without operator secrets, so a .env
 // file is the fallback. Real process env always wins.
 const envLoad = loadEnvFile(process.env, process.cwd(), process.env.HPP_ENV_FILE);
 if (envLoad.file) console.error(`hikpartnerpro-mcp: config .env loaded from ${envLoad.file} (${envLoad.loaded.length} vars, values hidden)`);
+
+// READONLY is read from the environment, not from the client config: the server
+// must serve a read-only catalog even when it boots unconfigured (HPP_READONLY
+// is set on purpose to hand a client a key that can only look, never act).
+const readOnly = hppReadOnlyEnv(process.env);
+if (readOnly) console.error(`hikpartnerpro-mcp in READONLY mode: ${TOOL_NAMES.filter(isHppWriteTool).join(', ')} disabled, hpp_isapi_passthrough limited to GET.`);
 
 const cfg = readHppConfigSafe(process.env);
 let client: HppClient | null = cfg ? createHppClient(cfg) : null;
@@ -41,17 +47,19 @@ const annFor = (name: string) => {
     openWorldHint: !isLocal,
   };
 };
-const wrap = (name: string, shape: Record<string, z.ZodTypeAny>, description: string) =>
+const wrap = (name: string, shape: Record<string, z.ZodTypeAny>, description: string) => {
+  if (readOnly && isHppWriteTool(name)) return;
   server.tool(name, description, shape, annFor(name), async (args) => ({
-    content: [{ type: 'text', text: JSON.stringify(redact(await runTool(name, args, { client: getClient() })), null, 2) }],
+    content: [{ type: 'text', text: JSON.stringify(redact(await runTool(name, args, { client: getClient(), readOnly })), null, 2) }],
   }));
+};
 
 // Offline manual search: no HPP client and no credentials, so it must not call
 // getClient() (which throws when HPP_APP_KEY/SECRET are absent). runTool
 // early-returns for it, so the null client is never used.
 const wrapLocal = (name: string, shape: Record<string, z.ZodTypeAny>, description: string) =>
   server.tool(name, description, shape, annFor(name), async (args) => ({
-    content: [{ type: 'text', text: JSON.stringify(redact(await runTool(name, args, { client: null })), null, 2) }],
+    content: [{ type: 'text', text: JSON.stringify(redact(await runTool(name, args, { client: null, readOnly })), null, 2) }],
   }));
 
 const paging = { pageNo: z.number().int().min(1).default(1), pageSize: z.number().int().min(1).max(500).default(50) };
@@ -72,7 +80,7 @@ wrap('hpp_defence_get', defenceGetBody.shape, 'hpp_defence_get (HikPartner Pro) 
 wrap('hpp_defence_set', defenceSetBody.shape, 'hpp_defence_set (HikPartner Pro) — WRITE: arma (DEVICE_DEFENCE), arma en silencio (MUTE_DEFENCE) o desarma (DISARM) equipos reales en campo. Exige confirmed:true y por defecto corre en dry_run. Con waitResult:false solo encola: confirmar despues con hpp_defence_get.');
 wrap('hpp_webhook_query', {}, 'hpp_webhook_query (HikPartner Pro) — configuracion actual del push webhook (callbackUrl/retryTimes/retryDelay). Incompatible con el poll MQ (hpp_events_poll) en la misma AppKey: solo uno de los dos recibe eventos.');
 wrap('hpp_webhook_save', webhookSaveBody.shape, 'hpp_webhook_save (HikPartner Pro) — WRITE: guarda el push webhook (una sola config por cuenta, callbackUrl obligatoriamente https). Exige confirmed:true y por defecto corre en dry_run. Activarlo corta hpp_events_poll en la misma AppKey. signSecret no se expone: la nube usa el SK si se omite.');
-wrap('hpp_isapi_passthrough', transparentBody.shape, 'hpp_isapi_passthrough (HikPartner Pro) — ISAPI transparente a un equipo remoto por cloud (GET/PUT/POST/DELETE + header X-Devserial, cuerpo crudo XML/JSON). Handoff para hd_*: llega donde no hay red local al equipo. PUT/POST/DELETE exigen confirmed:true y van en dry_run por defecto; GET es lectura directa. raw:true = el equipo respondio fuera del envelope HPP (ISAPI tal cual).');
+wrap('hpp_isapi_passthrough', transparentBody.shape, 'hpp_isapi_passthrough (HikPartner Pro) — ISAPI transparente a un equipo remoto por cloud (GET/PUT/POST/DELETE + header X-Devserial, cuerpo crudo XML/JSON). Handoff para hd_*: llega donde no hay red local al equipo. PUT/POST/DELETE exigen confirmed:true y van en dry_run por defecto; GET es lectura directa. raw:true = el equipo respondio fuera del envelope HPP (ISAPI tal cual). Con HPP_READONLY=1 esta tool queda limitada a GET.');
 
 server.prompt('resumen-sitios', 'Resumen del parque HPP: sitios y equipos online/offline.', {}, async () => ({
   messages: [{ role: 'user', content: { type: 'text', text: `Resume el parque HikPartner Pro.\n\n1) hpp_whoami — confirma areaDomain y validez del token (validity_days).\n2) hpp_site_list pageNo:1 pageSize:50 — pagina hasta has_more:false (respeta total/returned/has_more).\n3) Por cada siteID usa hpp_device_list siteID:... pageNo:1 (y onlineOnly:true si solo quieres online) — identifica equipos offline.\n4) Reporta: total sitios, total equipos, cuantos offline, y lista por sitio.` } }],
