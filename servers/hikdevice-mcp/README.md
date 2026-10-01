@@ -38,7 +38,7 @@ gestor esté vivo.
 | `hd_record_tracks` | pistas de grabación |
 | `hd_input_channels` | inventario por cámara: IP, puerto de gestión, modelo, serial, firmware |
 | `hd_channel_status` | estado de cada canal ya traducido: `state` (`online`/`offline`/`unknown`), la causa (`detect`) y **qué revisar** (`advice`) |
-| `hd_channel_search` | cámaras IP de la LAN que el grabador ve y aún no están en un canal (para adoptarlas con `hd_channel_add`). Lista vacía = respuesta válida, no error |
+| `hd_channel_search` | cámaras IP de la LAN que el grabador ve y aún no están en un canal (para adoptarlas con `hd_channel_add`). Lista vacía = respuesta válida, no error. **Tarda 6,4–7,5 s**: es el equipo quien reexplora la LAN, así que con el timeout por defecto (10 s) roza el límite; si caduca, sube `HIKDEVICE_TIMEOUT_MS` |
 | `hd_network_interfaces` | interfaces de red del equipo |
 | `hd_net_check` | **¿red o equipo?** TCP directo a grabador + cámaras (descubiertas por IP): `host_up` / `ports_closed` / `host_down` con `advice`. Un refused NO es host caído |
 | `hd_knowledge_search` | **sin equipo ni credenciales.** Búsqueda léxica offline en el corpus de manuales ISAPI local (`.knowledge/raw`): códigos de error, endpoints, enums. Si no hay corpus, dice cómo generarlo |
@@ -56,7 +56,7 @@ Exigen `confirmed: true` y soportan `dry_run` (que por defecto **no envía nada*
 | --- | --- |
 | `hd_event_subscribe` | activa tipos de evento en el equipo |
 | `hd_event_http_set` | configura el listening server al que el equipo sube los eventos (Listening Mode) |
-| `hd_channel_add` | da de alta una cámara IP en un canal del grabador; la contraseña de la cámara nunca se devuelve |
+| `hd_channel_add` | da de alta una cámara IP en un canal del grabador; la contraseña de la cámara nunca se devuelve. **En el NVR del laboratorio responde 403** (limitación medida del equipo, no de la tool) |
 | `hd_channel_remove` | quita un canal del grabador; sus grabaciones dejan de ser alcanzables |
 | `hd_smart_test` | lanza un SMART test en un disco. **Puede afectar al disco.** |
 | `hd_reboot` | reinicia el grabador |

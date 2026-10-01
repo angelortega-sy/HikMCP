@@ -23,7 +23,11 @@ Versiones: un solo número para todo el monorepo.
 - `hd_channel_search` (lectura): lista las cámaras IP que el grabador alcanza y
   aún no están en un canal, traducidas a `address`/`protocol`/`managePort`/
   `model`/`serial`/`firmware`/`mac` y **sin** las credenciales de la cámara. Una
-  lista vacía es una respuesta válida (nada que adoptar), no un error.
+  lista vacía es una respuesta válida (nada que adoptar), no un error. Tarda
+  6,4–7,5 s, porque es el equipo quien reexplora la LAN: con el timeout por
+  defecto de 10 s roza el límite, así que si caduca se sube `HIKDEVICE_TIMEOUT_MS`.
+  En el NVR del laboratorio la escritura responde 403 (limitación medida del
+  equipo, no de la tool), así que un alta real no llegó a completarse.
 - `hd_channel_add` y `hd_channel_remove` (escritura, doble gate con `confirmed`
   y `dry_run`): dan de alta una cámara IP en un canal del grabador
   (`POST /ContentMgmt/InputProxy/channels`) y la quitan
