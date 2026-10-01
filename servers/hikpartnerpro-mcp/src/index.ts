@@ -3,7 +3,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
 import { createHppClient, loadEnvFile, readHppConfig, redact, VERSION, type HppClient } from '@hikmcp/shared';
-import { runTool, knowledgeBody } from './tools.js';
+import { runTool, deviceAddBody, knowledgeBody } from './tools.js';
 import { TOOL_NAMES } from './toolNames.js';
 
 // See hikcentral-mcp: clients spawn us without operator secrets, so a .env
@@ -55,6 +55,7 @@ wrap('hpp_upgrade_state', deviceSerial, 'hpp_upgrade_state (HikPartner Pro) — 
 wrap('hpp_events_poll', {}, 'hpp_events_poll (HikPartner Pro) — drena la cola de eventos de alarma (subscribe -> messages -> offset) y devuelve hasta 100 eventos. duplicate_risk=true significa que el ACK fallo y el lote puede repetirse.');
 wrap('hpp_alarm_picture', { deviceSerial: z.string().min(1), channelNo: z.number().int().min(1) }, 'hpp_alarm_picture (HikPartner Pro) — URL de la foto de evidencia de una alarma. La imagen puede venir cifrada (isEncrypt); devuelve la URL, no la imagen.');
 wrapLocal('hpp_knowledge_search', knowledgeBody.shape, 'hpp_knowledge_search (HikPartner Pro) — offline lexical search over the local HPP manual corpus (.knowledge/raw). No cloud, no credentials. Answers error codes, endpoint names and field contracts from the official docs.');
+wrap('hpp_device_add', deviceAddBody.shape, 'hpp_device_add (HikPartner Pro) — WRITE: registra un equipo en un sitio de la cuenta cloud (POST /v2/device/add) a partir del deviceSerial y el validateCode impresos en la etiqueta del equipo. Une el equipo al siteId indicado. Exige confirmed:true y por defecto corre en dry_run (imprime el cuerpo exacto sin enviarlo). El validateCode no se devuelve nunca. Comprueba el siteId real con hpp_site_list antes de usarlo.');
 
 export { TOOL_NAMES };
 

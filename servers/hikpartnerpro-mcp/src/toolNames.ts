@@ -10,4 +10,5 @@ export const TOOL_NAMES = [
   'hpp_events_poll',
   'hpp_alarm_picture',
   'hpp_knowledge_search',
+  'hpp_device_add',
 ] as const;

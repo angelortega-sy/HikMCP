@@ -159,6 +159,52 @@ describe('hpp_knowledge_search', () => {
   });
 });
 
+describe('hpp_device_add', () => {
+  const add = { siteId: '8a748950a0c82d9a01a0ee2138b63739', deviceSerial: 'GR7399999', validateCode: 'ABCD1234' };
+
+  it('refuses to register a device until the user confirms', async () => {
+    const d = deps(byPath({}));
+    await expect(runTool('hpp_device_add', add, d)).rejects.toThrow(/confirmed:true/);
+    expect(d.fetchFn).not.toHaveBeenCalled();
+  });
+
+  it('shows the exact body on dry_run and sends nothing', async () => {
+    const d = deps(byPath({}));
+    const out = await runTool('hpp_device_add', { ...add, confirmed: true }, d) as Record<string, unknown>;
+    expect(out.dry_run).toBe(true);
+    expect(out.path).toBe('/v2/device/add');
+    expect(out.method).toBe('POST');
+    expect(out.body).toEqual({ siteId: add.siteId, deviceList: [{ deviceSerial: 'GR7399999', validateCode: 'ABCD1234' }] });
+    expect(d.fetchFn).not.toHaveBeenCalled();
+  });
+
+  it('POSTs device/add once confirmed and splits success from failure', async () => {
+    const d = deps(byPath({
+      '/v2/device/add': { addSuccessList: [{ deviceSerial: 'GR7399999', deviceName: 'NVR' }], addFailedList: [] },
+    }));
+    const out = await runTool('hpp_device_add', { ...add, confirmed: true, dry_run: false }, d) as Record<string, unknown>;
+    expect(bodyOf(d.fetchFn, '/v2/device/add')).toEqual({
+      siteId: add.siteId, deviceList: [{ deviceSerial: 'GR7399999', validateCode: 'ABCD1234' }],
+    });
+    expect(out.added_count).toBe(1);
+    expect(out.failed_count).toBe(0);
+  });
+
+  it('never echoes the validateCode back to the agent', async () => {
+    const d = deps(byPath({
+      '/v2/device/add': { addSuccessList: [{ deviceSerial: 'GR7399999' }], addFailedList: [] },
+    }));
+    const out = await runTool('hpp_device_add', { ...add, confirmed: true, dry_run: false }, d);
+    expect(JSON.stringify(redact(out))).not.toContain('ABCD1234');
+  });
+
+  it('stops a serial longer than the guide allows before any call', async () => {
+    const d = deps(byPath({}));
+    await expect(runTool('hpp_device_add', { ...add, deviceSerial: 'TOOLONGSERIAL', confirmed: true }, d)).rejects.toThrow();
+    expect(d.fetchFn).not.toHaveBeenCalled();
+  });
+});
+
 describe('cross-cutting', () => {
   it('rejects an unknown tool name', async () => {
     const d = deps(byPath({}));

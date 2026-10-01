@@ -42,6 +42,14 @@ Versiones: un solo número para todo el monorepo.
   un `body` que llega como string empezando por `<` se envía verbatim con
   `Content-Type: application/xml`, porque los POST de este firmware rechazan
   JSON con `statusCode 5 Invalid XML Format`. Nuevo helper `isapiDelete`.
+- `hpp_device_add` (escritura, doble gate con `confirmed` y `dry_run`): la
+  primera tool que escribe en el server de Hik-Partner Pro. Da de alta un equipo
+  en un sitio de la cuenta cloud (`POST /v2/device/add`) a partir del
+  `deviceSerial` y el `validateCode` de la etiqueta del equipo. `dry_run` (por
+  defecto) imprime el cuerpo exacto sin enviarlo; el `validateCode` nunca se
+  devuelve. El resultado viene partido en `added[]` y `failed[]` porque la nube
+  responde con `addSuccessList`/`addFailedList` y el motivo del rechazo viaja en
+  la mitad de fallos.
 
 ## [1.4.0] — 2026-10-01
 

@@ -7,6 +7,19 @@ export interface RunToolDeps { client: HppClient | null; }
 export const cameraListBody = z.object({ deviceSerial: z.string().min(1) });
 export const deviceBody = z.object({ deviceSerial: z.string().min(1) });
 
+// Registering a device in the partner cloud is a real write against the account:
+// the pair (serial, validate code) comes from the label on the unit itself, and
+// the device lands in one site. Limits (1-9 / 1-18 / 1-48) are the ones the
+// OpenAPI guide states for device/add, so a bad length stops here with a clear
+// message instead of costing a cloud round-trip.
+export const deviceAddBody = z.object({
+  siteId: z.string().min(1).max(48),
+  deviceSerial: z.string().min(1).max(9),
+  validateCode: z.string().min(1).max(18),
+  confirmed: z.boolean().default(false),
+  dry_run: z.boolean().default(true),
+});
+
 // Offline lexical search over the local HPP manual corpus (.knowledge/raw,
 // built by scripts/extract-manuals.py). No cloud call, no credentials, scoped
 // to the HPP docs so the agent gets HPP answers (error codes, endpoints).
@@ -79,6 +92,42 @@ async function runInner(name: string, args: Record<string, unknown>, client: Hpp
         upgradeState: info?.upgradeState ?? 'unknown',
         upgradeProgress: info?.upgradeProgress ?? 0,
         latestVersion: info?.latestVersion ?? null,
+      };
+    }
+    case 'hpp_device_add': {
+      const p = deviceAddBody.parse(args);
+      const path = '/v2/device/add';
+      // The guide calls this field `siteId` (not `siteID` like the list
+      // endpoints) and wraps the unit in `deviceList`, because the endpoint
+      // was designed to take several at once.
+      const body = { siteId: p.siteId, deviceList: [{ deviceSerial: p.deviceSerial, validateCode: p.validateCode }] };
+      if (!p.confirmed) {
+        throw new Error(
+          'Refused: retry with confirmed:true after explicit user approval. This registers a device in the partner cloud account.',
+        );
+      }
+      if (p.dry_run) {
+        return {
+          dry_run: true,
+          path,
+          method: 'POST',
+          body,
+          note: 'Nothing was sent. The validate code is the one printed on the device label; dry_run is the safe way to check the shape first.',
+        };
+      }
+      // The result is split by outcome, so report both halves instead of only
+      // the happy one: addFailedList carries the reason a unit was rejected.
+      const data = await client.hppPost(path, body) as Record<string, unknown> | null;
+      const added = Array.isArray(data?.addSuccessList) ? data.addSuccessList : [];
+      const failed = Array.isArray(data?.addFailedList) ? data.addFailedList : [];
+      return {
+        siteId: p.siteId,
+        added,
+        failed,
+        added_count: added.length,
+        failed_count: failed.length,
+        // Never echo validateCode back: it is a per-device secret.
+        note: failed.length ? 'The cloud rejected some devices; see failed[] for the reason.' : 'Registered in the cloud account.',
       };
     }
     case 'hpp_events_poll':

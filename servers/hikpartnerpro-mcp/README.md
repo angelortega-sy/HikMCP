@@ -1,9 +1,9 @@
 # hikpartnerpro-mcp
 
-Servidor MCP **solo lectura** para HikPartner Pro (HPP OpenAPI V2.15.500).
-Expone 9 tools: sitios, equipos, canales, firmware, estado de upgrade, eventos
-MQ y URL de foto de alarma. **Ninguna tool escribe** — no arma, no desarma, no
-manda audio, no crea sitios.
+Servidor MCP para HikPartner Pro (HPP OpenAPI V2.15.500).
+Expone 10 tools: sitios, equipos, canales, firmware, estado de upgrade, eventos
+MQ, URL de foto de alarma y el alta de un equipo en un sitio. La única tool que
+escribe es `hpp_device_add`, con doble gate (`confirmed` + `dry_run`).
 
 Es el único server que necesita **internet**: habla con la nube de Hik-Partner,
 no con tu red local.
@@ -84,11 +84,14 @@ pnpm --filter @hikmcp/hikpartnerpro-mcp build
 | `hpp_events_poll` | Drena la cola MQ y hace el ACK; tope 100 eventos por llamada |
 | `hpp_alarm_picture` | URL de la foto de evidencia (**puede ir cifrada**) |
 | `hpp_knowledge_search` | busca en el corpus local de manuales de HPP (`.knowledge/raw`). **No toca la nube ni pide credenciales** |
+| `hpp_device_add` | **WRITE**: da de alta un equipo en un sitio por `deviceSerial` + `validateCode` (los de la etiqueta). Exige `confirmed:true` y por defecto corre en `dry_run` |
 
 ## Seguridad
 
-- Solo lectura. Ningún endpoint de escritura se expone, ni siquiera detrás de un
-  flag.
+- Solo lectura **por defecto**. La única escritura es `hpp_device_add`, y va
+  detrás de un doble gate: `confirmed: true` más `dry_run` (que por defecto es
+  `true` y devuelve el cuerpo exacto sin enviarlo). No arma, no desarma, no
+  manda audio, no crea ni borra sitios.
 - El token nunca aparece en logs, en la salida de las tools ni en los errores.
 - `hpp_events_poll` hace el ACK del lote siempre; si el ACK falla devuelve
   `duplicate_risk: true` en vez de tragárselo. Es preferible que el agente sepa

@@ -8,9 +8,9 @@ cliente de red.
 | Servidor | Plataforma | API | Tools | Verificado en vivo |
 | --- | --- | --- | --- | --- |
 | `servers/hikcentral-mcp` | HikCentral Professional (on-prem) | Artemis OpenAPI, HMAC | 26 `hc_*` (20 read + 6 write) | V3.1.0.0 |
-| `servers/hikpartnerpro-mcp` | Hik-Partner Pro (cloud) | OpenAPI V2.15.500, Bearer | 9 `hpp_*` (solo lectura) | gateway real |
+| `servers/hikpartnerpro-mcp` | Hik-Partner Pro (cloud) | OpenAPI V2.15.500, Bearer | 10 `hpp_*` (9 read + 1 write) | gateway real |
 | `servers/hikdevice-mcp` | ISAPI nativa del grabador | Digest MD5, HTTP puerto 80 | 22 `hd_*` (16 read + 6 write) | V4.90.310 |
-| `packages/shared` | — | — | — | 436 tests en total |
+| `packages/shared` | — | — | — | 441 tests en total |
 
 ## Por qué tres servidores y no uno
 
@@ -19,7 +19,8 @@ Porque el **blast-radius** es distinto, y no es una decisión de gusto:
 - `hc_*` mueve cosas de una **instalación**: puertas, PTZ, alarmas. La
   credencial (`appKey`/`appSecret`) es de la plataforma de gestión.
 - `hpp_*` es una **cuenta cloud de partner**: no arma, no desarma, no manda
-  audio. Solo lectura por diseño.
+  audio. Solo lectura salvo el alta de un equipo en un sitio (`hpp_device_add`,
+  doble gate `confirmed` + `dry_run`).
 - `hd_*` habla con el **equipo**, con credenciales **admin del grabador**, y
   puede ejecutar un SMART test o reiniciar el NVR. Es el único que puede
   destruir hardware.
@@ -286,8 +287,8 @@ Códigos de error: `servers/hikcentral-mcp/APENDICE-A.md`.
 ```
 packages/shared/            auth (HMAC, Digest), paging, audit, redacción, XML de ISAPI
 servers/hikcentral-mcp/     26 tools  · README + LIMITACIONES + APENDICE-A
-servers/hikpartnerpro-mcp/   9 tools  · solo lectura
-servers/hikdevice-mcp/      19 tools  · incluye eventos push y SMART test/reboot
+servers/hikpartnerpro-mcp/  10 tools  · incluye el alta de equipo en la nube
+servers/hikdevice-mcp/      22 tools  · canales, eventos push y SMART test/reboot
 secrets/                    credenciales por equipo (git-ignored)
 doc/                        PDFs del fabricante + el OpenAPI de HikCentral
 docs/superpowers/           specs y planes de implementación
