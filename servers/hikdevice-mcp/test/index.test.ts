@@ -461,11 +461,13 @@ describe('alarm events (ISAPI chapter 12, arming mode)', () => {
     expect(isapiPut).not.toHaveBeenCalled();
   });
 
-  // Verified live 2026-09-30 on a DS-7616NXI-K2/16P/VPro V4.90.310: GET and PUT
-  // on /Event/notification/subscribeEvent both answer 403 with an Administrator
-  // account. The generic wording blames the account, which is wrong here and
-  // sends the reader to fix credentials that already work.
-  it('explains a refused subscription as a firmware limit, not a credential problem', async () => {
+  // Verified live 2026-09-30 on a DS-7616NXI-K2/16P/VPro V4.90.310 with an
+  // operator-level account (lab-ro): GET and PUT on
+  // /Event/notification/subscribeEvent both answer 403. Digest auth
+  // succeeded, so the password is fine; whether an Administrator profile
+  // passes is still unmeasured. The message must not blame credentials that
+  // already work, and must flag the pending admin re-measure.
+  it('explains a refused subscription as an account-or-firmware limit, not a wrong password', async () => {
     vi.mocked(isapiPut).mockRejectedValue(new HcError('FORBIDDEN', 'Device refused this operation (HTTP 403) on PUT /Event/notification/subscribeEvent. The credentials were accepted...'));
     const err = await runTool('hd_event_subscribe', { eventTypes: ['VMD'], confirmed: true, dry_run: false }, cfg)
       .then(() => null, (e) => e as HcError);
@@ -474,6 +476,10 @@ describe('alarm events (ISAPI chapter 12, arming mode)', () => {
     const m = (err as HcError).message;
     expect(m).toMatch(/firmware\/configuration limitation/i);
     expect(m).toMatch(/not a credentials problem/i);
+    // The 403 was measured with an operator account: the message must say so
+    // and point at the pending admin re-measure instead of acquitting accounts.
+    expect(m).toMatch(/operator-level/i);
+    expect(m).toMatch(/Administrator profile/i);
     // It must route the reader to what still works on this unit.
     expect(m).toMatch(/hd_event_stream/);
     expect(m).toMatch(/hd_event_capabilities/);

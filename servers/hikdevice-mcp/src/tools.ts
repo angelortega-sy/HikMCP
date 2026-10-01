@@ -716,7 +716,7 @@ async function runInner(name: string, args: Record<string, unknown>, cfg: Device
         if (e instanceof HcError && e.code === 'FORBIDDEN') {
           throw new HcError(
             'FORBIDDEN',
-            `This recorder refused the listening-host test (HTTP 403) on ${path}. Measured on a DS-7616NXI-K2/16P/VPro, V4.90.310 (2026-10-01): several /Event/notification writes are refused here even to an Administrator account, so suspect the unit before the password. Reading the config still works (hd_event_http_hosts), and Arming Mode is unaffected (hd_event_stream + hd_event_capabilities).`,
+            `This recorder refused the listening-host test (HTTP 403) on ${path}. Measured on a DS-7616NXI-K2/16P/VPro, V4.90.310 (2026-10-01) with an operator-level account (lab-ro, 10/12 reads): several /Event/notification writes are refused to this account, so suspect the account level before the unit — re-measure with an Administrator profile. Reading the config still works (hd_event_http_hosts), and Arming Mode is unaffected (hd_event_stream + hd_event_capabilities).`,
           );
         }
         throw e;
@@ -983,12 +983,12 @@ async function runInner(name: string, args: Record<string, unknown>, cfg: Device
         return await isapiPut(cfg, path, body);
       } catch (e) {
         // Verified live 2026-09-30: this model refuses the subscription on both
-        // GET and PUT even with an Administrator account, so the generic 403
-        // wording ("the user lacks the permission") is not just imprecise here,
-        // it points at the wrong thing entirely. Say what was actually measured,
+        // GET and PUT to an operator-level account (lab-ro), so the generic 403
+        // wording ("the user lacks the permission") may be exactly right here.
+        // Say what was actually measured, flag the pending admin re-measure,
         // and where the alarms can still be read on this unit.
         if (e instanceof HcError && e.code === 'FORBIDDEN') {
-          throw new HcError('FORBIDDEN', `This recorder refused to configure alarm subscriptions (HTTP 403) on ${path}, and GET on the same path is refused too, so the current subscription cannot be read back either. Measured on 2026-09-30 with an Administrator account on a DS-7616NXI-K2/16P/VPro, V4.90.310: this is a firmware/configuration limitation of the unit, not a credentials problem, and a different account will not fix it. Alarms are still readable here: hd_event_stream opens the event stream, and hd_event_capabilities lists the event types this recorder offers.`);
+          throw new HcError('FORBIDDEN', `This recorder refused to configure alarm subscriptions (HTTP 403) on ${path}, and GET on the same path is refused too, so the current subscription cannot be read back either. Measured on 2026-09-30 with an operator-level account (lab-ro, 10/12 reads) on a DS-7616NXI-K2/16P/VPro, V4.90.310: Digest auth succeeded, so it is not a credentials problem (a wrong password answers 401, not 403), but this account may simply lack the right — re-measure with an Administrator profile before calling it a firmware/configuration limitation of the unit. Alarms are still readable here: hd_event_stream opens the event stream, and hd_event_capabilities lists the event types this recorder offers.`);
         }
         throw e;
       }
