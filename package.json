@@ -1,6 +1,6 @@
 {
   "name": "hikmcp",
-  "version": "1.5.2",
+  "version": "1.6.0",
   "license": "Apache-2.0",
   "packageManager": "pnpm@10.34.6",
   "engines": { "node": ">=22.12" },
