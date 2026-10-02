@@ -87,7 +87,7 @@ describe('prompts gate', () => {
     }
   });
 
-  it('investigar-grabacion separates LIVE from RECORDED and names the gateway as the HLS route', async () => {
+  it('investigar-grabacion separates LIVE from RECORDED and states the measured 404', async () => {
     // The bug this prompt exists for (2026-10-02): the user asked for "the 16:00
     // recording in HLS" and only ever got RTSP from the NVR. So the prompt must
     // say which tool is which, and that the gateway is the only HLS source.
@@ -102,9 +102,14 @@ const out = await spawnRpc(entry(), env, [{ id: 2, method: 'prompts/get', params
       expect(t).toContain('179');
       expect(t).toContain('hc_video_playback_urls'); // recorded
       expect(t).toContain('hc_view_camera'); // live, and the hls player
-      expect(t).toContain('protocol:"hls"');
-      // The bridge is the documented fallback, never the first answer.
-      expect(t).toContain('pnpm setup-player');
+      // The three truths the measurements produced that day.
+      expect(t).toMatch(/curl a la live.m3u8 da 200/i);
+      expect(t).toMatch(/GRABADO del gateway da 404/i);
+      expect(t).toContain('1400 < 2564');
+      // Neither claim may come back: a free route, or a promise that the
+      // bridge fixes recorded playback.
+      expect(t).not.toMatch(/NO hay que instalar nada|no hay que instalar/i);
+      expect(t).toMatch(/funciona para el vivo, no para el playback/i);
       expect(t).toMatch(/NO tiene HLS|verificado, cero m3u8/i);
     } finally {
       await rm(dir, { recursive: true, force: true });

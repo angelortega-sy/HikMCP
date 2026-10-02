@@ -344,6 +344,27 @@ describe('hd_video_search', () => {
     return calls[calls.length - 1] as unknown as [unknown, string, string];
   };
 
+  // The envelope test. This block is what the MODEL reads before the docs, so
+  // on 2026-10-02 it still advertised possible_without_installing:true and sent
+  // the agent to hc_video_playback_urls {protocol:'hls'} — measured 404 in this
+  // gateway install. A tool that promises a route the hardware does not serve
+  // is worse than one that says it does not work, so the flag is pinned here:
+  // flipping it back to true must fail this test, not a user's afternoon.
+  it('does not promise a browser route for recorded playback', async () => {
+    vi.mocked(isapiPost).mockResolvedValue(SEARCH_OK);
+    const out = await runTool('hd_video_search', win, cfg) as Record<string, unknown>;
+    const bp = out.browser_playback as Record<string, unknown>;
+    expect(bp.possible_without_installing).toBe(false);
+    expect(String(bp.verdict)).toMatch(/No verified browser route/);
+    const truths = bp.measured_2026_10_02 as Record<string, string>;
+    // The three measurements that produced that verdict, by name.
+    expect(truths['gateway HLS, LIVE']).toMatch(/WORKS/);
+    expect(truths['gateway HLS, RECORDED']).toMatch(/404/);
+    expect(truths['go2rtc bridge, RECORDED']).toMatch(/1400 < 2564/);
+    // No step may hand the model a URL it cannot open.
+    expect(JSON.stringify(out)).not.toMatch(/NO hay que instalar nada|no hay que instalar/i);
+  });
+
   it('POSTs the documented XML and reads both segments out of matchList', async () => {
     vi.mocked(isapiPost).mockResolvedValue(SEARCH_OK);
     const out = await runTool('hd_video_search', win, cfg) as Record<string, unknown>;

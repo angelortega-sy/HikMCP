@@ -1152,28 +1152,31 @@ async function runInner(name: string, args: Record<string, unknown>, cfg: Device
               ],
             }
           : {}),
-        playback_note: 'playback_uri is RTSP: VLC, ffmpeg, VSPlayer or go2rtc/MediaMTX open it. No browser does.',
-        // The handoff the user actually needed in 2026-10-02: he asked a chat
-        // for "the 16:00 recording, in HLS / in a browser", and the only thing
-        // in reach was this RTSP URI, so the answer read as "live only". It was
-        // not: the gateway serves the SAME recording as HLS
-        // (POST /api/video/v1/cameras/playbackURLs, protocol:'hls'), verified
-        // live on 2026-10-01 for the same segment — the two paths report the
-        // same ~1.06 GB. hd_* cannot call hc_* by design (separate blast
-        // radius), so the route is spelled out here instead of discovered.
+        playback_note: 'playback_uri is RTSP: VLC, ffmpeg, VSPlayer open it. No browser does, and on this firmware the RTSP playback path is not even playable by a bridge (see browser_playback).',
+        // This block used to claim possible_without_installing: true and route
+        // the model to hc_video_playback_urls {protocol:"hls"}. Measured on
+        // 2026-10-02 with curl, that m3u8 is a 404 in this gateway install: the
+        // gateway returns the SAME cached URL for different windows and that URL
+        // is dead. The live HLS of the same media server IS a 200 with CORS *.
+        // A tool that promises a route the hardware does not serve is worse
+        // than a tool that says it does not work, so this reports the three
+        // measured truths instead of the convenient story.
         browser_playback: {
-          possible_without_installing: true,
-          why: 'ISAPI has no HLS at all (zero m3u8/HLS in every official manual), so this RTSP URI will never play in a browser. The gateway CAN: hc_video_playback_urls with protocol:"hls" returns an m3u8 served by its own media server, with CORS *, which Safari plays directly and Chrome/Edge/Firefox play through the hls.js player.',
-          steps: [
-            'hc_camera_list -> find the camera by name/IP and take its cameraIndexCode (the gateway-side id, NOT the NVR channel id).',
-            'hc_video_playback_urls { cameraIndexCode, beginTime, endTime, protocol: "hls", recordType: "0", transmode: "1" }.',
-            'That m3u8 opens in Safari directly; for Chrome/Edge/Firefox use hc_view_camera (it serves a self-contained player from 127.0.0.1).',
-          ],
-          caveat: 'The gateway and the NVR timestamp the same recording differently (measured: ~17 min apart for the same file), and the gateway clock is its own. Ask the gateway for a slightly wider window than the NVR reported.',
-          only_if_the_camera_is_not_in_the_gateway: {
-            then: 'Nothing on this box converts RTSP to a browser stream. Install a bridge once: pnpm setup-player (go2rtc), then feed the playback_uri as its source and open the WebRTC output.',
-            doctor_hint: 'Any *_doctor reports this as a missing-player finding with the exact command.',
+          possible_without_installing: false,
+          verdict: 'No verified browser route to a recorded segment exists on this install. Do not promise one.',
+          measured_2026_10_02: {
+            'ISAPI (this tool)': 'No HLS exists at all: zero m3u8/HLS in every official manual. playback_uri is RTSP and stays RTSP.',
+            'gateway HLS, LIVE': 'WORKS. curl to the live.m3u8 returns 200 with Access-Control-Allow-Origin: *. hc_view_camera serves a player for it.',
+            'gateway HLS, RECORDED': 'BROKEN HERE. hc_video_playback_urls protocol:"hls" returns an m3u8 that answers 404 (Server: Media, empty body), and the SAME cached URL for different windows, so it is a gateway defect in this install, not an MCP one. Its "list" field is still correct: segments, sizes and times match the NVR.',
+            'go2rtc bridge, LIVE': 'WORKS. /Streaming/channels/<n> negotiates media through go2rtc with no errors.',
+            'go2rtc bridge, RECORDED': 'FAILS ON THIS FIRMWARE (V4.90.310). /Streaming/tracks/<n> loops "size 1400 < 2564: RTP header size insufficient for extension" and delivers no media. Not a network problem, and not the H.265 codec: the live stream is H.265 too and it negotiates fine.',
           },
+          what_to_do: [
+            'To see what happened in a window, use the segments above as evidence and the event tools for the alarm itself; this is what the tool is for.',
+            'If the camera is in the gateway, hc_video_playback_urls still returns the correct segment list, sizes and times even though its m3u8 404s. Report that list and say the stream is unavailable, do not hand over a dead URL as if it worked.',
+            'Downloading the segment needs a native player (VLC, ffmpeg, VSPlayer) or the recorder client; there is no verified browser path on this install.',
+          ],
+          full_detail: 'docs/GUIA-VISIONADO.md, and servers/hikcentral-mcp/LIMITACIONES.md sections 13 and 14.',
         },
         no_event_log_note: 'ISAPI stores no event history (the /ISAPI/Event chapter is push and streaming only), so this video search is how an incident gets reconstructed: ask for the window, not the alarm.',
       };
