@@ -19,6 +19,19 @@ import { fileURLToPath } from 'node:url';
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const MIN_NODE = [22, 12];
 
+// The .env parser, the host-shape check and the blank-value check live in
+// packages/shared, NOT here. This script used to reimplement all three and
+// they diverged silently: a format change landed in one copy and the other
+// kept passing its tests. Same pattern as setup-player.mjs — if the import
+// fails it is always the missing build, and the remedy is a single command.
+const shared = await import(`file://${join(ROOT, 'packages/shared/dist/index.js').replace(/\\/g, '/')}`).catch(() => null);
+if (!shared) {
+  console.error('doctor: no encuentro packages/shared/dist/.');
+  console.error('El parser .env y las validaciones viven en el paquete compartido. Compilalo una vez: pnpm build');
+  process.exit(1);
+}
+const { parseEnv, hostProblem, blankDeclaredValues } = shared;
+
 // ---------------------------------------------------------------------------
 // Findings
 // ---------------------------------------------------------------------------
@@ -45,7 +58,12 @@ function checkRuntime() {
 }
 
 // ---------------------------------------------------------------------------
-// 1. Env loading — reusing the real loader, not a second parser
+// 1. Env loading — the real shared parser, not a second one
+//
+// File RESOLUTION stays here: the three servers each take a single override
+// (HIKCENTRAL/HPP/HIKDEVICE_ENV_FILE) but the pre-boot script must consider
+// all three. Parsing itself is parseEnv() from shared — one implementation,
+// so a format change cannot fix the servers and leave the doctor behind.
 // ---------------------------------------------------------------------------
 
 /** Names only. Never a value. */
@@ -60,23 +78,10 @@ function loadEnv() {
     add('info', 'NO_ENV_FILE', `No .env found at ${relative(ROOT, file) || file}. Config can still come from the real process environment.`, 'Copy .env.example to .env if you meant to configure by file.');
     return { env, file: null, loaded: [] };
   }
-  const text = readFileSync(file, 'utf8');
-  const loaded = [];
-  for (const raw of text.split(/\r?\n/)) {
-    const line = raw.trim();
-    if (!line || line.startsWith('#')) continue;
-    const m = /^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=/.exec(line);
-    if (m) loaded.push(m[1]);
-  }
-  for (const raw of text.split(/\r?\n/)) {
-    const line = raw.trim();
-    if (!line || line.startsWith('#')) continue;
-    const m = /^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/.exec(line);
-    if (!m) continue;
-    let v = m[2].trim();
-    const q = /^"(.*)"$/.exec(v) ?? /^'(.*)'$/.exec(v);
-    v = q ? q[1] : v.replace(/\s+#.*$/, '').trim();
-    if (!process.env[m[1]]) env[m[1]] = v;
+  const parsed = parseEnv(readFileSync(file, 'utf8'));
+  const loaded = Object.keys(parsed);
+  for (const [k, v] of Object.entries(parsed)) {
+    if (!process.env[k]) env[k] = v; // a real process value always wins
   }
   return { env, file, loaded };
 }
@@ -92,17 +97,9 @@ function loadEnv() {
 function reportHost(env, prefix, label) {
   const raw = env[`${prefix}_HOST`];
   if (!raw) return;
-  const host = String(raw).trim().replace(/^https?:\/\//i, '').split('/')[0].replace(/\/+$/, '');
-  const notes = [];
-  if (!host) notes.push('it is empty once the scheme and path are removed');
-  else if (/\s/.test(host)) notes.push('it contains whitespace, which is almost never what you meant');
-  else if (!/^(localhost|\d{1,3}(\.\d{1,3}){3}|\[[0-9a-f:]+\]|[a-z0-9.-]+)$/i.test(host)) {
-    notes.push('it does not look like a hostname or IPv4 address');
-  } else if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host) && host.split('.').some((o) => Number(o) > 255)) {
-    notes.push('it looks like an IPv4 address but has an octet above 255');
-  }
-  if (notes.length) {
-    bad(`HOST_${prefix}`, `${label} host does not resolve to a usable address: ${notes.join('; ')}.`, 'Set it to the bare host, e.g. 192.168.10.164. A scheme or /ISAPI suffix is tolerated but not needed.');
+  const problem = hostProblem(String(raw));
+  if (problem) {
+    bad(`HOST_${prefix}`, `${label} host does not resolve to a usable address: ${problem}.`, 'Set it to the bare host, e.g. 192.168.10.164. A scheme or /ISAPI suffix is tolerated but not needed.');
   } else {
     ok(`HOST_${prefix}`, `${label} host resolves to a usable address.`);
   }
@@ -120,24 +117,16 @@ function has(env, ...keys) { return keys.every((k) => Boolean(env[k])); }
  */
 function reportEmptyValues(file, loaded) {
   if (!file) return;
-  const text = readFileSync(file, 'utf8');
-  const declared = new Map();
-  for (const raw of text.split(/\r?\n/)) {
-    const m = /^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/.exec(raw.trim());
-    if (!m) continue;
-    let v = m[2].trim();
-    const q = /^"(.*)"$/.exec(v) ?? /^'(.*)'$/.exec(v);
-    v = q ? q[1] : v.replace(/\s+#.*$/, '').trim();
-    declared.set(m[1], v);
-  }
+  const declared = parseEnv(readFileSync(file, 'utf8'));
   // HIKCENTRAL_USERID is optional in readConfig (userId?), so an empty one is
   // not a mistake. Everything matching the second group is a tunable, where
   // empty means "use the default" and saying so is useful, not wrong.
-  const optional = new Set(['HIKCENTRAL_USERID']);
-  const tunable = /(TIMEOUT|READONLY|CA_FILE|AUDIT_FILE|PLAYER_DIR|_DIR|_FILE)$/;
-  const blank = [...declared].filter(([k, v]) => v === '' && !optional.has(k) && !tunable.test(k));
+  // Folded into the single allowlist regex blankDeclaredValues expects, so the
+  // rule lives in one place: change it in shared and the doctor follows.
+  const allowBlank = /^(HIKCENTRAL_USERID)$|(TIMEOUT|READONLY|CA_FILE|AUDIT_FILE|PLAYER_DIR|_DIR|_FILE)$/;
+  const blank = blankDeclaredValues(declared, Object.keys(declared), allowBlank);
   if (blank.length) {
-    warn('ENV_BLANK', `${blank.length} variable(s) are declared but empty in ${relative(ROOT, file)}: ${blank.map(([k]) => k).join(', ')}. An empty value counts as missing, so this reads as "not configured" and then tools fail with a confusing error.`, 'Fill them in, or delete the line to keep the report honest.');
+    warn('ENV_BLANK', `${blank.length} variable(s) are declared but empty in ${relative(ROOT, file)}: ${blank.join(', ')}. An empty value counts as missing, so this reads as "not configured" and then tools fail with a confusing error.`, 'Fill them in, or delete the line to keep the report honest.');
   }
   if (loaded.length) {
     const shadowed = loaded.filter((k) => !process.env[k]);
@@ -308,10 +297,9 @@ function checkBuild() {
       ok(`BUILD_${name}`, `${name} is built and up to date.`);
     }
   }
-  const sharedDist = join(ROOT, 'packages', 'shared', 'dist');
-  if (!existsSync(sharedDist)) {
-    bad('BUILD_SHARED', 'packages/shared is not built. Every server imports it from dist/, so nothing works.', 'Run: pnpm -r --if-present build');
-  }
+  // No BUILD_SHARED check here on purpose: this script itself imports
+  // packages/shared/dist at the top, so "shared is not built" surfaces as the
+  // import error above ("Compilalo una vez: pnpm build") before any check runs.
 }
 
 // ---------------------------------------------------------------------------
