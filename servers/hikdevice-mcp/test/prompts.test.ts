@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest';
+import { PROMPT_NAMES } from '../src/tools.js';
 
 // Same gate as hikcentral-mcp/test/prompts.test.ts: prompts live only in
 // index.ts, so only a real stdio spawn can prove they are reachable.
-const PROMPTS = ['salud-equipo', 'diagnostico-canales', 'inspeccionar-almacenamiento'];
+// Names from the same source `pnpm verify-registration` checks, so this gate and
+// that one cannot drift apart about which prompts should exist.
+const PROMPTS: readonly string[] = PROMPT_NAMES;
 
 async function spawnRpc(entry: string, env: NodeJS.ProcessEnv, calls: { id: number; method: string; params?: unknown }[]) {
   const { spawn } = await import('node:child_process');

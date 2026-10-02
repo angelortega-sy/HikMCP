@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest';
+import { PROMPT_NAMES } from '../src/tools.js';
 
 // Gate: prompts are registered directly on the server object in index.ts, so
 // (like the 2026-09-30 hc_site_health incident with tools) nothing checks them
-// unless a test asks the REAL server over stdio. TOOL_DEFS/TOOL_NAMES never
-// cover prompts, so this file is the only thing that fails if a prompt line
-// is deleted or renamed.
-const PROMPTS = ['diagnostico-sitio', 'ver-camara', 'investigar-grabacion', 'investigar-eventos'];
+// unless a test asks the REAL server over stdio.
+// The names come from PROMPT_NAMES, the same source `pnpm verify-registration`
+// diffs against, so this file and the gate cannot disagree about what should
+// exist. Hardcoding them here was the old arrangement and it drifted.
+const PROMPTS: readonly string[] = PROMPT_NAMES;
 
 async function spawnRpc(entry: string, env: NodeJS.ProcessEnv, calls: { id: number; method: string; params?: unknown }[]) {
   const { spawn } = await import('node:child_process');

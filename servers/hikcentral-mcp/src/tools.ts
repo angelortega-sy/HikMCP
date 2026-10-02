@@ -50,6 +50,14 @@ export const TOOL_DEFS = [
 
 export type ToolName = (typeof TOOL_DEFS)[number]['name'];
 
+// Single source of truth for the guided flows, same reasoning as TOOL_DEFS
+// above: prompts are part of what a client sees, so their names belong next to
+// the tools. They used to live only in a hardcoded array inside
+// prompts.test.ts, so deleting a `server.prompt` line passed every gate and the
+// client simply lost the flow. `pnpm verify-registration` now diffs
+// prompts/list against this list.
+export const PROMPT_NAMES = ['diagnostico-sitio', 'ver-camara', 'investigar-grabacion', 'investigar-eventos'] as const;
+
 export const WRITE_TOOL_NAMES = TOOL_DEFS.filter((t) => t.write).map((t) => t.name);
 
 export function visibleTools(cfg: HcConfig): ToolName[] {

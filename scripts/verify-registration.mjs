@@ -8,6 +8,12 @@
 // lista de nombres, no el server. Resultado: 24 de 25 tools visibles para
 // Claude Desktop y para OpenCode, y la tool "imposible de llamar".
 //
+// Tambien comprueba los PROMPTS (los flujos guiados). Antes no lo hacia y por
+// eso borrar una linea de server.prompt pasaba todos los gates: solo lo
+// cubrian los prompts.test.ts, con arrays hardcodeados que se desincronizan del
+// codigo que deberian estar comprobando. Los nombres se leen de PROMPT_NAMES en
+// el fuente de cada server, nunca de un array en un test.
+//
 // Cuando algo "no aparece en el cliente", esto te dice si es un bug de
 // registro o un cliente que no reinicio.
 //
@@ -31,6 +37,15 @@ const EXPECTED = {
   hikpartnerpro: join(root, 'servers/hikpartnerpro-mcp/src/toolNames.ts'),
 };
 
+// hikpartnerpro keeps both lists in toolNames.ts; the other two keep PROMPT_NAMES
+// next to TOOL_DEFS. Same source in every case, just a different file per
+// server, and prompts are optional in MCP (a server with none is legal).
+const PROMPTS_DECLARED = {
+  hikcentral: join(root, 'servers/hikcentral-mcp/src/tools.ts'),
+  hikdevice: join(root, 'servers/hikdevice-mcp/src/tools.ts'),
+  hikpartnerpro: join(root, 'servers/hikpartnerpro-mcp/src/toolNames.ts'),
+};
+
 // Servers boot unconfigured (lazy config, 2026-10-01): no dummy env is needed,
 // the binary must reach tools/list with plain process env. A local .env, if
 // any, is harmless: it only selects profiles, the catalog is the same.
@@ -47,13 +62,31 @@ async function declared(file) {
   return [...new Set(flat)];
 }
 
+// Los prompts declarados se leen SOLO del array PROMPT_NAMES, no con un regex
+// suelto sobre el archivo: un nombre de prompt citado en un comentario o en el
+// cuerpo de otro prompt pasaria el gate sin estar registrado.
+async function declaredPrompts(file) {
+  const { readFile } = await import('node:fs/promises');
+  const src = await readFile(file, 'utf8');
+  const block = src.match(/export const PROMPT_NAMES\s*=\s*\[([^\]]*)\]/);
+  if (!block) return [];
+  return [...new Set([...block[1].matchAll(/'([^']+)'/g)].map((m) => m[1]))];
+}
+
 function ask(entry, env) {
   return new Promise((resolve) => {
     const c = spawn(process.execPath, [entry], { env, stdio: ['pipe', 'pipe', 'ignore'] });
     let buf = '';
+    const out = { tools: null, prompts: null };
     const done = (v) => {
       try { c.kill(); } catch { /* ya murio */ }
       resolve(v);
+    };
+    const finish = () => {
+      clearTimeout(timer);
+      // Solo es exito si respondio a las DOS. Un server que contesta tools y se
+      // cuelga en prompts esta roto y tiene que verse como roto.
+      done(out.tools && out.prompts ? out : null);
     };
     const timer = setTimeout(() => done(null), 20000);
     c.on('error', () => {
@@ -71,9 +104,14 @@ function ask(entry, env) {
         if (msg.id === 1) {
           c.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n');
           c.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list' }) + '\n');
+          // Se pregunta SIEMPRE, aunque el codigo no declare prompts: un
+          // servidor sin prompts debe responder una lista vacia, no fallar.
+          c.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'prompts/list' }) + '\n');
         } else if (msg.id === 2) {
-          clearTimeout(timer);
-          done(msg.result?.tools?.map((t) => t.name) ?? null);
+          out.tools = msg.result?.tools?.map((t) => t.name) ?? [];
+        } else if (msg.id === 3) {
+          out.prompts = msg.result?.prompts?.map((p) => p.name) ?? [];
+          if (out.tools) finish();
         }
       }
     });
@@ -104,30 +142,38 @@ for (const name of targets) {
   const entry = join(root, 'servers', `${name}-mcp`, 'dist', 'index.js');
   const served = await ask(entry, { ...process.env });
   const want = await declared(EXPECTED[name]);
+  const wantPrompts = await declaredPrompts(PROMPTS_DECLARED[name]);
 
   if (!served) {
-    console.log(`  [ERROR ] ${name}: el server no respondio a tools/list (falta dist/? ver pnpm -r --if-present build)`);
+    console.log(`  [ERROR ] ${name}: el server no respondio a tools/list ni prompts/list (falta dist/? ver pnpm -r --if-present build)`);
     failures++;
     continue;
   }
-  const missing = want.filter((t) => !served.includes(t));
-  const extra = served.filter((t) => !want.includes(t));
-  const ok = !missing.length && !extra.length;
+  const missing = want.filter((t) => !served.tools.includes(t));
+  const extra = served.tools.filter((t) => !want.includes(t));
+  const missingP = wantPrompts.filter((p) => !served.prompts.includes(p));
+  const extraP = served.prompts.filter((p) => !wantPrompts.includes(p));
+  const ok = !missing.length && !extra.length && !missingP.length && !extraP.length;
   if (!ok) failures++;
-  console.log(`  [${ok ? '  ok  ' : 'FALLA '}] ${name.padEnd(14)} ${served.length} tools servidas, ${want.length} declaradas`);
+  console.log(`  [${ok ? '  ok  ' : 'FALLA '}] ${name.padEnd(14)} ${served.tools.length} tools servidas, ${want.length} declaradas | ${served.prompts.length} prompts servidos, ${wantPrompts.length} declarados`);
   if (missing.length) {
     console.log(`             DECLARADA PERO NO REGISTRADA: ${missing.join(', ')}`);
     console.log(`             -> falta la linea en src/index.ts`);
   }
   if (extra.length) console.log(`             REGISTRADA PERO NO DECLARADA: ${extra.join(', ')}`);
+  if (missingP.length) {
+    console.log(`             PROMPT DECLARADO PERO NO REGISTRADO: ${missingP.join(', ')}`);
+    console.log(`             -> falta el server.prompt en src/index.ts`);
+  }
+  if (extraP.length) console.log(`             PROMPT REGISTRADO PERO NO DECLARADO: ${extraP.join(', ')} -> anadelo a PROMPT_NAMES`);
 }
 
 console.log('');
 if (failures) {
-  console.log(`${failures} server(es) con tools declaradas que no llegan al cliente.`);
+  console.log(`${failures} server(es) con tools o prompts declarados que no llegan al cliente.`);
   console.log('Un cliente ya conectado sigue viendo el catalogo viejo: reinicialo.');
 } else {
-  console.log('Todos los servers sirven exactamente las tools que el codigo declara.');
+  console.log('Todos los servers sirven exactamente las tools y los prompts que el codigo declara.');
 }
 console.log('Este reporte no contiene valores de secreto.');
 console.log('');

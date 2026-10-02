@@ -19,3 +19,11 @@ export const TOOL_NAMES = [
   'hpp_isapi_passthrough',
   'hpp_doctor',
 ] as const;
+
+// Single source of truth for the GUIDED FLOWS, same reasoning as TOOL_NAMES
+// above. Prompts used to be only in index.ts, which meant deleting a
+// server.prompt line went unnoticed: nothing compared the server's answers to
+// what the code claimed. `pnpm verify-registration` now asks prompts/list and
+// diffs it against this list, so a prompt that is gone from the client is a
+// gate failure instead of a support ticket.
+export const PROMPT_NAMES = ['resumen-sitios', 'estado-dispositivo'] as const;
