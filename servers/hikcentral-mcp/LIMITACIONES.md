@@ -201,7 +201,14 @@ redacción de secretos funciona.
 ## Resumen de lo que sigue pendiente (por acumulación de esfuerzo)
 
 - 🔲 `hc_device_list` (inventario de equipos, no cámaras) — **es el hueco más visible**: hoy no hay forma de listar grabadores.
-- 🔲 Receptor de eventos (callback REST) de ejemplo, para probar suscripciones de punta a punta.
-- 🔲 Guía de visionado para clientes sin ffmpeg/VLC (usar `protocol: hls`).
+- ✅ Receptor de eventos (callback REST) de ejemplo → **cerrado 2026-10-01**:
+  `scripts/listen-events.mjs` (`pnpm listen-events`) y `hd_event_watch`, que
+  verificó en vivo 43 POSTs reales del grabador.
+- ✅ Guía de visionado para clientes sin ffmpeg/VLC → **cerrada 2026-10-02**, ver
+  `docs/GUIA-VISIONADO.md`. Corto: en el gateway todo se ve en navegador con
+  `protocol:"hls"` y nada instalado (Safari directo; Chrome/Edge/Firefox con el
+  player de `hc_view_camera` o hls.js). En esta máquina **no hay `ffmpeg` ni
+  VLC** (ver línea 23) y aun así el playback grabado funciona, porque el m3u8 lo
+  sirve el media server del gateway, no el cliente.
 - 🔲 `hc_door_control` / `hc_alarm_trigger` contra un equipo con ACS y alarmas reales.
 - 🔲 Verificación en un segundo gateway (perfiles multi-gateway hay que probarlos con 2 equipos).

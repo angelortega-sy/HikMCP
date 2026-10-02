@@ -1,5 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createServer } from 'node:http';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { AddressInfo } from 'node:net';
 import { isapiDelete, isapiGet, isapiPost, isapiPut, isapiStream, HcError, type DeviceConfig } from '@hikmcp/shared';
 import { TOOL_DEFS, runTool, trackIdForChannel, visibleTools } from '../src/tools.js';
@@ -1764,5 +1767,44 @@ describe('hd_doctor', () => {
   it('is a read: no confirmation, no dry_run', async () => {
     expect(TOOL_DEFS.find((t) => t.name === 'hd_doctor')?.write).toBe(false);
     await expect(runTool('hd_doctor', {}, [cfg] as never)).resolves.toBeDefined();
+  });
+
+  // The bridge finding (2026-10-02). The real bug it prevents: someone asks
+  // "why can't I watch this recording in the browser", gets an RTSP URI and no
+  // route. It has to name the install command.
+  it('names the install command when there is no bridge', async () => {
+    const r = await runTool('hd_doctor', {}, [cfg] as never);
+    const codes2 = codes(r);
+    const bridgeCode = codes2.includes('HD_NO_PLAYBACK_BRIDGE') ? 'HD_NO_PLAYBACK_BRIDGE' : 'HD_PLAYBACK_BRIDGE';
+    const finding = find(r, bridgeCode);
+    if (bridgeCode === 'HD_NO_PLAYBACK_BRIDGE') {
+      // info, not warn: a gateway camera is watchable with no install at all,
+      // and a warn on every install trains people to ignore the warnings.
+      expect(finding.severity).toBe('info');
+      expect(finding.fix).toMatch(/pnpm setup-player --install/);
+      // The fix must also say when it does NOT apply, or it becomes noise.
+      expect(finding.fix).toMatch(/hc_video_playback_urls/);
+      expect(finding.fix).toMatch(/protocol:"hls"/);
+    } else {
+      expect(finding.severity).toBe('ok');
+      expect(finding.message).toMatch(/go2rtc/);
+    }
+  });
+
+  it('reports the bridge as present when the cache has it', async () => {
+    // Cover both branches explicitly: the "no bridge" message must not be the
+    // only thing ever asserted, or the ok path could rot unnoticed.
+    const prevCwd = process.cwd();
+    const root = mkdtempSync(join(tmpdir(), 'hikmcp-doctor-'));
+    mkdirSync(join(root, '.cache', 'hikmcp'), { recursive: true });
+    writeFileSync(join(root, '.cache', 'hikmcp', 'go2rtc.exe'), 'x');
+    try {
+      process.chdir(root);
+      const r = await runTool('hd_doctor', {}, [cfg] as never);
+      expect(codes(r)).toContain('HD_PLAYBACK_BRIDGE');
+      expect(codes(r)).not.toContain('HD_NO_PLAYBACK_BRIDGE');
+    } finally {
+      process.chdir(prevCwd);
+    }
   });
 });

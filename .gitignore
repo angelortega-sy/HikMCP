@@ -9,6 +9,8 @@ config.local.json
 doc/
 .knowledge/
 .superpowers/
+# Binarios descargados por pnpm setup-player (go2rtc). Nunca se commitean.
+.cache/
 # Credenciales de dispositivos, un archivo por equipo (blast radius por archivo).
 # Sólo se commitea secrets/README.example.md, nunca un *.env de este directorio.
 secrets/*.env

@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { createServer } from 'node:http';
 import { networkInterfaces } from 'node:os';
-import { auditLog, HcError, Findings, isapiDelete, isapiGet, isapiPost, isapiPut, isapiStream, hostProblem, parseAlarmBody, readonlyFinding, resolveDeviceProfile, searchManuals, summarizeAlarm, tcpProbe, type AlarmBrief, type DeviceConfig, type DeviceProfile, type DeviceProfileLoader } from '@hikmcp/shared';
+import { auditLog, bridgeAssetFor, bridgeExeName, findBridge, HcError, Findings, isapiDelete, isapiGet, isapiPost, isapiPut, isapiStream, hostProblem, parseAlarmBody, readonlyFinding, resolveDeviceProfile, searchManuals, summarizeAlarm, tcpProbe, type AlarmBrief, type DeviceConfig, type DeviceProfile, type DeviceProfileLoader } from '@hikmcp/shared';
 
 // ISAPI (Hikvision's native REST API on the device itself) is a different API
 // from the HikCentral artemis gateway, and it is deliberately a different MCP
@@ -790,6 +790,26 @@ async function deviceDoctor(
     }
   }
 
+  // --- playback route -----------------------------------------------------
+  // hd_video_search returns RTSP and there is no browser route for it without a
+  // bridge (ISAPI has no HLS: zero m3u8 mentions across every official manual).
+  // Reporting this as `info` and not `warn` is deliberate: it is only a gap for a
+  // recorder channel that is NOT in HikCentral, and hc_video_playback_urls with
+  // protocol:'hls' needs nothing installed. A warn here would train people to
+  // ignore the warning on every install.
+  const bridge = findBridge(process.cwd());
+  if (bridge) {
+    f.ok('HD_PLAYBACK_BRIDGE', `RTSP bridge found (${bridge.source === 'cache' ? 'installed by pnpm setup-player' : 'in PATH'}): ${bridge.path}.`);
+  } else {
+    // Naming the exact asset is what makes a manual install possible, and the
+    // auto-install decision is the user's: `pnpm setup-player --install` is the
+    // only thing in the project that downloads anything.
+    const asset = bridgeAssetFor(process.platform, process.arch).file;
+    f.info('HD_NO_PLAYBACK_BRIDGE',
+      `No RTSP bridge on this machine, so hd_video_search playback_uri values open in VLC/ffmpeg only.`,
+      `It only matters for a recorder channel that is not in HikCentral: camaras in the gateway are watchable in a browser with hc_video_playback_urls protocol:"hls" and nothing installed. For a standalone channel run: pnpm setup-player --install (downloads ${bridgeExeName()} to .cache/hikmcp, nothing else). Manual equivalent: asset ${asset} from the go2rtc releases.`);
+  }
+
   // --- safety posture -----------------------------------------------------
   f.add(readonlyFinding('HIKDEVICE', 'ISAPI', /^(1|true|yes)$/i.test(env.HIKDEVICE_READONLY ?? ''),
     WRITE_TOOL_NAMES.length,
@@ -1132,7 +1152,29 @@ async function runInner(name: string, args: Record<string, unknown>, cfg: Device
               ],
             }
           : {}),
-        playback_note: 'playback_uri is RTSP: VLC, ffmpeg, VSPlayer or go2rtc/MediaMTX open it. No browser does. To watch it in a browser, feed the URI as a go2rtc/MediaMTX source and open that WebRTC output (see docs/CONEXION-CLIENTES.md).',
+        playback_note: 'playback_uri is RTSP: VLC, ffmpeg, VSPlayer or go2rtc/MediaMTX open it. No browser does.',
+        // The handoff the user actually needed in 2026-10-02: he asked a chat
+        // for "the 16:00 recording, in HLS / in a browser", and the only thing
+        // in reach was this RTSP URI, so the answer read as "live only". It was
+        // not: the gateway serves the SAME recording as HLS
+        // (POST /api/video/v1/cameras/playbackURLs, protocol:'hls'), verified
+        // live on 2026-10-01 for the same segment — the two paths report the
+        // same ~1.06 GB. hd_* cannot call hc_* by design (separate blast
+        // radius), so the route is spelled out here instead of discovered.
+        browser_playback: {
+          possible_without_installing: true,
+          why: 'ISAPI has no HLS at all (zero m3u8/HLS in every official manual), so this RTSP URI will never play in a browser. The gateway CAN: hc_video_playback_urls with protocol:"hls" returns an m3u8 served by its own media server, with CORS *, which Safari plays directly and Chrome/Edge/Firefox play through the hls.js player.',
+          steps: [
+            'hc_camera_list -> find the camera by name/IP and take its cameraIndexCode (the gateway-side id, NOT the NVR channel id).',
+            'hc_video_playback_urls { cameraIndexCode, beginTime, endTime, protocol: "hls", recordType: "0", transmode: "1" }.',
+            'That m3u8 opens in Safari directly; for Chrome/Edge/Firefox use hc_view_camera (it serves a self-contained player from 127.0.0.1).',
+          ],
+          caveat: 'The gateway and the NVR timestamp the same recording differently (measured: ~17 min apart for the same file), and the gateway clock is its own. Ask the gateway for a slightly wider window than the NVR reported.',
+          only_if_the_camera_is_not_in_the_gateway: {
+            then: 'Nothing on this box converts RTSP to a browser stream. Install a bridge once: pnpm setup-player (go2rtc), then feed the playback_uri as its source and open the WebRTC output.',
+            doctor_hint: 'Any *_doctor reports this as a missing-player finding with the exact command.',
+          },
+        },
         no_event_log_note: 'ISAPI stores no event history (the /ISAPI/Event chapter is push and streaming only), so this video search is how an incident gets reconstructed: ask for the window, not the alarm.',
       };
     }

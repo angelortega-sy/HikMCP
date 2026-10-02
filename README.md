@@ -10,7 +10,7 @@ cliente de red.
 | `servers/hikcentral-mcp` | HikCentral Professional (on-prem) | Artemis OpenAPI, HMAC | 27 `hc_*` (21 read + 6 write) | V3.1.0.0 |
 | `servers/hikpartnerpro-mcp` | Hik-Partner Pro (cloud) | OpenAPI V2.15.500, Bearer | 17 `hpp_*` (13 read + 4 write) | gateway real |
 | `servers/hikdevice-mcp` | ISAPI nativa del grabador | Digest MD5, HTTP puerto 80 | 26 `hd_*` (19 read + 7 write) | V4.90.310 |
-| `packages/shared` | - | - | - | 572 tests en total |
+| `packages/shared` | - | - | - | 583 tests en total |
 
 ## Por qué tres servidores y no uno
 
@@ -102,6 +102,33 @@ Imprime cada evento en JSON y responde 200; entiende XML, JSON y
 propósito: el server MCP no abre puertos de larga vida. La otra vía es
 `hd_event_stream`, que es un *poll* (Arming Mode): funciona sin exponer nada,
 pero solo ve lo que llega mientras preguntas.
+
+## Ver el video en el navegador (lo que más se pregunta)
+
+Casi siempre **no hace falta instalar nada**:
+
+- **Cámara en vivo**: `hc_view_camera` (ya sirve HLS por defecto).
+- **Grabación**: `hc_video_playback_urls` con `protocol: "hls"`. El `m3u8` lo
+  sirve el media server del gateway: Safari lo abre directo, Chrome/Edge/Firefox
+  con el player de `hc_view_camera`.
+
+La trampa: **`hc_view_camera` es EN VIVO**, y `hd_video_search` devuelve un
+`playback_uri` en **RTSP**, que ningún navegador reproduce — porque ISAPI no
+tiene HLS (verificado: cero menciones de `m3u8` en todos los manuales
+oficiales). Si la cámara está en HikCentral, el playback grabado se resuelve
+igual, vía el gateway. Solo un canal que **no** está en HikCentral necesita
+puente:
+
+```sh
+pnpm setup-player                 # diagnóstico: qué falta y el comando exacto
+pnpm setup-player --install       # descarga go2rtc a .cache/ (único comando que descarga)
+pnpm setup-player --run "rtsp://..." 
+```
+
+`pnpm setup-player` **sin argumentos no instala nada**: diagnostica. Y
+`hd_doctor` reporta el hueco si falta. Guía completa con las trampas medidas
+(`cameraIndexCode` es del gateway, el desfase de ~17 min entre gateway y NVR,
+los tiempos sin Z): **`docs/GUIA-VISIONADO.md`**.
 
 ## Buscar en los manuales, sin conexión
 

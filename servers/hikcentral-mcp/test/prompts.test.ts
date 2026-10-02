@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 // unless a test asks the REAL server over stdio. TOOL_DEFS/TOOL_NAMES never
 // cover prompts, so this file is the only thing that fails if a prompt line
 // is deleted or renamed.
-const PROMPTS = ['diagnostico-sitio', 'ver-camara', 'investigar-eventos'];
+const PROMPTS = ['diagnostico-sitio', 'ver-camara', 'investigar-grabacion', 'investigar-eventos'];
 
 async function spawnRpc(entry: string, env: NodeJS.ProcessEnv, calls: { id: number; method: string; params?: unknown }[]) {
   const { spawn } = await import('node:child_process');
@@ -52,7 +52,7 @@ const entry = () => new URL('../dist/index.js', import.meta.url).pathname.replac
 const textOf = (res: any) => res.messages[0].content.text as string;
 
 describe('prompts gate', () => {
-  it('serves exactly the 3 guided flows', async () => {
+  it('serves exactly the 4 guided flows', async () => {
     const { dir, env } = await unconfiguredEnv();
     const { rm } = await import('node:fs/promises');
     try {
@@ -82,6 +82,41 @@ describe('prompts gate', () => {
       const t = textOf(out[2].result);
       expect(t).toContain('hc_site_health');
       expect(t).toMatch(/NO_DISK_TELEMETRY/);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('investigar-grabacion separates LIVE from RECORDED and names the gateway as the HLS route', async () => {
+    // The bug this prompt exists for (2026-10-02): the user asked for "the 16:00
+    // recording in HLS" and only ever got RTSP from the NVR. So the prompt must
+    // say which tool is which, and that the gateway is the only HLS source.
+    const { dir, env } = await unconfiguredEnv();
+    const { rm } = await import('node:fs/promises');
+    try {
+      // channelId arrives as the string '2' on the wire: MCP prompt arguments are
+// JSON strings by protocol, so z.coerce.number() is mandatory here. A plain
+// z.number() would be unsatisfiable by every conforming client.
+const out = await spawnRpc(entry(), env, [{ id: 2, method: 'prompts/get', params: { name: 'investigar-grabacion', arguments: { cameraId: '179', channelId: '2', beginTime: '2026-10-01 16:00:00', endTime: '2026-10-01 16:30:00' } } }]);
+      const t = textOf(out[2].result);
+      expect(t).toContain('179');
+      expect(t).toContain('hc_video_playback_urls'); // recorded
+      expect(t).toContain('hc_view_camera'); // live, and the hls player
+      expect(t).toContain('protocol:"hls"');
+      // The bridge is the documented fallback, never the first answer.
+      expect(t).toContain('pnpm setup-player');
+      expect(t).toMatch(/NO tiene HLS|verificado, cero m3u8/i);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('investigar-grabacion rejects a missing window (schema is wired)', async () => {
+    const { dir, env } = await unconfiguredEnv();
+    const { rm } = await import('node:fs/promises');
+    try {
+      const out = await spawnRpc(entry(), env, [{ id: 2, method: 'prompts/get', params: { name: 'investigar-grabacion', arguments: { cameraId: '179' } } }]);
+      expect(out[2].error ?? out[2].result?.isError).toBeTruthy();
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

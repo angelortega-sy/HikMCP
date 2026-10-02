@@ -26,11 +26,13 @@ pnpm lint                       # solo check-no-secrets (bloquea .env/.pem/.key)
 pnpm check-versions             # VERSION == 5 manifests
 pnpm verify-registration        # spawn real + tools/list vs TOOL_DEFS (sin creds)
 pnpm typecheck
-pnpm test                       # 572 tests (shared 226 + hpp 64 + hc 127 + hd 155)
+pnpm test                       # 583 tests (shared 233 + hpp 64 + hc 129 + hd 157)
 pnpm selfcheck                  # 17 checks, sin secretos, exit 1 si hay errores
 pnpm add-device                 # ISAPI -> secrets/<alias>.env (600), nunca vía chat
 pnpm add-device --central | --hpp | --web | --list
 pnpm listen-events              # receptor push ISAPI en 0.0.0.0:8899 (nunca 127.0.0.1)
+pnpm setup-player               # diagnostico de visionado: que falta y el comando (no instala)
+pnpm setup-player --install     # unico comando que descarga: go2rtc a .cache/hikmcp/ (git-ignored)
 ```
 
 Foco por paquete: `pnpm --filter @hikmcp/shared exec vitest run test/<file>.test.ts` · build de un server: `pnpm --filter @hikmcp/hikcentral-mcp build` (emite `dist/index.js`, el bin).
@@ -79,6 +81,8 @@ Fuente completa: `servers/hikcentral-mcp/LIMITACIONES.md`, `docs/LIMITACIONES-HI
 - `hc_site_health` (gateway) + `hd_site_health` (ISAPI) son complementarias: gateway no ve disco, ISAPI no sabe IPs. Handoff gateway → IPs → hikdevice.
 - **`hd_video_search` (`POST /ISAPI/ContentMgmt/search`), medido en V4.90.310**: el track de un canal es `canal x 100 + 1` (canal 8 = **801**; el id crudo da `400 statusCode 6: Invalid track id`). El firmware **ignora el offset y el `TimeType`**: compara los dígitos contra UTC (naive+`local` = naive+`UTC` = con `Z`; el mismo instante con `-06:00` da 0 matches) → todo timestamp se normaliza a UTC en la tool, leyendo antes `/System/time` para el offset (`localTime` lo tiene; `timeZone` es POSIX y `windowsZone` es prosa, no sirven). `matchList` es un CONTENEDOR: los items están en `matchList.searchMatchItem`. `responseStatus` es el **string** `'true'`. `record/tracks` miente (`Enable=false`, `Size=1`) aunque haya video. `playbackURI` es RTSP (formato compacto `20170314T103201Z`), ningún navegador lo reproduce. **ISAPI no tiene historial de eventos**: el cap. 12 es solo push y streaming, por eso se investiga por ventana de video y no por la alarma.
 - `*_doctor` es una tool de **solo lectura y sin credenciales** a propósito: un doctor que necesita credenciales funcionantes no puede reportar que ese es el problema. Cada check devuelve un `DoctorFinding` con `fix`, nunca lanza, y `probe:true` es lo único que toca la red. Regla heredada de `doctor.mjs`: **un finding nombra variables, ficheros, hosts y conteos; jamás un valor**, para que la salida sea pegable en un ticket.
+- **Playback grabado en navegador, medido 2026-10-02**: ISAPI **no tiene HLS** (cero menciones de m3u8/HLS en todos los manuales oficiales), así que el `playback_uri` de `hd_video_search` solo lo abren VLC/ffmpeg/VSPlayer. La vía sin instalar nada es **`hc_video_playback_urls` con `protocol:'hls'`** (m3u8 del media server del gateway, CORS `*`): Safari directo, Chrome/Edge/Firefox con el player de `hc_view_camera`. Ojo: `cameraIndexCode` es del GATEWAY (no el canal del grabador), los tiempos van SIN Z ni ms, el default `protocol` es `rtsp` (que no reproduce ningún navegador) y gateway y NVR marcan el mismo archivo con ~17 min de desfase. Solo un canal que NO está en HikCentral necesita puente (`pnpm setup-player`). Guía: `docs/GUIA-VISIONADO.md`.
+- `pnpm setup-player` **sin argumentos es diagnóstico**, no instalador (solo `--install` descarga). `findBridge()` en `packages/shared/src/bridge.ts` es el ÚNICO sitio que responde "¿hay go2rtc?", lo comparten el script y `hd_doctor` para que no puedan discrepar: el doctor reporta `HD_NO_PLAYBACK_BRIDGE` como **info** (no warn) porque un aviso en cada instalación enseña a ignorar los avisos, y solo importa si la cámara no está en el gateway.
 - Knowledge es búsqueda **léxica**, no semántica: dale el código/endpoint exacto. Descubrimiento: `cwd` → `import.meta.url`, exige `manifest.json`, override `HIKMCP_KNOWLEDGE_DIR`.
 
 ## Fuentes de verdad
