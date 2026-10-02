@@ -159,6 +159,29 @@ describe('hpp_knowledge_search', () => {
   });
 });
 
+describe('hpp_api_call', () => {
+  it('reads a documented route with the body as given', async () => {
+    const d = deps(byPath({ '/v1/site/sitemanagers': [{ name: 'ana' }] }));
+    const out = await runTool('hpp_api_call', { path: '/api/hpcgw/v1/site/sitemanagers', body: { siteId: 's1' } }, d) as { endpoint: { read: boolean }; data: unknown };
+    expect(out.endpoint.read).toBe(true);
+    expect(out.data).toEqual([{ name: 'ana' }]);
+    expect(bodyOf(d.fetchFn, '/v1/site/sitemanagers')).toEqual({ siteId: 's1' });
+  });
+  it('fills a templated route and keeps writes in dry_run', async () => {
+    const d = deps(byPath({}));
+    await expect(runTool('hpp_api_call', { path: '/v1/site/abc/delete' }, d)).rejects.toThrow(/confirmed:true/);
+    const dry = await runTool('hpp_api_call', { path: '/v1/site/abc/delete', confirmed: true }, d) as { dry_run: boolean; endpoint: { path: string } };
+    expect(dry).toMatchObject({ dry_run: true, endpoint: { path: '/v1/site/{id}/delete' } });
+    expect(d.fetchFn).not.toHaveBeenCalled();
+  });
+  it('refuses undocumented routes and leaves the MQ queue to hpp_events_poll', async () => {
+    const d = deps(byPath({}));
+    await expect(runTool('hpp_api_call', { path: '/v1/site/searchh' }, d)).rejects.toThrow(/not a documented HPP cloud route/);
+    await expect(runTool('hpp_api_call', { path: '/v1/mq/messages', confirmed: true, dry_run: false }, d)).rejects.toThrow(/hpp_events_poll/);
+    expect(d.fetchFn).not.toHaveBeenCalled();
+  });
+});
+
 describe('hpp_device_add', () => {
   const add = { siteId: '8a748950a0c82d9a01a0ee2138b63739', deviceSerial: 'GR7399999', validateCode: 'ABCD1234' };
 
@@ -174,7 +197,8 @@ describe('hpp_device_add', () => {
     expect(out.dry_run).toBe(true);
     expect(out.path).toBe('/v2/device/add');
     expect(out.method).toBe('POST');
-    expect(out.body).toEqual({ siteId: add.siteId, deviceList: [{ deviceSerial: 'GR7399999', validateCode: 'ABCD1234' }] });
+    expect(out.body).toEqual({ siteId: add.siteId, deviceList: [{ deviceSerial: 'GR7399999', validateCode: '***' }] });
+    expect(JSON.stringify(out)).not.toContain('ABCD1234');
     expect(d.fetchFn).not.toHaveBeenCalled();
   });
 

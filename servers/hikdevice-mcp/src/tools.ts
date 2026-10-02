@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { createServer } from 'node:http';
 import { networkInterfaces } from 'node:os';
-import { auditLog, bridgeAssetFor, bridgeExeName, findBridge, HcError, Findings, isapiDelete, isapiGet, isapiPost, isapiPut, isapiStream, hostProblem, parseAlarmBody, readonlyFinding, resolveDeviceProfile, searchManuals, summarizeAlarm, tcpProbe, type AlarmBrief, type DeviceConfig, type DeviceProfile, type DeviceProfileLoader } from '@hikmcp/shared';
+import { auditLog, bridgeAssetFor, bridgeExeName, capPayload, checkIsapiRoute, findBridge, HcError, Findings, isapiDelete, isapiGet, isapiPost, isapiPut, isapiRequest, isapiStream, hostProblem, parseAlarmBody, readonlyFinding, resolveDeviceProfile, searchManuals, summarizeAlarm, tcpProbe, type AlarmBrief, type DeviceConfig, type DeviceProfile, type DeviceProfileLoader } from '@hikmcp/shared';
 
 // ISAPI (Hikvision's native REST API on the device itself) is a different API
 // from the HikCentral artemis gateway, and it is deliberately a different MCP
@@ -32,7 +32,7 @@ export const TOOL_DEFS = [
   { name: 'hd_channel_search', write: false, description: 'hd_channel_search (Hikvision device / ISAPI) — busca camaras en la red local para conectarlas. Tarda 6-7 s; sube HIKDEVICE_TIMEOUT_MS si caduca.' },
   { name: 'hd_network_interfaces', write: false, description: 'hd_network_interfaces (Hikvision device / ISAPI) — interfaces de red del grabador con su IP, la que handoff te da para conectar por ISAPI.' },
   { name: 'hd_net_check', write: false, description: 'hd_net_check (Hikvision device / ISAPI) — separa "la camara esta caida" de "no llego a la camara": host_down es cable/PoE, host_up con puerto cerrado es que la camara no sirve ISAPI. Un ECONNREFUSED NO es host caido.' },
-  { name: 'hd_knowledge_search', write: false, description: 'hd_knowledge_search (Hikvision device / ISAPI) — busca en los manuales ISAPI de forma offline, sin tocar el equipo. Busqueda LEXICA: dale el endpoint o el codigo exacto, no una frase.' },
+  { name: 'hd_knowledge_search', write: false, description: 'hd_knowledge_search (Hikvision device / ISAPI) — busca en los manuales ISAPI de forma offline (BM25), sin tocar el equipo. Acepta preguntas en espanol o ingles y codigos exactos. endpoints[] trae las rutas /ISAPI/... citadas en el manual (con los metodos vistos) para hd_isapi_call.' },
   { name: 'hd_doctor', write: false, description: 'hd_doctor (Hikvision device / ISAPI) — por que este server no contesta. Solo lectura y NO necesita credenciales: cada hallazgo trae su fix. probe:true ademas prueba el puerto 80 y autentica una vez.' },
   { name: 'hd_storage_mounts', write: false, description: 'hd_storage_mounts (Hikvision device / ISAPI) — puntos de montaje y particiones del disco. Util para saber si el disco esta montado antes de culpar al SMART.' },
   { name: 'hd_record_tracks', write: false, description: 'hd_record_tracks (Hikvision device / ISAPI) — pistas de grabacion. OJO: en este firmware reporta Enable="false" y Size=1 aunque SI haya video grabado, asi que no sirve para probar que no se grabo.' },
@@ -42,6 +42,7 @@ export const TOOL_DEFS = [
   { name: 'hd_event_http_hosts', write: false, description: 'hd_event_http_hosts (Hikvision device / ISAPI) — a que direccion manda el grabador sus alarmas push (Listening Mode). El destino esta en el equipo, por eso 127.0.0.1 no vale.' },
   { name: 'hd_event_watch', write: false, description: 'hd_event_watch (Hikvision device / ISAPI) — escucha las alarmas push durante unos segundos sin script ni terminal. Acepta el puerto configurado en el equipo y devuelve lo que llega. No reescribe la configuracion.' },
   { name: 'hd_event_http_test', write: false, description: 'hd_event_http_test (Hikvision device / ISAPI) — pide al grabador que pruebe si alcanza tu direccion. Da 403 con operator Y con admin en este firmware: la prueba real es una alarma de verdad con hd_event_watch.' },
+  { name: 'hd_isapi_call', write: false, hybrid: true, description: 'hd_isapi_call (Hikvision device / ISAPI) — llama CUALQUIER ruta ISAPI del grabador o camara que no tenga tool propia (ANPR, control de acceso, imagen, streaming, eventos...). Busca la ruta en hd_knowledge_search. uri empieza por ISAPI/. GET (y unos pocos POST de busqueda) corren directo; PUT/POST/DELETE exigen confirmed:true, corren en dry_run por defecto y HIKDEVICE_READONLY=1 los rechaza. Bloqueado siempre: formateo de disco, factory reset, firmware, reboot (usa hd_reboot), usuarios y export de configuracion. OJO: ISAPI responde XML aunque pidas JSON.' },
   { name: 'hd_site_health', write: false, description: 'hd_site_health (Hikvision device / ISAPI) — salud del grabador por ISAPI: disco real, SMART, causa de cada camara caida. Complementa a hc_site_health: el gateway no ve el disco y ISAPI no sabe la IP.' },
   { name: 'hd_event_subscribe', write: true, description: 'hd_event_subscribe (Hikvision device / ISAPI) — WRITE: subscribe el listening server de HikCentral para recibir alarmas. Exige confirmed:true y viene en dry_run por defecto. Da 403 con admin en este firmware.' },
   { name: 'hd_event_http_set', write: true, description: 'hd_event_http_set (Hikvision device / ISAPI) — WRITE: apunta el push de alarmas a tu direccion IP. Exige confirmed:true y dry_run por defecto. Manda tu IP de LAN, nunca localhost.' },
@@ -85,10 +86,21 @@ export const doctorBody = z.object({
 
 export const rebootBody = z.object({
   confirmed: z.boolean(),
-  dry_run: z.boolean().default(false),
+  dry_run: z.boolean().default(true),
 });
 
 export const hddBody = z.object({ hddId: z.coerce.number().int().min(0) });
+
+// hd_isapi_call: the escape hatch for ISAPI routes without a curated tool.
+// checkIsapiRoute (shared) decides read vs write and holds the hard denylist;
+// the caller's choice of method is the only input to that decision.
+export const isapiCallBody = z.object({
+  method: z.enum(['GET', 'PUT', 'POST', 'DELETE']).default('GET'),
+  uri: z.string().min(7).max(500),
+  body: z.string().max(65_536).optional(),
+  confirmed: z.boolean().default(false),
+  dry_run: z.boolean().default(true),
+});
 
 // Chapter 12 Arming Mode. The stream is long-lived, so the caller always sets a
 // budget: the tool aborts and returns whatever arrived inside that window.
@@ -206,18 +218,23 @@ export const channelSearchBody = z.object({});
 // and returns their playbackURIs, so an agent can reconstruct an incident
 // even when the event itself was never stored.
 //
-// TIME HANDLING — measured, not assumed (V4.90.310, 2026-10-01).
+// TIME HANDLING — measured, not assumed (V4.90.310).
 // The manual says the TimeType query picks UTC or local. On this firmware it
 // does not: naive "13:40" and zoned "13:40Z" return the SAME segments, and a
-// window carrying an offset ("07:40-06:00", the same instant as 13:40Z)
-// returns ZERO. Conclusion, from four probes against a known segment:
-//   - the recorder compares the clock digits in the string against UTC,
-//   - it ignores the TimeType parameter,
-//   - it ignores the offset in the timestamp.
-// So the offset is not merely mishandled, it is a silent 6-hour miss that
-// looks exactly like "this channel was not recording". We therefore do NOT
-// hand the caller's string to the device: we normalize everything to UTC
-// here, and we learn the recorder's offset from the device itself.
+// window carrying an offset returns ZERO (2026-10-01). The firmware ignores
+// TimeType and the zone and compares the bare clock digits.
+// Against WHAT was settled on 2026-10-02 with the gateway as the reference:
+// the recorder's LOCAL wall clock. The gateway listed a segment as
+// 09:34:32-06:00..10:53:57-06:00 and the NVR labels the same segment
+// 09:34:32Z..10:53:57Z; 10:00Z..10:30Z finds it, 16:00Z (its real UTC) does
+// not, and the newest closed segment ended at 12:12Z with the clock at
+// 12:48-06:00. So the "Z" in both the request and the reply is a lie: the
+// digits are local time. The first reading (digits = UTC) converted local
+// windows to real UTC and missed by the offset, which looks exactly like
+// "this channel was not recording".
+// Therefore: naive input is sent as written; zoned input (or timeZone:"UTC")
+// is converted to the recorder's local digits using the offset the device
+// reports, and every segment is annotated with its real local and UTC time.
 const ISO_LOCAL = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$/;
 const ISO_ZONED = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?(Z|[+-]\d{2}:?\d{2})$/;
 // Both notations are accepted; which one it is decides how it is read.
@@ -225,9 +242,21 @@ const ISO_ZONED = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?(Z|[+-]\d{2}:?\d{2})$/
 // the form a human actually types when they say "a las 14:48".
 const ISO_ANY = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?(Z|[+-]\d{2}:?\d{2})?$/;
 
-/** Canonical UTC form the device actually understands: seconds and a Z. */
+/** The form the device parses: seconds and a Z (which it ignores). */
 function toUtcStamp(ms: number): string {
   return `${new Date(ms).toISOString().slice(0, 19)}Z`;
+}
+
+function fmtOffset(min: number): string {
+  const a = Math.abs(min);
+  return `${min < 0 ? '-' : '+'}${String(Math.floor(a / 60)).padStart(2, '0')}:${String(a % 60).padStart(2, '0')}`;
+}
+
+/** A device label ("09:34:32Z", really local) as local-with-offset and true UTC. */
+function annotateLabel(label: unknown, offset: number | null): { local: string | null; utc: string | null } {
+  if (typeof label !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/.test(label) || offset === null) return { local: null, utc: null };
+  const digits = label.slice(0, 19);
+  return { local: `${digits}${fmtOffset(offset)}`, utc: toUtcStamp(Date.parse(`${digits}Z`) - offset * 60_000) };
 }
 
 /** What /System/time reports, in the only field we can trust arithmetic on.
@@ -239,11 +268,13 @@ interface RecorderClock { localTime: string; timeZone?: string; offsetMinutes: n
 async function readRecorderClock(cfg: DeviceConfig): Promise<RecorderClock> {
   try {
     const t = await isapiGet(cfg, '/System/time') as { localTime?: string; timeZone?: string };
-    const ms = t?.localTime ? Date.parse(t.localTime) : NaN;
-    if (!Number.isFinite(ms)) return { localTime: t?.localTime ?? '', timeZone: t?.timeZone, offsetMinutes: null };
-    // JS getTimezoneOffset is UTC-minus-local, the opposite sign of the ISO
-    // offset, so it is negated here once and never again.
-    return { localTime: t.localTime!, timeZone: t.timeZone, offsetMinutes: -new Date(ms).getTimezoneOffset() };
+    // The offset is read from the string itself. new Date(ms).getTimezoneOffset()
+    // would be the offset of the machine running this server, which only
+    // matches the recorder when both happen to sit in the same zone.
+    const m = typeof t?.localTime === 'string' ? /(Z|([+-])(\d{2}):?(\d{2}))$/.exec(t.localTime) : null;
+    if (!m || !Number.isFinite(Date.parse(t!.localTime!))) return { localTime: t?.localTime ?? '', timeZone: t?.timeZone, offsetMinutes: null };
+    const offsetMinutes = m[1] === 'Z' ? 0 : (m[2] === '-' ? -1 : 1) * (Number(m[3]) * 60 + Number(m[4]));
+    return { localTime: t!.localTime!, timeZone: t!.timeZone, offsetMinutes };
   } catch {
     // Operator accounts can be refused /System/time. Not fatal: we say so and
     // fall back to reading naive input as UTC, flagged in the reply.
@@ -260,7 +291,7 @@ export const videoSearchBody = z
     // whose track is whatever the device says it is.
     channelId: z.coerce.number().int().min(1).max(512).optional(),
     trackId: z.coerce.number().int().min(1).max(65535).optional(),
-    startTime: z.string().regex(ISO_ANY, 'startTime must be ISO 8601, e.g. 2026-10-01T14:40:00 (recorder local) or 2026-10-01T14:40:00Z (UTC)'),
+    startTime: z.string().regex(ISO_ANY, 'startTime must be ISO 8601, e.g. 2026-10-01T14:40:00 (recorder local) or 2026-10-01T20:40:00Z / 2026-10-01T14:40:00-06:00 (an instant)'),
     endTime: z.string().regex(ISO_ANY, 'endTime must be ISO 8601, same format as startTime'),
     // The manual's example uses 40. 20 keeps the reply small enough for an
     // agent to read; paginate with offset + total_matches when there are more.
@@ -874,7 +905,7 @@ export async function runTool(name: string, args: Record<string, unknown>, sourc
     // recorder is even reachable), so it never resolves a device profile.
     if (name === 'hd_knowledge_search') {
       const p = knowledgeBody.parse(args);
-      const data = searchManuals(p.query, { docPrefix: 'ISAPI', topK: p.topK });
+      const data = searchManuals(p.query, { docPrefix: 'ISAPI', topK: p.topK, isapiRoutes: true });
       auditLog({ tool: name, ok: true, ms: Date.now() - start, args });
       return data;
     }
@@ -905,6 +936,24 @@ export async function runTool(name: string, args: Record<string, unknown>, sourc
 // DeviceConfig; runTool resolves a named DeviceProfile for real calls.
 async function runInner(name: string, args: Record<string, unknown>, cfg: DeviceConfig & { name?: string }): Promise<unknown> {
   switch (name) {
+    case 'hd_isapi_call': {
+      const p = isapiCallBody.parse(args);
+      const route = checkIsapiRoute(p.method, p.uri);
+      if (p.method === 'GET' && p.body !== undefined) throw new Error('GET takes no body; use PUT/POST for writes.');
+      if (!route.read) {
+        if (cfg.readOnly) throw new Error(`Refused: server runs with HIKDEVICE_READONLY=1 and ${p.method} ${route.path} writes to the device.`);
+        if (!p.confirmed) throw new Error(`Refused: ${p.method} ${route.path} writes to the device. Retry with confirmed:true after explicit user approval; it runs as dry_run until you also pass dry_run:false.`);
+        if (p.dry_run) return { dry_run: true, method: p.method, path: `/ISAPI${route.path}`, body: p.body ?? null, note: 'Nothing was sent.' };
+      }
+      // A JSON body has to travel as an object: isapiRequest sends a string
+      // that does not start with "<" through JSON.stringify a second time.
+      let body: unknown = p.body;
+      if (typeof p.body === 'string' && !p.body.trimStart().startsWith('<')) {
+        try { body = JSON.parse(p.body); } catch { throw new Error('body is neither XML (starts with "<") nor valid JSON.'); }
+      }
+      const data = await isapiRequest(cfg, p.method, route.path, body);
+      return { method: p.method, path: `/ISAPI${route.path}`, read: route.read, data: capPayload(data) };
+    }
     // Model, serial, firmware, MAC, boot time. The only endpoint whose
     // existence was verified live before credentials were available (it answers
     // the 401 Digest challenge).
@@ -1084,34 +1133,32 @@ async function runInner(name: string, args: Record<string, unknown>, cfg: Device
     case 'hd_video_search': {
       const p = videoSearchBody.parse(args);
       const trackId = p.trackId ?? trackIdForChannel(p.channelId!);
-      // Everything leaves here as UTC seconds, because this firmware reads the
-      // clock digits and ignores both TimeType and the offset (measured: a
-      // window with -06:00 returns 0 where the same instant in Z returns 3).
-      // So the offset is applied HERE, where we know the truth, and the reply
-      // reports the arithmetic in case the operator meant their own wall clock
-      // rather than the recorder's.
-      let clock: RecorderClock | null = null;
+      // The device compares the bare digits against its LOCAL wall clock (see
+      // TIME HANDLING above), so everything leaves here as recorder-local
+      // digits. The clock is read every time: zoned input needs the offset to
+      // convert, and naive input needs it to annotate the segments.
+      const clock = await readRecorderClock(cfg);
+      const offset = clock.offsetMinutes;
       const naive = !ISO_ZONED.test(p.startTime);
       const asLocal = p.timeZone === 'local' || (p.timeZone === 'auto' && naive);
-      if (asLocal) clock = await readRecorderClock(cfg);
-      const offset = clock?.offsetMinutes ?? 0;
-      const read = (s: string) => {
-        if (ISO_ZONED.test(s)) return Date.parse(s);
-        // Naive: read as the wall clock, then shift by the recorder's offset.
-        // With no clock available the offset is 0 and the note below says so.
-        return Date.parse(`${s.length === 16 ? `${s}:00` : s}Z`) - offset * 60_000;
+      const toDevice = (s: string): string => {
+        const bare = s.length === 16 ? `${s}:00` : s.slice(0, 19);
+        if (asLocal && naive) return `${bare}Z`;
+        // An instant: naive read as UTC (timeZone:"UTC"), or a written zone.
+        const instant = naive ? Date.parse(`${bare}Z`) : Date.parse(s);
+        // Unknown offset: the digits as written are the only honest guess.
+        return offset === null ? `${bare}Z` : toUtcStamp(instant + offset * 60_000);
       };
-      const startUtc = toUtcStamp(read(p.startTime));
-      const endUtc = toUtcStamp(read(p.endTime));
-      if (endUtc <= startUtc) {
-        throw new HcError('BAD_ARG', `The window is empty once converted to UTC (${startUtc} -> ${endUtc}).`);
+      const startDev = toDevice(p.startTime);
+      const endDev = toDevice(p.endTime);
+      if (endDev <= startDev) {
+        throw new HcError('BAD_ARG', `The window is empty once converted to recorder time (${startDev} -> ${endDev}).`);
       }
       const raw = await isapiPost(
         cfg,
-        // TimeType=UTC is sent because it is the truthful value after the
-        // conversion, not because this firmware reads it.
-        '/ContentMgmt/search?TimeType=UTC',
-        videoSearchXml(trackId, startUtc, endUtc, p.maxResults, p.offset),
+        // TimeType=local is the truthful value; this firmware does not read it.
+        '/ContentMgmt/search?TimeType=local',
+        videoSearchXml(trackId, startDev, endDev, p.maxResults, p.offset),
       );
       const root = asRecord(raw);
       if (!root) throw new HcError('PARSE', 'The recorder answered /ContentMgmt/search with something that is not a CMSearchResult (an empty container).');
@@ -1129,10 +1176,17 @@ async function runInner(name: string, args: Record<string, unknown>, cfg: Device
       const segments = items.map((it) => {
         const span = asRecord(it.timeSpan);
         const media = asRecord(it.mediaSegmentDescriptor);
+        const s = annotateLabel(span?.startTime, offset);
+        const e = annotateLabel(span?.endTime, offset);
         return {
           track_id: it.trackID ?? trackId,
+          // As the device labels them: local digits with a misleading Z.
           start_time: span?.startTime ?? null,
           end_time: span?.endTime ?? null,
+          start_local: s.local,
+          end_local: e.local,
+          start_utc: s.utc,
+          end_utc: e.utc,
           content_type: media?.contentType ?? null,
           codec: media?.codecType ?? null,
           playback_uri: typeof media?.playbackURI === 'string' ? media.playbackURI : null,
@@ -1145,13 +1199,17 @@ async function runInner(name: string, args: Record<string, unknown>, cfg: Device
         track_id: trackId,
         ...(p.trackId === undefined ? { track_id_source: `channel ${p.channelId} x 100 + 1` } : { track_id_source: 'given as trackId' }),
         requested_window: { start: p.startTime, end: p.endTime },
-        searched_window_utc: { start: startUtc, end: endUtc },
+        // What the device was asked, in its own notation (local digits + Z).
+        searched_window_device: { start: startDev, end: endDev },
+        searched_window_utc: offset === null ? null : {
+          start: toUtcStamp(Date.parse(startDev) - offset * 60_000),
+          end: toUtcStamp(Date.parse(endDev) - offset * 60_000),
+        },
         // Echo the interpretation with the arithmetic behind it. A 6-hour miss
         // is otherwise invisible: it just looks like "nothing was recorded".
-        time_interpreted_as: asLocal
-          ? `recorder local time${clock?.offsetMinutes === null || clock?.offsetMinutes === undefined ? ' (recorder offset unknown, read as UTC)' : ` (recorder clock is UTC${clock.offsetMinutes < 0 ? '-' : '+'}${String(Math.floor(Math.abs(clock.offsetMinutes) / 60)).padStart(2, '0')}:${String(Math.abs(clock.offsetMinutes) % 60).padStart(2, '0')})`}`
-          : 'UTC as written',
-        ...(clock?.localTime ? { recorder_clock_at_query: clock.localTime } : {}),
+        time_interpreted_as: `${asLocal && naive ? 'recorder local time as written' : 'an instant, converted to recorder local time'}${offset === null ? ' (recorder offset unknown: digits sent as written)' : ` (recorder clock is UTC${fmtOffset(offset)})`}`,
+        time_note: 'This firmware labels segments with local wall-clock digits followed by Z; start_time/end_time are those labels as-is, start_local/start_utc are the real times.',
+        ...(clock.localTime ? { recorder_clock_at_query: clock.localTime } : {}),
         total_matches: total,
         returned: segments.length,
         has_more: p.offset + segments.length < total,
@@ -1163,11 +1221,11 @@ async function runInner(name: string, args: Record<string, unknown>, cfg: Device
           ? {
               finding: 'No recorded segment covers that window.',
               next_steps: [
-                'Compare searched_window_utc against recorder_clock_at_query: a window in the future is a timezone guess, not missing video.',
+                'Compare searched_window_device against recorder_clock_at_query: both are recorder local time, and a window in the future is a timezone guess, not missing video.',
                 'hd_record_tracks: lists the valid track ids. NOTE it reports Enable="false", Size=1 and Duration=P0DT0H on this firmware even while video IS being recorded, so it does not prove absence.',
                 'hd_storage_mounts: confirm there is a mounted disk.',
                 'The window may simply be older than the retention period.',
-                'If the times came from a chat message, retry with timeZone:"UTC" (or the explicit offset) — the guess is reported in time_interpreted_as.',
+                'If the times came from another system (gateway, UTC logs), pass them with their zone or timeZone:"UTC" so they are converted to recorder time — the reading is reported in time_interpreted_as.',
               ],
             }
           : {}),
@@ -1760,8 +1818,8 @@ async function runInner(name: string, args: Record<string, unknown>, cfg: Device
           id: p.id,
           address,
           srcInputPort,
-          body: xml,
-          note: 'Nothing was sent. The XML shown is the exact document that would go to the recorder.',
+          body: p.password === undefined ? xml : channelXml({ ...p, srcInputPort, password: '***' }),
+          note: 'Nothing was sent. The XML shown is the exact document that would go to the recorder, with the camera password masked.',
         };
       }
       try {

@@ -4,7 +4,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
 import { loadEnvFile, readProfiles, redact, VERSION, type HcProfile } from '@hikmcp/shared';
-import { TOOL_DEFS, doctorBody, formatSnapshot, knowledgeBody, runTool, siteHealthBody, visibleTools } from './tools.js';
+import { TOOL_DEFS, apiCallBody, doctorBody, downloadStatusBody, formatSnapshot, knowledgeBody, runTool, siteHealthBody, visibleTools } from './tools.js';
 
 // MCP clients spawn us with their own environment, which usually lacks operator
 // secrets. Fall back to a .env file; real process env always wins.
@@ -53,7 +53,9 @@ const gw = { gateway: z.string().optional() };
 // destructive warning). Derived from TOOL_DEFS so they can never drift.
 const annFor = (name: string) => {
   const def = TOOL_DEFS.find((t) => t.name === name);
-  const isWrite = def?.write ?? false;
+  // A hybrid tool reads or writes depending on the route, so it must not
+  // advertise readOnlyHint: clients use that hint to skip the approval prompt.
+  const isWrite = (def?.write ?? false) || (def as { hybrid?: boolean } | undefined)?.hybrid === true;
   const isLocal = name.endsWith('_knowledge_search');
   return {
     title: name,
@@ -102,23 +104,24 @@ if (visible.has('hc_snapshot')) {
     formatSnapshot(await runTool('hc_snapshot', args, resolveProfiles())));
 }
 if (visible.has('hc_door_list')) wrap('hc_door_list', { pageNo: z.number().int().min(1).default(1), pageSize: z.number().int().min(1).max(500).default(100), ...gw });
-if (visible.has('hc_ptz_control')) wrap('hc_ptz_control', { cameraId: z.string(), direction: z.enum(['up', 'down', 'left', 'right', 'zoomIn', 'zoomOut']), stop: z.boolean().default(false), speed: z.number().int().min(20).max(60).default(40), confirmed: z.boolean(), dry_run: z.boolean().default(false), ...gw });
-if (visible.has('hc_door_control')) wrap('hc_door_control', { doorIndexCodes: z.array(z.string()).min(1).max(10), controlType: z.number().int().min(0).max(3), controlDirection: z.number().int().min(0).max(1).default(0), confirmed: z.boolean(), dry_run: z.boolean().default(false), ...gw });
-if (visible.has('hc_alarm_trigger')) wrap('hc_alarm_trigger', { ruleIndexCodes: z.string().min(1).max(32), description: z.string().min(1).max(128), alarmPriority: z.number().int().min(1).max(3), triggerPopupWindows: z.number().int().min(0).max(1).default(0), linkCameraList: z.array(z.object({ cameraIndexCode: z.string(), recordType: z.number().int().optional() })).default([]), confirmed: z.boolean(), dry_run: z.boolean().default(false), ...gw });
+if (visible.has('hc_ptz_control')) wrap('hc_ptz_control', { cameraId: z.string(), direction: z.enum(['up', 'down', 'left', 'right', 'zoomIn', 'zoomOut']), stop: z.boolean().default(false), speed: z.number().int().min(20).max(60).default(40), confirmed: z.boolean(), dry_run: z.boolean().default(true), ...gw });
+if (visible.has('hc_door_control')) wrap('hc_door_control', { doorIndexCodes: z.array(z.string()).min(1).max(10), controlType: z.number().int().min(0).max(3), controlDirection: z.number().int().min(0).max(1).default(0), confirmed: z.boolean(), dry_run: z.boolean().default(true), ...gw });
+if (visible.has('hc_alarm_trigger')) wrap('hc_alarm_trigger', { ruleIndexCodes: z.string().min(1).max(32), description: z.string().min(1).max(128), alarmPriority: z.number().int().min(1).max(3), triggerPopupWindows: z.number().int().min(0).max(1).default(0), linkCameraList: z.array(z.object({ cameraIndexCode: z.string(), recordType: z.number().int().optional() })).default([]), confirmed: z.boolean(), dry_run: z.boolean().default(true), ...gw });
 if (visible.has('hc_person_search')) wrap('hc_person_search', { pageNo: z.number().int().min(1).default(1), pageSize: z.number().int().min(1).max(500).default(100), ...gw });
 if (visible.has('hc_vehicle_search')) wrap('hc_vehicle_search', { pageNo: z.number().int().min(1).default(1), pageSize: z.number().int().min(1).max(500).default(100), vehicleGroupIndexCode: z.string(), ...gw });
 if (visible.has('hc_vehicle_group_list')) wrap('hc_vehicle_group_list', { pageNo: z.number().int().min(1).default(1), pageSize: z.number().int().min(1).max(500).default(100), ...gw });
 if (visible.has('hc_video_playback_urls')) wrap('hc_video_playback_urls', { cameraIndexCode: z.string(), beginTime: z.string(), endTime: z.string(), recordType: z.enum(['0', '1']).default('0'), protocol: z.enum(['rtsp', 'websocket', 'hls', 'rtmp']).default('rtsp'), transmode: z.enum(['0', '1']).default('1'), uuid: z.string().optional(), ...gw });
-if (visible.has('hc_video_download')) wrap('hc_video_download', { url: z.string(), authentication: z.string(), beginTime: z.string(), endTime: z.string(), videoType: z.number().int().min(0).max(1).default(1), confirmed: z.boolean(), dry_run: z.boolean().default(false), ...gw });
-if (visible.has('hc_video_download_status')) wrap('hc_video_download_status', { downloadID: z.union([z.string(), z.number()]), ...gw });
+if (visible.has('hc_video_download')) wrap('hc_video_download', { url: z.string(), authentication: z.string(), beginTime: z.string(), endTime: z.string(), videoType: z.number().int().min(0).max(1).default(1), confirmed: z.boolean(), dry_run: z.boolean().default(true), ...gw });
+if (visible.has('hc_video_download_status')) wrap('hc_video_download_status', { ...downloadStatusBody.shape, ...gw });
 if (visible.has('hc_region_list')) wrap('hc_region_list', { pageNo: z.number().int().min(1).default(1), pageSize: z.number().int().min(1).max(500).default(100), siteIndexCode: z.string().optional(), ...gw });
 if (visible.has('hc_region_cameras')) wrap('hc_region_cameras', { regionId: z.string().min(1), pageNo: z.number().int().min(1).default(1), pageSize: z.number().int().min(1).max(500).default(100), siteIndexCode: z.string().optional(), deviceType: z.enum(['encodeDevice', 'camera', 'acsDevice', 'door']).optional(), ...gw });
 if (visible.has('hc_site_list')) wrap('hc_site_list', { pageNo: z.number().int().min(1).default(1), pageSize: z.number().int().min(1).max(500).default(100), ...gw });
 if (visible.has('hc_record_server_list')) wrap('hc_record_server_list', { pageNo: z.number().int().min(1).default(1), pageSize: z.number().int().min(1).max(500).default(100), ...gw });
 if (visible.has('hc_event_search')) wrap('hc_event_search', { eventTypes: z.string().min(1), srcType: z.enum(['region', 'acsDevice', 'door', 'encodeDevice', 'camera']), srcIndexs: z.string().min(1).optional(), startTime: z.string(), endTime: z.string(), pageNo: z.number().int().min(1).default(1), pageSize: z.number().int().min(1).max(500).default(100), sortField: z.enum(['TriggeringTime']).default('TriggeringTime'), orderType: z.union([z.literal(0), z.literal(1)]).default(1), subSrcType: z.string().optional(), subSrcIndexs: z.string().optional(), ...gw });
-if (visible.has('hc_event_subscribe')) wrap('hc_event_subscribe', { eventTypes: z.array(z.number().int().min(100000).max(2147483647)).min(1).max(256), eventDest: z.string().url(), token: z.string().min(1), passBack: z.number().int().min(0).max(1).default(0), confirmed: z.boolean(), dry_run: z.boolean().default(false), ...gw });
-if (visible.has('hc_event_unsubscribe')) wrap('hc_event_unsubscribe', { eventTypes: z.array(z.number().int().min(100000).max(2147483647)).min(1).max(256), confirmed: z.boolean(), dry_run: z.boolean().default(false), ...gw });
-if (visible.has('hc_knowledge_search')) wrapLocal('hc_knowledge_search', 'hc_knowledge_search (HikCentral) — offline lexical search over the local HikCentral manual corpus (.knowledge/raw). No gateway, no credentials. Answers platform concepts, menus, endpoint names and error codes from the official docs.', knowledgeBody.shape);
+if (visible.has('hc_event_subscribe')) wrap('hc_event_subscribe', { eventTypes: z.array(z.number().int().min(100000).max(2147483647)).min(1).max(256), eventDest: z.string().url(), token: z.string().min(1), passBack: z.number().int().min(0).max(1).default(0), confirmed: z.boolean(), dry_run: z.boolean().default(true), ...gw });
+if (visible.has('hc_event_unsubscribe')) wrap('hc_event_unsubscribe', { eventTypes: z.array(z.number().int().min(100000).max(2147483647)).min(1).max(256), confirmed: z.boolean(), dry_run: z.boolean().default(true), ...gw });
+if (visible.has('hc_api_call')) wrap('hc_api_call', { ...apiCallBody.shape, ...gw });
+if (visible.has('hc_knowledge_search')) wrapLocal('hc_knowledge_search', 'hc_knowledge_search (HikCentral) — offline BM25 search over the HikCentral manuals (.knowledge/raw) and the versioned catalogue of 234 OpenAPI routes. No gateway, no credentials. Spanish or English questions work (domain synonyms), exact codes rank highest. endpoints[] gives the route to pass to hc_api_call (read:false = write); it answers even without the manual corpus.', knowledgeBody.shape);
 if (visible.has('hc_doctor')) wrapLocal('hc_doctor', 'hc_doctor (HikCentral) — por que este server no contesta. Solo lectura, no necesita credenciales: cada check devuelve un finding con code, severity, message y fix (que hacer), nunca lanza. Revisa variables declaradas pero vacias, perfil de gateway, host, HIKCENTRAL_CA_FILE sin NODE_EXTRA_CA_CERTS (la CA queda puesta y nunca se usa), NODE_TLS_REJECT_UNAUTHORIZED=0, ausencia de audit file (las escrituras se van a stderr y el cliente nunca las ve), HIKCENTRAL_TIMEOUT_MS ausente (10s por defecto es poco en on-prem) y el modo HIKCENTRAL_READONLY. Con probe:true anade tcpProbe al 443 y firma una peticion real contra /api/common/v1/version, que separa "config mal" de "red caida" y es lo unico que detecta un reloj desfasado (la firma HMAC incluye el timestamp). Nunca imprime valores de secretos: la salida es pegable en un ticket.', doctorBody.shape);
 
 // Prompts — flujos guiados (no ejecutan nada, solo instruyen al agente como usar bien las tools).

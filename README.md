@@ -7,10 +7,28 @@ cliente de red.
 
 | Servidor | Plataforma | API | Tools | Verificado en vivo |
 | --- | --- | --- | --- | --- |
-| `servers/hikcentral-mcp` | HikCentral Professional (on-prem) | Artemis OpenAPI, HMAC | 27 `hc_*` (21 read + 6 write) | V3.1.0.0 |
-| `servers/hikpartnerpro-mcp` | Hik-Partner Pro (cloud) | OpenAPI V2.15.500, Bearer | 17 `hpp_*` (13 read + 4 write) | gateway real |
-| `servers/hikdevice-mcp` | ISAPI nativa del grabador | Digest MD5, HTTP puerto 80 | 26 `hd_*` (19 read + 7 write) | V4.90.310 |
-| `packages/shared` | - | - | - | 596 tests en total |
+| `servers/hikcentral-mcp` | HikCentral Professional (on-prem) | Artemis OpenAPI, HMAC | 28 `hc_*` (21 read + 6 write + `hc_api_call`) | V3.1.0.0 |
+| `servers/hikpartnerpro-mcp` | Hik-Partner Pro (cloud) | OpenAPI V2.15.500, Bearer | 18 `hpp_*` (13 read + 4 write + `hpp_api_call`) | gateway real |
+| `servers/hikdevice-mcp` | ISAPI nativa del grabador | Digest MD5, HTTP puerto 80 | 27 `hd_*` (19 read + 7 write + `hd_isapi_call`) | V4.90.310 |
+| `packages/shared` | - | - | - | 648 tests en total |
+
+## Todo lo que expone la API, no solo lo curado
+
+Las tools con nombre propio cubren lo que se usa a diario. Para el resto, cada
+server tiene **una** passthrough validada:
+
+| tool | alcance | qué valida |
+| --- | --- | --- |
+| `hc_api_call` | las 234 rutas del `openapi-api.yaml` de HikCentral | la ruta debe estar en el catálogo; si no, sugiere las más cercanas |
+| `hpp_api_call` | las 60 rutas de la guía OpenAPI V2.15.500 (sin la cola MQ) | igual, con plantillas `{id}` |
+| `hd_isapi_call` | cualquier `ISAPI/...` del grabador o la cámara | sin `..` ni esquemas; denylist fija (formateo, factory reset, firmware, reboot, usuarios, export de config) |
+
+Las lecturas corren directo. Las escrituras (clasificadas en el catálogo, o el
+método en ISAPI) exigen `confirmed:true`, van en `dry_run` por defecto y el
+`*_READONLY=1` del server las rechaza. Las respuestas grandes se truncan a 60 000
+caracteres con `truncated:true`. El catálogo se regenera desde `doc/` con
+`node scripts/build-endpoint-catalog.mjs` y queda versionado en
+`packages/shared/src/catalog/`, así que funciona en un clon sin PDFs.
 
 ## Por qué tres servidores y no uno
 
@@ -125,6 +143,13 @@ pnpm setup-player --install       # descarga go2rtc a .cache/ (único comando qu
 pnpm setup-player --run "rtsp://..." 
 ```
 
+**Bajar un clip a disco**: `hc_video_download` (máx. 60 s, escritura con
+`confirmed:true` y `dry_run:false`) y luego `hc_video_download_status` con
+`save:true`. Cuando `percent` llega a 100, el MP4 se guarda en
+`.cache/hikmcp/videos/<downloadID>.mp4` (o en `HIKCENTRAL_VIDEO_DIR`) y la tool
+devuelve `file` y `bytes`. Solo sigue URLs del propio gateway, con tope de
+200 MB y 120 s.
+
 `pnpm setup-player` **sin argumentos no instala nada**: diagnostica. Y
 `hd_doctor` reporta el hueco si falta. Guía completa con las trampas medidas
 (`cameraIndexCode` es del gateway, el desfase de ~17 min entre gateway y NVR,
@@ -151,9 +176,17 @@ sola, subiendo desde el directorio de trabajo y, si no está ahí, desde la prop
 ubicación del server — por eso también funciona en clientes que no fijan el
 directorio de trabajo. `pnpm selfcheck` informa de cuántos documentos ha indexado.
 
-El truco para que acierte: **dale el dato exacto** (el código, el nombre del
-endpoint), no una descripción en lenguaje natural. Es búsqueda léxica con
-ranking, no semántica.
+Es búsqueda léxica (BM25), no semántica, pero entiende preguntas de operador:
+quita acentos, reduce plurales (`grabaciones` = `grabacion`) y traduce el
+vocabulario del dominio a inglés, que es el idioma de los manuales (`matricula`
+→ plate/anpr, `puerta` → door/acs, `grabacion` → record/playback). Un código
+exacto (`LAP300001`, `statusCode 6`) sigue siendo lo que mejor rankea.
+
+Además de `hits[]` (secciones del manual) devuelve `endpoints[]`: la ruta lista
+para la passthrough del server (`read:false` = escritura). En hc y hpp sale del
+catálogo versionado, así que **responde aunque no exista `.knowledge/`**; en hd
+son las rutas `/ISAPI/...` citadas en los manuales, con los métodos que aparecen
+al lado.
 
 ## Diagnóstico: `pnpm selfcheck`
 
@@ -277,9 +310,11 @@ config de Claude Desktop clásico vs Store, y tabla de síntomas):
 - **Secretos solo por entorno.** Los errores listan nombres de variables, nunca
   valores. Nada de credenciales en prompts, logs ni snapshots.
 - **Audit trail** a archivo (`HIKCENTRAL_AUDIT_FILE`, append) con redacción
-  de caras, matrículas y PII. Los headers `authorization` nunca llegan al log.
+  de caras, matrículas y PII. Los headers `authorization` nunca llegan al log,
+  y tampoco la `authentication` de streaming ni el `validateCode` de HPP.
 - **Video = solo URLs** (RTSP / WebSocket / HLS). El MCP jamás transporta
-  binario ni hace streaming. `hc_view_camera` genera un player HTML
+  binario por el protocolo ni hace streaming; `save:true` escribe el clip a
+  disco local y devuelve solo la ruta. `hc_view_camera` genera un player HTML
   autocontenido sin escribir la autenticación a disco y lo **sirve desde un
   listener efímero en `127.0.0.1`** (token de un solo uso, se apaga solo):
   abierto como `file://` los navegadores que dependen de hls.js (Chrome, Edge,
@@ -325,11 +360,13 @@ Códigos de error: `servers/hikcentral-mcp/APENDICE-A.md`.
 
 ```
 packages/shared/            auth (HMAC, Digest), paging, audit, redacción, XML de ISAPI
-servers/hikcentral-mcp/     26 tools  · README + LIMITACIONES + APENDICE-A
-servers/hikpartnerpro-mcp/  16 tools  · alta de equipo, armado, webhook, ISAPI remoto
-servers/hikdevice-mcp/      26 tools  · canales, eventos push, video grabado y SMART test/reboot
+packages/shared/src/catalog/ catálogo de endpoints hc/hpp (generado, versionado)
+servers/hikcentral-mcp/     28 tools  · README + LIMITACIONES + APENDICE-A
+servers/hikpartnerpro-mcp/  18 tools  · alta de equipo, armado, webhook, ISAPI remoto
+servers/hikdevice-mcp/      27 tools  · canales, eventos push, video grabado y SMART test/reboot
 secrets/                    credenciales por equipo (git-ignored)
-doc/                        PDFs del fabricante + el OpenAPI de HikCentral
+doc/                        PDFs del fabricante + el OpenAPI de HikCentral (git-ignored, local)
+.cursor/mcp.json            los tres servers para Cursor (sin credenciales)
 docs/superpowers/           specs y planes de implementación
 ```
 

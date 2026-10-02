@@ -1,14 +1,23 @@
 // Lexical search over the local manual corpus (`.knowledge/raw/*.txt`,
 // built by `scripts/extract-manuals.py`). Zero dependencies, offline, no
 // keys: the corpus is proprietary vendor docs that never leave the lab, so
-// retrieval must work without calling out. This covers queries with literal
-// tokens (error codes, model names, endpoints, enums) — paraphrased
-// questions are a future embedding layer, not this file.
+// retrieval must work without calling out.
+//
+// Ranking is BM25 over an inverted index, with three cheap layers that make
+// operator questions work without embeddings:
+//   - accents folded and a light ES/EN stemmer, so "grabaciones" meets "grabacion";
+//   - a domain synonym map, so a Spanish question reaches the English manuals
+//     ("matricula" -> plate/anpr, "puerta" -> door/acs);
+//   - technical tokens (error codes, models, paths, camelCase) kept whole AND
+//     split, so "eventRecords" matches both itself and "event records".
+// Endpoints are a second, small index: the versioned gateway/cloud catalogues
+// (passed in by the tool) or the /ISAPI/... routes found in the manuals. That
+// is what lets an agent go from a question to the route for *_api_call.
 //
 // Indexing is lazy and cached by manifest mtime: adding an updated PDF and
 // re-running the extractor is picked up on the next call, no restart.
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -19,11 +28,35 @@ export interface ManualHit {
   score: number;
 }
 
+export interface EndpointHit {
+  kind: 'endpoint';
+  path: string;
+  name: string;
+  /** false = the passthrough will demand confirmed + dry_run. Absent for ISAPI routes (method decides). */
+  read?: boolean;
+  group?: string;
+  bodyDemo?: string;
+  /** For ISAPI routes found in the manuals: the methods seen next to the path. */
+  methods?: string[];
+  score: number;
+}
+
 export interface ManualSearchResult {
   hits: ManualHit[];
+  /** Routes to call with the server's generic *_api_call tool. */
+  endpoints: EndpointHit[];
   indexed_docs: number;
   /** Present when there is nothing to search (fresh clone, no PDFs yet). */
   corpus_hint?: string;
+}
+
+export interface EndpointRecord {
+  path: string;
+  name: string;
+  description?: string;
+  group?: string;
+  read?: boolean;
+  bodyDemo?: string;
 }
 
 export interface ManualSearchOpts {
@@ -33,6 +66,10 @@ export interface ManualSearchOpts {
    *  search to the ISAPI guide. One tool per server, each with its domain. */
   docPrefix?: string;
   topK?: number;
+  /** Versioned endpoint catalogue to search alongside the manuals. */
+  endpoints?: readonly EndpointRecord[];
+  /** Also index the `/ISAPI/...` routes that appear in the manuals. */
+  isapiRoutes?: boolean;
 }
 
 interface Chunk {
@@ -41,13 +78,22 @@ interface Chunk {
   text: string;
 }
 
+interface Bm25 {
+  postings: Map<string, Map<number, number>>;
+  lengths: number[];
+  avgLen: number;
+}
+
 interface CachedIndex {
   manifestMtime: number;
   chunks: Chunk[];
   docs: number;
+  bm25: Bm25;
+  routes: EndpointRecord[];
 }
 
 const cache = new Map<string, CachedIndex>();
+const endpointCache = new WeakMap<readonly EndpointRecord[], Bm25>();
 
 /** Levels to climb looking for `.knowledge` (cwd, then the module). */
 const MAX_UP = 6;
@@ -87,23 +133,131 @@ export function findKnowledgeDir(startDir: string): string | undefined {
 }
 
 const STOP = new Set(
-  'the a an and or of to in on for with is are was were be by as at from that this it its into than then so such no not can will shall may have has had do does did but if else when where which who whom whose what how why all any each few more most other some over under again once here there their them they you your we our he she him her his los las del una uno unas unos este esta estos estas para con por como más muy sin sobre entre hasta desde donde cuando cual cuales porque son fue eran estoy está están tenemos tiene tienen hay hacer hace hacen puede pueden debe deben cada todo todos todas mismo misma pero sino aunque pues ello'.split(
+  'the a an and or of to in on for with is are was were be by as at from that this it its into than then so such no not can will shall may have has had do does did but if else when where which who whom whose what how why all any each few more most other some over under again once here there their them they you your we our he she him her his el la lo los las del de un una uno unas unos este esta estos estas ese esa para con por como mas muy sin sobre entre hasta desde donde cuando cual cuales porque son fue eran estoy esta estan tenemos tiene tienen hay hacer hace hacen puede pueden debe deben cada todo todos todas mismo misma pero sino aunque pues ello que se su sus al me mi yo tu le les nos ya o y e ni si'.split(
     ' ',
   ),
 );
 
-function tokenize(s: string): string[] {
-  // Keeps dotted/dashed technical tokens whole: LAP300001, v4.90.310,
-  // DS-7616NXI-K2, 192.168.10.164.
+// Spanish operator words -> the English the manuals are written in. Keys and
+// values go through the same fold+stem as everything else at load time.
+const SYNONYMS: Record<string, string[]> = {
+  grabacion: ['record', 'recording', 'playback', 'video'],
+  grabar: ['record'],
+  grabador: ['nvr', 'recorder', 'dvr'],
+  video: ['video', 'record', 'playback'],
+  reproducir: ['playback'],
+  vivo: ['live', 'preview'],
+  camara: ['camera', 'channel'],
+  canal: ['channel'],
+  puerta: ['door', 'acs'],
+  abrir: ['open'],
+  cerrar: ['close'],
+  acceso: ['access', 'acs'],
+  nivel: ['level', 'privilege'],
+  permiso: ['permission', 'privilege', 'authority'],
+  matricula: ['plate', 'license', 'anpr'],
+  placa: ['plate', 'license', 'anpr'],
+  vehiculo: ['vehicle'],
+  estacionamiento: ['parking', 'parkinglot'],
+  parqueo: ['parking'],
+  persona: ['person'],
+  visitante: ['visitor'],
+  visita: ['visitor', 'appointment'],
+  alarma: ['alarm', 'event'],
+  evento: ['event'],
+  movimiento: ['motion', 'vmd'],
+  deteccion: ['detection'],
+  disco: ['hdd', 'disk', 'storage'],
+  almacenamiento: ['storage', 'hdd'],
+  usuario: ['user'],
+  contrasena: ['password'],
+  red: ['network'],
+  hora: ['time'],
+  fecha: ['date', 'time'],
+  descarga: ['download'],
+  descargar: ['download'],
+  reiniciar: ['reboot', 'restart'],
+  rostro: ['face'],
+  cara: ['face'],
+  huella: ['fingerprint'],
+  tarjeta: ['card'],
+  sitio: ['site'],
+  equipo: ['device'],
+  dispositivo: ['device'],
+  organizacion: ['organization', 'org'],
+  departamento: ['organization', 'department'],
+  area: ['region', 'area'],
+  region: ['region', 'area'],
+  suscribir: ['subscribe', 'subscription'],
+  suscripcion: ['subscription', 'subscribe'],
+  foto: ['picture', 'capture', 'snapshot'],
+  imagen: ['picture', 'image'],
+  captura: ['capture', 'picture'],
+  error: ['error', 'code'],
+  codigo: ['code'],
+  asistencia: ['attendance'],
+  firmware: ['firmware', 'upgrade'],
+  actualizar: ['update', 'upgrade'],
+  borrar: ['delete'],
+  eliminar: ['delete'],
+  agregar: ['add'],
+  anadir: ['add'],
+  crear: ['add', 'create'],
+  editar: ['edit', 'update'],
+  listar: ['list', 'search'],
+  lista: ['list', 'search'],
+  buscar: ['search'],
+  estado: ['status', 'state'],
+  armar: ['arm', 'defence'],
+  desarmar: ['disarm', 'defence'],
+  audio: ['audio', 'talk'],
+  ptz: ['ptz', 'preset'],
+};
+
+const fold = (s: string): string => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+
+const SUFFIXES = ['amiento', 'imiento', 'acion', 'icion', 'ation', 'mente', 'ment', 'cion', 'sion', 'ing', 'ed'];
+/**
+ * Light stemmer: plural first, then a final -e, then one derivational suffix,
+ * so "grabaciones" and "grabacion" land on the same stem. Same rules on both sides: consistency matters more than linguistics.
+ */
+export function stem(t: string): string {
+  if (!/^[a-z]+$/.test(t) || t.length <= 4) return t;
+  let s = t;
+  if (s.endsWith('ies')) s = `${s.slice(0, -3)}y`;
+  else if (s.endsWith('s') && !/(ss|us|is)$/.test(s)) s = s.slice(0, -1);
+  if (s.endsWith('e') && s.length > 4) s = s.slice(0, -1);
+  for (const suf of SUFFIXES) {
+    if (s.endsWith(suf) && s.length - suf.length >= 4) return s.slice(0, -suf.length);
+  }
+  return s;
+}
+
+/**
+ * Tokens for indexing and querying. Keeps dotted/dashed technical tokens whole
+ * (LAP300001, v4.90.310, DS-7616NXI-K2, 192.168.10.164) and also emits the
+ * camelCase / path parts, so `eventRecords` is findable as "event records".
+ */
+export function tokenize(s: string): string[] {
   const out: string[] = [];
-  for (const m of s.toLowerCase().matchAll(/[a-z0-9]+(?:[._-][a-z0-9]+)*/g)) {
-    const t = m[0];
-    if (t.length >= 2 || /^\d+$/.test(t)) {
-      if (!STOP.has(t)) out.push(t);
-    }
+  const text = fold(s);
+  for (const m of text.matchAll(/[A-Za-z0-9]+(?:[._-][A-Za-z0-9]+)*/g)) {
+    const raw = m[0];
+    const whole = raw.toLowerCase();
+    const add = (t: string) => {
+      if ((t.length >= 2 || /^\d+$/.test(t)) && !STOP.has(t)) out.push(stem(t));
+    };
+    add(whole);
+    // camelCase and dashed parts, only when they add something.
+    const parts = raw.split(/[._-]|(?<=[a-z])(?=[A-Z])/).map((p) => p.toLowerCase()).filter(Boolean);
+    if (parts.length > 1) for (const p of parts) if (p !== whole && !/^\d+$/.test(p)) add(p);
   }
   return out;
 }
+
+const synonymIndex: Map<string, string[]> = new Map(
+  Object.entries(SYNONYMS).map(([k, v]) => [stem(fold(k)), [...new Set(v.flatMap((w) => tokenize(w)))]]),
+);
 
 function isHeading(line: string): boolean {
   const t = line.trim();
@@ -141,10 +295,87 @@ function chunkText(doc: string, text: string): Chunk[] {
   return chunks;
 }
 
-function loadIndex(dir: string, docPrefix?: string): CachedIndex {
+const HEADING_WEIGHT = 3;
+
+function buildBm25(docs: { head: string; body: string }[]): Bm25 {
+  const postings = new Map<string, Map<number, number>>();
+  const lengths: number[] = [];
+  docs.forEach((d, i) => {
+    const counts = new Map<string, number>();
+    const bodyTokens = tokenize(d.body);
+    for (const t of bodyTokens) counts.set(t, (counts.get(t) ?? 0) + 1);
+    for (const t of tokenize(d.head)) counts.set(t, (counts.get(t) ?? 0) + HEADING_WEIGHT);
+    lengths.push(bodyTokens.length || 1);
+    for (const [t, tf] of counts) {
+      let p = postings.get(t);
+      if (!p) postings.set(t, (p = new Map()));
+      p.set(i, tf);
+    }
+  });
+  const avgLen = lengths.length ? lengths.reduce((a, b) => a + b, 0) / lengths.length : 1;
+  return { postings, lengths, avgLen };
+}
+
+/** Query terms with their weight: the user's own terms count 1, synonyms 0.4. */
+function queryTerms(query: string): Map<string, number> {
+  const terms = new Map<string, number>();
+  for (const t of tokenize(query)) {
+    terms.set(t, 1);
+    for (const s of synonymIndex.get(t) ?? []) if (!terms.has(s)) terms.set(s, 0.4);
+  }
+  return terms;
+}
+
+function scoreBm25(idx: Bm25, terms: Map<string, number>): Map<number, number> {
+  const k1 = 1.2;
+  const b = 0.75;
+  const n = idx.lengths.length;
+  const scores = new Map<number, number>();
+  for (const [t, w] of terms) {
+    const p = idx.postings.get(t);
+    if (!p) continue;
+    const idf = Math.log(1 + (n - p.size + 0.5) / (p.size + 0.5));
+    for (const [doc, tf] of p) {
+      const norm = tf * (k1 + 1) / (tf + k1 * (1 - b + b * (idx.lengths[doc] / idx.avgLen)));
+      scores.set(doc, (scores.get(doc) ?? 0) + w * idf * norm);
+    }
+  }
+  return scores;
+}
+
+// /ISAPI/... routes as they appear in the manuals. Placeholders in the docs
+// look like <ID>, {ID} or <channelID>; they are kept as written.
+const ISAPI_ROUTE = /(?:\b(GET|PUT|POST|DELETE)\s+)?(\/ISAPI\/[A-Za-z0-9_/<>{}.-]+)/g;
+
+function extractIsapiRoutes(chunks: Chunk[]): EndpointRecord[] {
+  const byPath = new Map<string, { rec: EndpointRecord; methods: Set<string> }>();
+  for (const c of chunks) {
+    for (const m of c.text.matchAll(ISAPI_ROUTE)) {
+      const path = m[2].replace(/[.,/]+$/, '');
+      if (path.length < 10) continue;
+      let e = byPath.get(path);
+      if (!e) {
+        // The chunk heading names the route only when it is that route's own
+        // section; otherwise it is noise ("THE POSSIBILITY OF SUCH DAMAGES").
+        const name = c.section.includes(path) ? c.section.slice(0, 160) : '';
+        e = { rec: { path, name, description: c.text.slice(Math.max(0, (m.index ?? 0) - 120), (m.index ?? 0) + 200) }, methods: new Set() };
+        byPath.set(path, e);
+      } else if (!e.rec.name && c.section.includes(path)) {
+        e.rec.name = c.section.slice(0, 160);
+        e.rec.description = c.text.slice(0, 320);
+      }
+      if (m[1]) e.methods.add(m[1]);
+    }
+  }
+  return [...byPath.values()].map((e) => ({ ...e.rec, group: [...e.methods].join(',') }));
+}
+
+const normKey = (key: string): string => key.replace(/\\/g, '/').replace(/^(doc\/)+/i, '');
+
+function loadIndex(dir: string, docPrefix: string | undefined, withRoutes: boolean): CachedIndex {
   const manifestPath = join(dir, 'manifest.json');
   const mtime = existsSync(manifestPath) ? statSync(manifestPath).mtimeMs : 0;
-  const cacheKey = `${dir}::${docPrefix ?? ''}`;
+  const cacheKey = `${dir}::${docPrefix ?? ''}::${withRoutes}`;
   const hit = cache.get(cacheKey);
   if (hit && hit.manifestMtime === mtime) return hit;
 
@@ -154,7 +385,7 @@ function loadIndex(dir: string, docPrefix?: string): CachedIndex {
   if (existsSync(manifestPath)) {
     const manifest = JSON.parse(readFileSync(manifestPath, 'utf-8')) as Record<string, { extracted: string }>;
     for (const [key, meta] of Object.entries(manifest)) {
-      if (docPrefix && !key.toLowerCase().startsWith(docPrefix.toLowerCase())) continue;
+      if (docPrefix && !normKey(key).toLowerCase().startsWith(docPrefix.toLowerCase())) continue;
       const file = join(dir, 'raw', meta.extracted);
       if (!existsSync(file)) continue;
       const text = readFileSync(file, 'utf-8');
@@ -165,48 +396,92 @@ function loadIndex(dir: string, docPrefix?: string): CachedIndex {
       docs++;
     }
   }
-  const idx = { manifestMtime: mtime, chunks, docs };
+  const bm25 = buildBm25(chunks.map((c) => ({ head: c.section, body: c.text })));
+  const idx = { manifestMtime: mtime, chunks, docs, bm25, routes: withRoutes ? extractIsapiRoutes(chunks) : [] };
   cache.set(cacheKey, idx);
   return idx;
+}
+
+function endpointIndex(records: readonly EndpointRecord[]): Bm25 {
+  let idx = endpointCache.get(records);
+  if (!idx) {
+    // The path is the strongest signal (it is what the caller copies), then the name.
+    idx = buildBm25(records.map((r) => ({ head: `${r.path} ${r.name}`, body: `${r.description ?? ''} ${r.group ?? ''}` })));
+    endpointCache.set(records, idx);
+  }
+  return idx;
+}
+
+function searchEndpoints(records: readonly EndpointRecord[], terms: Map<string, number>, topK: number, isapi: boolean): EndpointHit[] {
+  if (!records.length || !terms.size) return [];
+  const scores = scoreBm25(endpointIndex(records), terms);
+  return [...scores.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, topK)
+    .map(([i, s]) => {
+      const r = records[i];
+      return {
+        kind: 'endpoint' as const,
+        path: r.path,
+        name: r.name,
+        ...(isapi ? { methods: r.group ? r.group.split(',').filter(Boolean) : [] } : { read: r.read, group: r.group }),
+        ...(r.bodyDemo ? { bodyDemo: r.bodyDemo } : {}),
+        score: Math.round(s * 100) / 100,
+      };
+    });
 }
 
 export function searchManuals(query: string, opts: ManualSearchOpts = {}): ManualSearchResult {
   const dir = resolveKnowledgeDir(opts.knowledgeDir);
   const topK = opts.topK ?? 5;
-  const idx = loadIndex(dir, opts.docPrefix);
+  const idx = loadIndex(dir, opts.docPrefix, opts.isapiRoutes === true);
+  const terms = queryTerms(query);
+  const endpoints = [
+    ...searchEndpoints(opts.endpoints ?? [], terms, topK, false),
+    ...searchEndpoints(idx.routes, terms, topK, true),
+  ].sort((a, b) => b.score - a.score).slice(0, topK);
   if (idx.docs === 0) {
     return {
       hits: [],
+      endpoints,
       indexed_docs: 0,
       corpus_hint:
         `No local manual corpus indexed. Looked for manifest.json under: ${dir}. ` +
         'Put vendor PDFs under doc/ and run: python scripts/extract-manuals.py ' +
-        '(or point HIKMCP_KNOWLEDGE_DIR at the folder holding manifest.json).',
+        '(or point HIKMCP_KNOWLEDGE_DIR at the folder holding manifest.json).' +
+        (endpoints.length ? ' The endpoint catalogue is versioned, so endpoints[] still answers.' : ''),
     };
   }
-  const qtokens = tokenize(query);
-  if (qtokens.length === 0) return { hits: [], indexed_docs: idx.docs };
-  const scored: ManualHit[] = [];
-  for (const c of idx.chunks) {
-    const body = c.text.toLowerCase();
-    const head = c.section.toLowerCase();
-    let score = 0;
-    for (const t of qtokens) {
-      const inHead = head.includes(t) ? 1 : 0;
-      let inBody = 0;
-      let pos = -1;
-      while (inBody < 3 && (pos = body.indexOf(t, pos + 1)) !== -1) inBody++;
-      score += inHead * 3 + inBody;
-    }
-    if (score > 0) {
-      scored.push({
-        doc: c.doc,
-        section: c.section,
-        excerpt: c.text.slice(0, 600),
-        score: Math.round((score / Math.log10(c.text.length + 10)) * 100) / 100,
-      });
-    }
+  if (terms.size === 0) return { hits: [], endpoints, indexed_docs: idx.docs };
+  const scores = scoreBm25(idx.bm25, terms);
+  // A literal phrase match is the strongest signal a lexical engine has.
+  const phrase = fold(query).toLowerCase().trim();
+  const hasPhrase = tokenize(query).length >= 2 && phrase.length >= 6;
+  const ranked = [...scores.entries()].map(([i, s]) => {
+    const c = idx.chunks[i];
+    const boosted = hasPhrase && fold(c.text).toLowerCase().includes(phrase) ? s * 1.5 : s;
+    return { c, s: boosted };
+  });
+  ranked.sort((a, b) => b.s - a.s);
+  const hits = ranked.slice(0, topK).map(({ c, s }) => ({
+    doc: c.doc,
+    section: c.section,
+    excerpt: excerptAround(c.text, terms),
+    score: Math.round(s * 100) / 100,
+  }));
+  return { hits, endpoints, indexed_docs: idx.docs };
+}
+
+/** 600 chars centred on the first query term, instead of always the chunk head. */
+function excerptAround(text: string, terms: Map<string, number>): string {
+  if (text.length <= 600) return text;
+  const low = fold(text).toLowerCase();
+  let pos = -1;
+  for (const [t, w] of terms) {
+    if (w < 1) continue;
+    const p = low.indexOf(t);
+    if (p !== -1 && (pos === -1 || p < pos)) pos = p;
   }
-  scored.sort((a, b) => b.score - a.score);
-  return { hits: scored.slice(0, topK), indexed_docs: idx.docs };
+  const start = Math.max(0, Math.min(text.length - 600, pos - 200));
+  return (start > 0 ? '…' : '') + text.slice(start, start + 600) + (start + 600 < text.length ? '…' : '');
 }

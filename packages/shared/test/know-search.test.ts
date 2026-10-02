@@ -81,6 +81,57 @@ describe('searchManuals', () => {
     expect(findKnowledgeDir(tmpdir())).toBeUndefined();
   });
 
+  it('a Spanish question reaches the English manual through domain synonyms', () => {
+    const dir = makeCorpus({
+      'ISAPI/anpr.pdf': `9.1 License Plate Recognition\nThe vehicle detection module reports the license plate of each passing vehicle in the plate list.`,
+      'ISAPI/door.pdf': `10.1 Door Control\nRemote door open and close for access control terminals, with the door status reported back.`,
+    });
+    const r = searchManuals('matriculas de vehiculos', { knowledgeDir: dir });
+    expect(r.hits[0].doc).toBe('ISAPI/anpr.pdf');
+    const d = searchManuals('abrir la puerta', { knowledgeDir: dir });
+    expect(d.hits[0].doc).toBe('ISAPI/door.pdf');
+  });
+
+  it('folds accents and stems plurals', () => {
+    const dir = makeCorpus({ 'Hikcentral/a.pdf': 'Las grabaciones del canal se guardan en el servidor de almacenamiento central.' });
+    expect(searchManuals('grabación', { knowledgeDir: dir }).hits.length).toBe(1);
+  });
+
+  it('rare exact tokens outrank common words (idf)', () => {
+    const common = 'The device sends an event to the platform. '.repeat(4);
+    const dir = makeCorpus({
+      'ISAPI/a.pdf': `${common} event event event device device`,
+      'ISAPI/b.pdf': `${common} statusCode 6 Invalid track id 801`,
+      'ISAPI/c.pdf': common,
+    });
+    const r = searchManuals('event Invalid track id', { knowledgeDir: dir });
+    expect(r.hits[0].doc).toBe('ISAPI/b.pdf');
+  });
+
+  it('docPrefix matches the normalised key, not a raw substring', () => {
+    const dir = makeCorpus({ 'doc/ISAPI/x.pdf': ISAPI_Q, 'Hikcentral/ISAPI-notes.pdf': OTHER_Q });
+    const r = searchManuals('LAP300001', { knowledgeDir: dir, docPrefix: 'ISAPI' });
+    expect(r.indexed_docs).toBe(1);
+  });
+
+  it('searches a passed endpoint catalogue even with no manual corpus', () => {
+    const endpoints = [
+      { path: '/api/vehicle/v1/vehiclelist', name: 'Get Vehicle List', description: 'license plate of vehicles', read: true },
+      { path: '/api/acs/v1/door/doControl', name: 'Control Door', description: 'open or close a door', read: false },
+    ];
+    const r = searchManuals('abrir puerta', { knowledgeDir: join(tmpdir(), 'know-search-nope'), endpoints });
+    expect(r.hits).toEqual([]);
+    expect(r.corpus_hint).toBeDefined();
+    expect(r.endpoints[0]).toMatchObject({ kind: 'endpoint', path: '/api/acs/v1/door/doControl', read: false });
+    expect(searchManuals('vehicleList', { knowledgeDir: join(tmpdir(), 'know-search-nope'), endpoints }).endpoints[0].path).toBe('/api/vehicle/v1/vehiclelist');
+  });
+
+  it('isapiRoutes extracts /ISAPI/ paths with the methods seen next to them', () => {
+    const dir = makeCorpus({ 'ISAPI/g.pdf': '12.3 Get Device Time\nGET /ISAPI/System/time returns the local time. PUT /ISAPI/System/time sets it.' });
+    const r = searchManuals('device time', { knowledgeDir: dir, isapiRoutes: true });
+    expect(r.endpoints[0]).toMatchObject({ path: '/ISAPI/System/time', methods: ['GET', 'PUT'] });
+  });
+
   it('HIKMCP_KNOWLEDGE_DIR overrides discovery', () => {
     const dir = makeCorpus({ 'ISAPI\\isapi.pdf': ISAPI_Q });
     const prev = process.env.HIKMCP_KNOWLEDGE_DIR;

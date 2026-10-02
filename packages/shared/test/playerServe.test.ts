@@ -17,6 +17,12 @@ describe('servePlayerHtml', () => {
     expect(await res.text()).toContain('hola');
   });
 
+  it('serves the page once: a second GET of the same url is a 404', async () => {
+    const served = await servePlayerHtml('<html>una vez</html>');
+    expect((await fetch(served.url)).status).toBe(200);
+    expect((await fetch(served.url)).status).toBe(404);
+  });
+
   it('answers 404 without the token', async () => {
     const served = await servePlayerHtml('<html></html>');
     const wrong = await fetch(served.url.replace(/[0-9a-f]{36}$/, 'f'.repeat(36)));

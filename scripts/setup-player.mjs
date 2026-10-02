@@ -47,7 +47,7 @@ const RELEASE_BASE = 'https://github.com/AlexxIT/go2rtc/releases/download';
 const shared = await import(`file://${join(root, 'packages/shared/dist/index.js').replace(/\\/g, '/')}`).catch(() => null);
 if (!shared) {
   console.error('setup-player: no encuentro packages/shared/dist/.');
-  console.error('El mapa de assets vive en el paquete compartido. Compilalo una vez: pnpm build');
+  console.error('El mapa de assets vive en el paquete compartido. Compilalo una vez: pnpm -r --if-present build');
   process.exit(1);
 }
 const { BRIDGE_CACHE_DIR, bridgeAssetFor, bridgeExeName, findBridge, BRIDGE_VERSION, bridgeSha256, bridgeTargetLabel, bridgeFileHash } = shared;

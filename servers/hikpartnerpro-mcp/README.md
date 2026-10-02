@@ -1,7 +1,7 @@
 # hikpartnerpro-mcp
 
 Servidor MCP para HikPartner Pro (HPP OpenAPI V2.15.500).
-Expone 16 tools: sitios, equipos, canales, firmware, estado de upgrade, eventos
+Expone 18 tools (incluida `hpp_api_call`, la passthrough a las 60 rutas documentadas): sitios, equipos, canales, firmware, estado de upgrade, eventos
 MQ, URL de foto de alarma, alta de un equipo, salud agregada del parque, armado,
 webhook push e ISAPI transparente a equipos remotos. Escriben 4
 (`hpp_device_add`, `hpp_defence_set`, `hpp_webhook_save`,

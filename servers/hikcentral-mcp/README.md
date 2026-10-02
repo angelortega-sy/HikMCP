@@ -1,7 +1,7 @@
 # hikcentral-mcp
 
 Servidor MCP para la plataforma **HikCentral Professional** on-prem (Artemis
-OpenAPI, autenticación HMAC-SHA256). 26 tools: inventario del sitio, búsqueda
+OpenAPI, autenticación HMAC-SHA256). 28 tools (incluida `hc_api_call`, la passthrough a las 234 rutas del OpenAPI): inventario del sitio, búsqueda
 de personas y vehículos, zonas, PTZ, puertas, eventos y descarga de video.
 Verificado en vivo contra **HikCentral Professional V3.1.0.0**.
 

@@ -27,7 +27,7 @@ const MIN_NODE = [22, 12];
 const shared = await import(`file://${join(ROOT, 'packages/shared/dist/index.js').replace(/\\/g, '/')}`).catch(() => null);
 if (!shared) {
   console.error('doctor: no encuentro packages/shared/dist/.');
-  console.error('El parser .env y las validaciones viven en el paquete compartido. Compilalo una vez: pnpm build');
+  console.error('El parser .env y las validaciones viven en el paquete compartido. Compilalo una vez: pnpm -r --if-present build');
   process.exit(1);
 }
 const { parseEnv, hostProblem, blankDeclaredValues } = shared;
@@ -145,7 +145,7 @@ function reportCentral(env) {
   reportHost(env, 'HIKCENTRAL', 'HikCentral');
 
   if (/^(1|true|yes)$/i.test(env.HIKCENTRAL_READONLY ?? '')) ok('HC_READONLY', 'HIKCENTRAL_READONLY is on: the 6 write tools are not registered.');
-  else warn('HC_READWRITE', 'HikCentral is read/write: 6 write tools (PTZ, doors, alarm, download) are registered.', 'Set HIKCENTRAL_READONLY=1 if nobody needs to move hardware.');
+  else warn('HC_READWRITE', 'HikCentral is read/write: 6 write tools (PTZ, doors, alarm, download) are registered, and hc_api_call can reach the 90 write routes of the OpenAPI (confirmed:true + dry_run:false).', 'Set HIKCENTRAL_READONLY=1 if nobody needs to move hardware.');
 
   const to = Number(env.HIKCENTRAL_TIMEOUT_MS ?? 0);
   if (env.HIKCENTRAL_TIMEOUT_MS && (!Number.isFinite(to) || to < 1000)) {
@@ -170,7 +170,7 @@ function reportHpp(env) {
   if (/^(1|true|yes)$/i.test(env.HPP_READONLY ?? '')) {
     ok('HPP_READONLY', 'HPP_READONLY is on: hpp_device_add, hpp_defence_set and hpp_webhook_save are not registered, hpp_isapi_passthrough is GET-only.');
   } else {
-    warn('HPP_READWRITE', 'HikPartner Pro is read/write: 3 tools write to the cloud account and hpp_isapi_passthrough can send raw ISAPI writes to a remote recorder.', 'Set HPP_READONLY=1 to drop the writes and keep only the GET half of the passthrough.');
+    warn('HPP_READWRITE', 'HikPartner Pro is read/write: 3 tools write to the cloud account, hpp_api_call can reach the 40 write routes of the OpenAPI and hpp_isapi_passthrough can send raw ISAPI writes to a remote recorder.', 'Set HPP_READONLY=1 to drop the writes and keep only the GET half of the passthrough.');
   }
   if (!has(env, 'HPP_APP_KEY', 'HPP_APP_SECRET')) {
     add('info', 'HPP_NOT_CONFIGURED', 'hikpartnerpro-mcp is not configured (no HPP_APP_KEY / HPP_APP_SECRET). That is fine if you do not use this server.');
@@ -194,7 +194,7 @@ function reportDevice(env) {
   if (single) {
     reportHost(env, 'HIKDEVICE', 'ISAPI device');
     if (/^(1|true|yes)$/i.test(env.HIKDEVICE_READONLY ?? '')) ok('HD_READONLY', 'HIKDEVICE_READONLY is on: hd_reboot is not registered.');
-    else warn('HD_READWRITE', 'ISAPI is read/write: hd_reboot and hd_smart_test are registered.', 'Set HIKDEVICE_READONLY=1 to drop hd_reboot. Note it does not weaken the admin account itself.');
+    else warn('HD_READWRITE', 'ISAPI is read/write: hd_reboot, hd_smart_test and the channel/event writes are registered, and hd_isapi_call can PUT/POST/DELETE outside its denylist.', 'Set HIKDEVICE_READONLY=1 to drop hd_reboot and keep hd_isapi_call on GET. Note it does not weaken the admin account itself.');
     profiles.push({ name: '(from .env)', host: env.HIKDEVICE_HOST, user: env.HIKDEVICE_USER, hasPass: true });
   }
 
@@ -299,7 +299,7 @@ function checkBuild() {
   }
   // No BUILD_SHARED check here on purpose: this script itself imports
   // packages/shared/dist at the top, so "shared is not built" surfaces as the
-  // import error above ("Compilalo una vez: pnpm build") before any check runs.
+  // import error above ("Compilalo una vez: pnpm -r --if-present build") before any check runs.
 }
 
 // ---------------------------------------------------------------------------

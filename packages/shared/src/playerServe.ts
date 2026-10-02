@@ -45,12 +45,16 @@ export async function servePlayerHtml(html: string): Promise<ServedPlayer> {
   // One listener at a time: the previous page (and its URL) dies here.
   await close();
   const token = randomBytes(18).toString('hex');
+  // The page embeds a live stream URL: only the first GET gets it. A reload
+  // answers 404 and the caller asks hc_view_camera for a fresh page.
+  let consumed = false;
   const server = createServer((req, res) => {
-    if (req.method !== 'GET' || req.url !== `/${token}`) {
+    if (consumed || req.method !== 'GET' || req.url !== `/${token}`) {
       res.writeHead(404, { 'content-type': 'text/plain' });
       res.end('not found');
       return;
     }
+    consumed = true;
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
     res.end(html);
   });

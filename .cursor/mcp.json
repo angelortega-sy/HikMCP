@@ -1,0 +1,30 @@
+{
+  "mcpServers": {
+    "hikcentral": {
+      "command": "node",
+      "args": ["${workspaceFolder}/servers/hikcentral-mcp/dist/index.js"],
+      "env": {
+        "HIKCENTRAL_ENV_FILE": "${workspaceFolder}/.env",
+        "HIKCENTRAL_VIDEO_DIR": "${workspaceFolder}/.cache/hikmcp/videos",
+        "HIKMCP_KNOWLEDGE_DIR": "${workspaceFolder}/.knowledge"
+      }
+    },
+    "hikdevice": {
+      "command": "node",
+      "args": ["${workspaceFolder}/servers/hikdevice-mcp/dist/index.js"],
+      "env": {
+        "HIKDEVICE_ENV_FILE": "${workspaceFolder}/.env",
+        "HIKDEVICE_SECRET_DIR": "${workspaceFolder}/secrets",
+        "HIKMCP_KNOWLEDGE_DIR": "${workspaceFolder}/.knowledge"
+      }
+    },
+    "hikpartnerpro": {
+      "command": "node",
+      "args": ["${workspaceFolder}/servers/hikpartnerpro-mcp/dist/index.js"],
+      "env": {
+        "HPP_ENV_FILE": "${workspaceFolder}/.env",
+        "HIKMCP_KNOWLEDGE_DIR": "${workspaceFolder}/.knowledge"
+      }
+    }
+  }
+}

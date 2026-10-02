@@ -20,18 +20,40 @@ export function readConfig(env: NodeJS.ProcessEnv): HcConfig {
 // 'authorization' matters for the ISAPI client: a Digest header must never
 // reach an audit line.
 const SECRET_KEYS = ['appkey', 'secret', 'password', 'passwd', 'token', 'authorization'];
-export function redact(value: unknown, depth = 0): unknown {
+// The stream `authentication` and the HPP `validateCode` must reach the caller
+// (hc_video_download needs the former as input), but never the audit trail.
+const AUDIT_ONLY_KEYS = ['authentication', 'validatecode'];
+export function redactForAudit(value: unknown): unknown {
+  return redact(value, 0, [...SECRET_KEYS, ...AUDIT_ONLY_KEYS]);
+}
+export function redact(value: unknown, depth = 0, keys: readonly string[] = SECRET_KEYS): unknown {
   if (value === null || typeof value !== 'object') return value;
   if (depth > 6) return '[max-depth]';
-  if (Array.isArray(value)) return value.map(v => redact(v, depth + 1));
+  if (Array.isArray(value)) return value.map(v => redact(v, depth + 1, keys));
   return Object.fromEntries(Object.entries(value as Record<string, unknown>)
     .map(([k, v]) => {
       const low = k.toLowerCase();
-      return [k, SECRET_KEYS.some(s => low.includes(s)) ? '***' : redact(v, depth + 1)];
+      return [k, keys.some(s => low.includes(s)) ? '***' : redact(v, depth + 1, keys)];
     }));
 }
 
 type FetchFn = (url: string, init: RequestInit) => Promise<Response>;
+
+const TLS_CODES = /CERT|SELF_SIGNED|LEAF_SIGNATURE|UNABLE_TO_GET_ISSUER|ERR_TLS/i;
+
+/**
+ * undici reports every failure as "fetch failed" and hides the reason in
+ * `cause`. Without it a self-signed gateway and a dead one look identical.
+ */
+export function networkCauseHint(e: unknown): string {
+  const cause = (e as { cause?: { code?: string; message?: string } })?.cause;
+  const code = cause?.code;
+  if (!code) return '';
+  if (TLS_CODES.test(code)) {
+    return ` (${code}: TLS certificate not trusted). Fix: HIKCENTRAL_CA_FILE and NODE_EXTRA_CA_CERTS pointing at the same PEM, set before the server starts; NODE_TLS_REJECT_UNAUTHORIZED=0 only in a lab.`;
+  }
+  return ` (${code})`;
+}
 
 export async function hcPost(cfg: HcConfig, path: string, body: unknown, fetchFn: FetchFn = fetch): Promise<unknown> {
   const fullPath = `${ARTEMIS_PREFIX}${path}`;
@@ -45,7 +67,7 @@ export async function hcPost(cfg: HcConfig, path: string, body: unknown, fetchFn
       signal: AbortSignal.timeout(cfg.timeoutMs ?? 10_000),
     });
   } catch (e) {
-    throw new HcError('NETWORK', `Gateway unreachable at https://${cfg.host}: ${(e as Error).message}`);
+    throw new HcError('NETWORK', `Gateway unreachable at https://${cfg.host}: ${(e as Error).message}${networkCauseHint(e)}`);
   }
   if (!res.ok) throw new HcError(`HTTP_${res.status}`, `Gateway HTTP ${res.status} on ${path}`);
   let json: { code?: string; msg?: string; data?: unknown };

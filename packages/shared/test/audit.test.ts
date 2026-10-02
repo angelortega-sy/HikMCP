@@ -18,6 +18,14 @@ describe('auditLog', () => {
     expect(typeof entry.ts).toBe('string');
     expect(entry.args).toEqual({ cameraId: 'c1', appSecret: '***' });
   });
+  it('masks the stream authentication and validateCode that tool output keeps', () => {
+    const write = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    auditLog({ tool: 'hc_video_download', ok: true, ms: 1, args: { url: 'rtsp://x', authentication: 'stream-cred', nested: { validateCode: 'ABCDEF' } } });
+    const line = String(write.mock.calls[0][0]);
+    expect(line).not.toContain('stream-cred');
+    expect(line).not.toContain('ABCDEF');
+    expect(JSON.parse(line).args).toEqual({ url: 'rtsp://x', authentication: '***', nested: { validateCode: '***' } });
+  });
   it('marks failures', () => {
     const write = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
     auditLog({ tool: 'hc_snapshot', ok: false, ms: 3, error: 'HTTP_502' });

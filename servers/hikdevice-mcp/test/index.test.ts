@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AddressInfo } from 'node:net';
-import { isapiDelete, isapiGet, isapiPost, isapiPut, isapiStream, HcError, type DeviceConfig } from '@hikmcp/shared';
+import { isapiDelete, isapiGet, isapiPost, isapiPut, isapiRequest, isapiStream, HcError, type DeviceConfig } from '@hikmcp/shared';
 import { TOOL_DEFS, runTool, trackIdForChannel, visibleTools } from '../src/tools.js';
 
 vi.mock('@hikmcp/shared', async (importOriginal) => {
@@ -16,6 +16,7 @@ vi.mock('@hikmcp/shared', async (importOriginal) => {
     isapiPut: vi.fn(),
     isapiDelete: vi.fn(),
     isapiStream: vi.fn(),
+    isapiRequest: vi.fn(),
   };
 });
 
@@ -132,8 +133,8 @@ describe('TOOL_DEFS gate', () => {
     }
   });
 
-  it('exposes exactly the 26 hd_* tools', () => {
-    expect(TOOL_DEFS.map((t) => t.name)).toHaveLength(26);
+  it('exposes exactly the 27 hd_* tools', () => {
+    expect(TOOL_DEFS.map((t) => t.name)).toHaveLength(27);
   });
 
   it('lists the same tool names an integrator would expect', () => {
@@ -142,7 +143,7 @@ describe('TOOL_DEFS gate', () => {
       'hd_input_channels', 'hd_channel_status', 'hd_channel_search', 'hd_network_interfaces',
       'hd_net_check', 'hd_knowledge_search', 'hd_doctor', 'hd_storage_mounts', 'hd_record_tracks', 'hd_video_search',
       'hd_event_capabilities', 'hd_event_stream', 'hd_event_http_hosts', 'hd_event_watch', 'hd_event_http_test',
-      'hd_site_health', 'hd_event_subscribe', 'hd_event_http_set', 'hd_event_trigger_set', 'hd_channel_add',
+      'hd_isapi_call', 'hd_site_health', 'hd_event_subscribe', 'hd_event_http_set', 'hd_event_trigger_set', 'hd_channel_add',
       'hd_channel_remove', 'hd_smart_test', 'hd_reboot',
     ]);
   });
@@ -162,6 +163,41 @@ describe('TOOL_DEFS gate', () => {
   });
 });
 
+describe('hd_isapi_call', () => {
+  afterEach(() => vi.mocked(isapiRequest).mockReset());
+
+  it('runs a GET directly against the path isapiRequest expects', async () => {
+    vi.mocked(isapiRequest).mockResolvedValue({ Time: { timeMode: 'NTP' } });
+    const r = await runTool('hd_isapi_call', { uri: 'ISAPI/System/time' }, cfg) as { read: boolean; data: unknown };
+    expect(r.read).toBe(true);
+    expect(r.data).toEqual({ Time: { timeMode: 'NTP' } });
+    expect(vi.mocked(isapiRequest).mock.calls[0].slice(1, 3)).toEqual(['GET', '/System/time']);
+  });
+
+  it('keeps a PUT in dry_run until the caller confirms and opts out', async () => {
+    const put = { method: 'PUT', uri: 'ISAPI/System/time', body: '<Time><timeMode>NTP</timeMode></Time>' };
+    await expect(runTool('hd_isapi_call', put, cfg)).rejects.toThrow(/confirmed:true/);
+    const dry = await runTool('hd_isapi_call', { ...put, confirmed: true }, cfg) as { dry_run: boolean };
+    expect(dry.dry_run).toBe(true);
+    expect(isapiRequest).not.toHaveBeenCalled();
+    vi.mocked(isapiRequest).mockResolvedValue(null);
+    await runTool('hd_isapi_call', { ...put, confirmed: true, dry_run: false }, cfg);
+    expect(vi.mocked(isapiRequest).mock.calls[0].slice(1, 4)).toEqual(['PUT', '/System/time', put.body]);
+  });
+
+  it('sends a JSON body as an object, so it is not encoded twice', async () => {
+    vi.mocked(isapiRequest).mockResolvedValue(null);
+    await runTool('hd_isapi_call', { method: 'POST', uri: 'ISAPI/ContentMgmt/search', body: '{"a":1}' }, cfg);
+    expect(vi.mocked(isapiRequest).mock.calls[0][3]).toEqual({ a: 1 });
+  });
+
+  it('refuses writes in readonly, and the denylist even with confirmed', async () => {
+    await expect(runTool('hd_isapi_call', { method: 'PUT', uri: 'ISAPI/System/time', body: '<Time/>', confirmed: true, dry_run: false }, { ...cfg, readOnly: true })).rejects.toThrow(/READONLY/);
+    await expect(runTool('hd_isapi_call', { method: 'PUT', uri: 'ISAPI/ContentMgmt/Storage/hdd/1/format', confirmed: true, dry_run: false }, cfg)).rejects.toThrow(/Refused/);
+    expect(isapiRequest).not.toHaveBeenCalled();
+  });
+});
+
 describe('readonly enforcement', () => {
   it('hides the write tools when the device config is readonly', () => {
     expect(visibleTools({ ...cfg, readOnly: true })).toEqual([
@@ -169,12 +205,12 @@ describe('readonly enforcement', () => {
       'hd_input_channels', 'hd_channel_status', 'hd_channel_search', 'hd_network_interfaces',
       'hd_net_check', 'hd_knowledge_search', 'hd_doctor', 'hd_storage_mounts', 'hd_record_tracks', 'hd_video_search',
       'hd_event_capabilities', 'hd_event_stream', 'hd_event_http_hosts', 'hd_event_watch', 'hd_event_http_test',
-      'hd_site_health',
+      'hd_isapi_call', 'hd_site_health',
     ]);
   });
 
   it('shows every tool when not readonly', () => {
-    expect(visibleTools(cfg)).toHaveLength(26);
+    expect(visibleTools(cfg)).toHaveLength(27);
   });
 
   it('refuses to run hd_reboot in readonly mode even if called directly', async () => {
@@ -369,7 +405,7 @@ describe('hd_video_search', () => {
     vi.mocked(isapiPost).mockResolvedValue(SEARCH_OK);
     const out = await runTool('hd_video_search', win, cfg) as Record<string, unknown>;
     const [_, path, body] = lastPost();
-    expect(path).toBe('/ContentMgmt/search?TimeType=UTC');
+    expect(path).toBe('/ContentMgmt/search?TimeType=local');
     // The schema's real element name has one P: "searchResultPostion".
     expect(body).toContain('<searchResultPostion>0</searchResultPostion>');
     // channelId 8 becomes track 801. Sending 8 raw is what the device rejects.
@@ -413,31 +449,51 @@ describe('hd_video_search', () => {
     expect((out.segments as unknown[])).toHaveLength(1);
   });
 
-  it('converts a naive window from recorder local time to UTC using the device clock', async () => {
-    // The firmware IGNORES both TimeType and the offset (measured: a naive
-    // window and the same window with -06:00 return different results, and
-    // TimeType=local vs UTC return identical ones). So the conversion has to
-    // happen here or the search silently lands 6 hours off.
+  it('sends a naive window as recorder local digits and reports its real UTC', async () => {
+    // Measured 2026-10-02 against the gateway: the NVR labels and compares
+    // segments in LOCAL wall-clock digits followed by a fake Z. Converting
+    // local to real UTC (the old behaviour) missed by the offset.
     vi.mocked(isapiGet).mockResolvedValue(CLOCK_UTC_MINUS_6);
     vi.mocked(isapiPost).mockResolvedValue(SEARCH_OK);
     const out = await runTool('hd_video_search',
       { channelId: 8, startTime: '2017-03-14T05:00:00', endTime: '2017-03-14T06:00:00' }, cfg) as Record<string, unknown>;
     expect(lastGet()?.[1]).toBe('/System/time');
-    expect(lastPost()[2]).toContain('<startTime>2017-03-14T11:00:00Z</startTime>');
-    expect(lastPost()[2]).toContain('<endTime>2017-03-14T12:00:00Z</endTime>');
+    expect(lastPost()[2]).toContain('<startTime>2017-03-14T05:00:00Z</startTime>');
+    expect(lastPost()[2]).toContain('<endTime>2017-03-14T06:00:00Z</endTime>');
+    expect(out.searched_window_device).toEqual({ start: '2017-03-14T05:00:00Z', end: '2017-03-14T06:00:00Z' });
     expect(out.searched_window_utc).toEqual({ start: '2017-03-14T11:00:00Z', end: '2017-03-14T12:00:00Z' });
     expect(out.recorder_clock_at_query).toMatch(/-06:00/);
-    expect(String(out.time_interpreted_as)).toBe('recorder local time (recorder clock is UTC-06:00)');
+    expect(String(out.time_interpreted_as)).toBe('recorder local time as written (recorder clock is UTC-06:00)');
   });
 
-  it('normalises an offset timestamp to UTC too, instead of sending it raw', async () => {
-    // Same instant, written with an explicit offset. Sent verbatim this is the
-    // silent 6-hour miss: measured 0 matches for the one that should hit.
+  it('annotates each segment label with its real local and UTC time', async () => {
+    vi.mocked(isapiGet).mockResolvedValue(CLOCK_UTC_MINUS_6);
+    vi.mocked(isapiPost).mockResolvedValue(SEARCH_OK);
+    const out = await runTool('hd_video_search', { channelId: 8, startTime: '2017-03-14T10:00:00', endTime: '2017-03-14T12:00:00' }, cfg) as Record<string, unknown>;
+    const seg = (out.segments as Array<Record<string, unknown>>)[0];
+    expect(seg.start_time).toBe('2017-03-14T10:32:01Z');
+    expect(seg.start_local).toBe('2017-03-14T10:32:01-06:00');
+    expect(seg.start_utc).toBe('2017-03-14T16:32:01Z');
+  });
+
+  it('takes the recorder offset from localTime, not from the machine running the server', async () => {
+    vi.mocked(isapiGet).mockResolvedValue({ ...CLOCK_UTC_MINUS_6, localTime: '2017-03-14T05:00:00+09:30' });
+    vi.mocked(isapiPost).mockResolvedValue(SEARCH_OK);
+    const out = await runTool('hd_video_search', { channelId: 8, startTime: '2017-03-14T00:00:00Z', endTime: '2017-03-14T01:00:00Z' }, cfg) as Record<string, unknown>;
+    expect(lastPost()[2]).toContain('<startTime>2017-03-14T09:30:00Z</startTime>');
+    expect(String(out.time_interpreted_as)).toMatch(/UTC\+09:30/);
+  });
+
+  it('converts an offset timestamp to recorder local digits instead of sending it raw', async () => {
+    // Sent verbatim, the offset is ignored by the firmware: measured 0 matches.
     vi.mocked(isapiGet).mockResolvedValue(CLOCK_UTC_MINUS_6);
     vi.mocked(isapiPost).mockResolvedValue(SEARCH_OK);
     await runTool('hd_video_search',
+      { channelId: 8, startTime: '2017-03-14T11:00:00Z', endTime: '2017-03-14T12:00:00Z' }, cfg);
+    expect(lastPost()[2]).toContain('<startTime>2017-03-14T05:00:00Z</startTime>');
+    await runTool('hd_video_search',
       { channelId: 8, startTime: '2017-03-14T05:00:00-06:00', endTime: '2017-03-14T06:00:00-06:00' }, cfg);
-    expect(lastPost()[2]).toContain('<startTime>2017-03-14T11:00:00Z</startTime>');
+    expect(lastPost()[2]).toContain('<startTime>2017-03-14T05:00:00Z</startTime>');
     expect(lastPost()[2]).not.toContain('-06:00');
   });
 
@@ -449,23 +505,16 @@ describe('hd_video_search', () => {
     const out = await runTool('hd_video_search',
       { channelId: 8, startTime: '2017-03-14T05:00:00', endTime: '2017-03-14T06:00:00' }, cfg) as Record<string, unknown>;
     expect(String(out.time_interpreted_as)).toMatch(/offset unknown/);
-    // Read as UTC, which is what the firmware would have done anyway.
+    // Digits as written: for naive input that is exactly right.
     expect(lastPost()[2]).toContain('<startTime>2017-03-14T05:00:00Z</startTime>');
+    expect(out.searched_window_utc).toBeNull();
   });
 
-  it('does not read the clock for a window that is already zoned', async () => {
-    vi.mocked(isapiPost).mockResolvedValue(SEARCH_OK);
-    await runTool('hd_video_search', win, cfg);
-    expect(vi.mocked(isapiGet)).not.toHaveBeenCalled();
-  });
-
-  it('lets timeZone force the reading of a naive window', async () => {
+  it('lets timeZone:"UTC" read a naive window as an instant', async () => {
     vi.mocked(isapiGet).mockResolvedValue(CLOCK_UTC_MINUS_6);
     vi.mocked(isapiPost).mockResolvedValue(SEARCH_OK);
     await runTool('hd_video_search',
-      { channelId: 8, startTime: '2017-03-14T05:00:00', endTime: '2017-03-14T06:00:00', timeZone: 'UTC' }, cfg);
-    // timeZone UTC = take the digits at face value, and skip the clock read.
-    expect(vi.mocked(isapiGet)).not.toHaveBeenCalled();
+      { channelId: 8, startTime: '2017-03-14T11:00:00', endTime: '2017-03-14T12:00:00', timeZone: 'UTC' }, cfg);
     expect(lastPost()[2]).toContain('<startTime>2017-03-14T05:00:00Z</startTime>');
   });
 
@@ -588,9 +637,15 @@ describe('hd_reboot is double-gated', () => {
     expect(isapiPut).not.toHaveBeenCalled();
   });
 
-  it('reboot really is a PUT once confirmed', async () => {
+  it('confirmed:true alone is a dry_run: the default never reboots', async () => {
+    vi.mocked(isapiPut).mockClear();
+    const r = await runTool('hd_reboot', { confirmed: true }, cfg) as { dry_run: boolean };
+    expect(r.dry_run).toBe(true);
+    expect(isapiPut).not.toHaveBeenCalled();
+  });
+  it('reboot really is a PUT once confirmed with dry_run:false', async () => {
     vi.mocked(isapiPut).mockResolvedValue({});
-    await runTool('hd_reboot', { confirmed: true }, cfg);
+    await runTool('hd_reboot', { confirmed: true, dry_run: false }, cfg);
     const calls = vi.mocked(isapiPut).mock.calls;
     const call = calls[calls.length - 1]!;
     expect(call[1]).toBe('/System/reboot');
@@ -1595,9 +1650,20 @@ describe('channels: adopting a camera the recorder can already reach', () => {
     expect(r.body).toContain('<srcInputPort>3</srcInputPort>');
     expect(r.body).toContain('<managePortNo>8000</managePortNo>');
     expect(r.body).toContain('<userName>admin</userName>');
-    // Escaped, never concatenated raw into the document.
-    expect(r.body).toContain('<password>p&amp;ss&quot;word</password>');
+    // The preview goes back to the model: the camera password never does.
+    expect(r.body).toContain('<password>***</password>');
+    expect(r.body).not.toContain('p&amp;ss');
     expect(isapiPut).not.toHaveBeenCalled();
+  });
+
+  it('escapes the real password in the document it sends', async () => {
+    vi.mocked(isapiPut).mockResolvedValue({ statusCode: 1, statusString: 'OK' });
+    await runTool(
+      'hd_channel_add',
+      { id: 3, ipAddress: '192.168.254.20', user: 'admin', password: 'p&ss"word', confirmed: true, dry_run: false },
+      cfg,
+    );
+    expect(String(vi.mocked(isapiPut).mock.calls.at(-1)?.[2])).toContain('<password>p&amp;ss&quot;word</password>');
   });
 
   it('PUTs the single channel node once confirmed, with a hostname instead of an IP', async () => {

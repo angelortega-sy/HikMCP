@@ -17,6 +17,7 @@ export const TOOL_NAMES = [
   'hpp_webhook_query',
   'hpp_webhook_save',
   'hpp_isapi_passthrough',
+  'hpp_api_call',
   'hpp_doctor',
 ] as const;
 

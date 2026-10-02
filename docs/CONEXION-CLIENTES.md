@@ -179,9 +179,15 @@ de `LOCALAPPDATA`.
 
 ## 3. Cursor
 
-Cursor usa el mismo bloque `mcpServers` de Claude Desktop, así que el
-contenido de la sección 2.2 se copia tal cual. Solo cambian el archivo y cómo se
-recarga:
+**Abriendo el repo en Cursor no hay que configurar nada:** `.cursor/mcp.json`
+(commiteado, sin credenciales) ya declara `hikcentral`, `hikdevice` y
+`hikpartnerpro` con rutas `${workspaceFolder}`, y cada server lee `.env` y
+`secrets/` del repo. Solo hace falta `pnpm bootstrap` antes (sin `dist/` no
+arrancan) y activar los tres en **Settings → MCP**.
+
+Para usarlos desde otro proyecto, Cursor acepta el mismo bloque `mcpServers`
+de Claude Desktop, así que el contenido de la sección 2.2 se copia tal cual en
+el archivo global:
 
 | Sistema | Archivo |
 | --- | --- |

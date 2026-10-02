@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { auditLog, blankDeclaredValues, fetchPage, Findings, HppError, readonlyFinding, searchManuals, type HppClient } from '@hikmcp/shared';
+import { auditLog, blankDeclaredValues, capPayload, fetchPage, findHppEndpoint, Findings, HPP_ENDPOINTS, HppError, nearestPaths, readonlyFinding, searchManuals, type HppClient, type HppEndpoint } from '@hikmcp/shared';
 import { pollEvents } from './events.js';
 
 export interface RunToolDeps { client: HppClient | null; readOnly?: boolean; }
@@ -88,6 +88,27 @@ export const transparentBody = z.object({
   dry_run: z.boolean().default(true),
 });
 
+// hpp_api_call: any documented cloud route without a curated tool. The
+// catalogue (generated from the OpenAPI guide) decides read vs write. The MQ
+// trio stays with hpp_events_poll: a raw messages/offset call would consume or
+// ACK events behind the poller's back.
+export const apiCallBody = z.object({
+  path: z.string().min(4).max(200),
+  body: z.record(z.string(), z.unknown()).default({}),
+  confirmed: z.boolean().default(false),
+  dry_run: z.boolean().default(true),
+});
+
+export function resolveApiCall(path: string): HppEndpoint {
+  const ep = findHppEndpoint(path);
+  if (!ep) {
+    const near = nearestPaths(path, HPP_ENDPOINTS);
+    throw new Error(`Refused: '${path}' is not a documented HPP cloud route (OpenAPI guide). ${near.length ? `Closest: ${near.join(', ')}. ` : ''}Find the exact path with hpp_knowledge_search.`);
+  }
+  if (/^\/v1\/mq\//.test(ep.path)) throw new Error(`Refused: ${ep.path} belongs to hpp_events_poll, which subscribes, reads and ACKs as one unit.`);
+  return ep;
+}
+
 // hpp_doctor: the cloud's own trap list, same shape and same reasoning as
 // hc_doctor/hd_doctor. This server has three ways to fail that a client cannot
 // see and cannot guess: the AppKey is provisioned for a different region (the
@@ -170,7 +191,7 @@ export async function runTool(name: string, args: Record<string, unknown>, deps:
     // work with zero credentials, so it never needs a client.
     if (name === 'hpp_knowledge_search') {
       const p = knowledgeBody.parse(args);
-      const data = searchManuals(p.query, { docPrefix: 'HikPartnerPro', topK: p.topK });
+      const data = searchManuals(p.query, { docPrefix: 'HikPartnerPro', topK: p.topK, endpoints: HPP_ENDPOINTS });
       auditLog({ tool: name, ok: true, ms: Date.now() - start, args });
       return data;
     }
@@ -190,6 +211,18 @@ export async function runTool(name: string, args: Record<string, unknown>, deps:
     if (deps.readOnly && name === 'hpp_isapi_passthrough' && String((args as { method?: string }).method ?? 'GET') !== 'GET') {
       throw new Error(`Refused: server runs with HPP_READONLY=1, hpp_isapi_passthrough is limited to GET; '${String((args as { method?: string }).method)}' would write to the remote device.`);
     }
+    if (name === 'hpp_api_call') {
+      const p = apiCallBody.parse(args);
+      const ep = resolveApiCall(p.path);
+      if (!ep.read) {
+        if (deps.readOnly) throw new Error(`Refused: server runs with HPP_READONLY=1 and ${ep.path} (${ep.name}) changes the partner cloud account.`);
+        if (!p.confirmed) throw new Error(`Refused: ${ep.path} (${ep.name}) changes the partner cloud account. Retry with confirmed:true after explicit user approval; it runs as dry_run until you also pass dry_run:false.`);
+        if (p.dry_run) {
+          auditLog({ tool: name, ok: true, ms: Date.now() - start, args });
+          return { dry_run: true, endpoint: { path: ep.path, name: ep.name, read: ep.read }, path: p.path, body: p.body, note: 'Nothing was sent.' };
+        }
+      }
+    }
     if (!deps.client) throw new HppError('AUTH', 'HPP client not configured (set HPP_APP_KEY and HPP_APP_SECRET).');
     const data = await runInner(name, args, deps.client);
     auditLog({ tool: name, ok: true, ms: Date.now() - start, args });
@@ -202,6 +235,13 @@ export async function runTool(name: string, args: Record<string, unknown>, deps:
 
 async function runInner(name: string, args: Record<string, unknown>, client: HppClient): Promise<unknown> {
   switch (name) {
+    case 'hpp_api_call': {
+      // Gates (catalogue, READONLY, confirmed, dry_run) already ran in runTool.
+      const p = apiCallBody.parse(args);
+      const ep = resolveApiCall(p.path);
+      const path = p.path.trim().split('?')[0].replace(/^\/api\/hpcgw(?=\/)/i, '').replace(/\/+$/, '');
+      return { endpoint: { path: ep.path, name: ep.name, read: ep.read }, data: capPayload(await client.hppPost(path, p.body)) };
+    }
     case 'hpp_whoami': {
       // ensureAuth, not currentAuth: this is the first tool anyone calls, so it
       // must be the one that goes and gets a token instead of complaining.
@@ -262,7 +302,7 @@ async function runInner(name: string, args: Record<string, unknown>, client: Hpp
           dry_run: true,
           path,
           method: 'POST',
-          body,
+          body: { ...body, deviceList: body.deviceList.map((d) => ({ ...d, validateCode: '***' })) },
           note: 'Nothing was sent. The validate code is the one printed on the device label; dry_run is the safe way to check the shape first.',
         };
       }

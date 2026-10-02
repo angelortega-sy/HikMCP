@@ -3,7 +3,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
 import { createHppClient, loadEnvFile, readHppConfig, redact, VERSION, type HppClient } from '@hikmcp/shared';
-import { runTool, deviceAddBody, knowledgeBody, siteHealthBody, defenceGetBody, defenceSetBody, webhookSaveBody, transparentBody, doctorBody, isHppWriteTool, hppReadOnlyEnv } from './tools.js';
+import { runTool, deviceAddBody, knowledgeBody, siteHealthBody, defenceGetBody, defenceSetBody, webhookSaveBody, transparentBody, apiCallBody, doctorBody, isHppWriteTool, hppReadOnlyEnv } from './tools.js';
 import { TOOL_NAMES } from './toolNames.js';
 
 // See hikcentral-mcp: clients spawn us without operator secrets, so a .env
@@ -37,7 +37,7 @@ function readHppConfigSafe(env: NodeJS.ProcessEnv) {
 const getClient = (): HppClient => (client ??= createHppClient(readHppConfig(process.env)));
 
 const annFor = (name: string) => {
-  const isWrite = name === 'hpp_device_add' || name === 'hpp_defence_set' || name === 'hpp_webhook_save' || name === 'hpp_isapi_passthrough';
+  const isWrite = name === 'hpp_device_add' || name === 'hpp_defence_set' || name === 'hpp_webhook_save' || name === 'hpp_isapi_passthrough' || name === 'hpp_api_call';
   const isLocal = name === 'hpp_knowledge_search';
   return {
     title: name,
@@ -85,7 +85,7 @@ wrap('hpp_device_info', deviceSerial, 'hpp_device_info (HikPartner Pro) — firm
 wrap('hpp_upgrade_state', deviceSerial, 'hpp_upgrade_state (HikPartner Pro) — estado y progreso de actualizacion de firmware de un equipo.');
 wrap('hpp_events_poll', {}, 'hpp_events_poll (HikPartner Pro) — drena la cola de eventos de alarma (subscribe -> messages -> offset) y devuelve hasta 100 eventos. duplicate_risk=true significa que el ACK fallo y el lote puede repetirse.');
 wrap('hpp_alarm_picture', { deviceSerial: z.string().min(1), channelNo: z.number().int().min(1) }, 'hpp_alarm_picture (HikPartner Pro) — URL de la foto de evidencia de una alarma. La imagen puede venir cifrada (isEncrypt); devuelve la URL, no la imagen.');
-wrapLocal('hpp_knowledge_search', knowledgeBody.shape, 'hpp_knowledge_search (HikPartner Pro) — offline lexical search over the local HPP manual corpus (.knowledge/raw). No cloud, no credentials. Answers error codes, endpoint names and field contracts from the official docs.');
+wrapLocal('hpp_knowledge_search', knowledgeBody.shape, 'hpp_knowledge_search (HikPartner Pro) — offline BM25 search over the HPP manuals (.knowledge/raw) and the versioned catalogue of 60 OpenAPI routes. No cloud, no credentials. Spanish or English questions work (domain synonyms), exact codes rank highest. endpoints[] gives the route to pass to hpp_api_call (read:false = write); it answers even without the manual corpus.');
 wrap('hpp_device_add', deviceAddBody.shape, 'hpp_device_add (HikPartner Pro) — WRITE: registra un equipo en un sitio de la cuenta cloud (POST /v2/device/add) a partir del deviceSerial y el validateCode impresos en la etiqueta del equipo. Une el equipo al siteId indicado. Exige confirmed:true y por defecto corre en dry_run (imprime el cuerpo exacto sin enviarlo). El validateCode no se devuelve nunca. Comprueba el siteId real con hpp_site_list antes de usarlo.');
 wrap('hpp_site_health', siteHealthBody.shape, 'hpp_site_health (HikPartner Pro) — salud del parque cloud AGREGADA desde device/list (el endpoint site/health/report fue eliminado en la guia V2.15.500): conteos online/offline/unknown por sitio, con seriales offline. deviceOnlineStatus 2 o ausente = unknown, nunca offline. Sin siteId agrega todo el parque. Sin telemetria de disco: para HDD usa hd_* contra el equipo local.');
 wrap('hpp_defence_get', defenceGetBody.shape, 'hpp_defence_get (HikPartner Pro) — modo de armado actual (DEVICE_DEFENCE/MUTE_DEFENCE/DISARM) de uno o varios equipos. currentMode null (fallo de lectura) = unknown, no DISARM.');
@@ -93,6 +93,7 @@ wrap('hpp_defence_set', defenceSetBody.shape, 'hpp_defence_set (HikPartner Pro) 
 wrap('hpp_webhook_query', {}, 'hpp_webhook_query (HikPartner Pro) — configuracion actual del push webhook (callbackUrl/retryTimes/retryDelay). Incompatible con el poll MQ (hpp_events_poll) en la misma AppKey: solo uno de los dos recibe eventos.');
 wrap('hpp_webhook_save', webhookSaveBody.shape, 'hpp_webhook_save (HikPartner Pro) — WRITE: guarda el push webhook (una sola config por cuenta, callbackUrl obligatoriamente https). Exige confirmed:true y por defecto corre en dry_run. Activarlo corta hpp_events_poll en la misma AppKey. signSecret no se expone: la nube usa el SK si se omite.');
 wrap('hpp_isapi_passthrough', transparentBody.shape, 'hpp_isapi_passthrough (HikPartner Pro) — ISAPI transparente a un equipo remoto por cloud (GET/PUT/POST/DELETE + header X-Devserial, cuerpo crudo XML/JSON). Handoff para hd_*: llega donde no hay red local al equipo. PUT/POST/DELETE exigen confirmed:true y van en dry_run por defecto; GET es lectura directa. raw:true = el equipo respondio fuera del envelope HPP (ISAPI tal cual). Con HPP_READONLY=1 esta tool queda limitada a GET.');
+wrap('hpp_api_call', apiCallBody.shape, 'hpp_api_call (HikPartner Pro) — llama CUALQUIER ruta documentada de la OpenAPI cloud (60 de la guia V2.15.500: sitios, equipos, ARC, hot spare, audio, instaladores...) que no tenga tool propia. path relativo a /api/hpcgw (ej. /v1/site/sitemanagers); las rutas con {id} se pasan con el id real. Descubre rutas con hpp_knowledge_search (kind:"endpoint"). Lecturas directas; escrituras exigen confirmed:true, van en dry_run por defecto y HPP_READONLY=1 las rechaza. La cola MQ queda en hpp_events_poll.');
 wrapDoctor('hpp_doctor', doctorBody.shape, 'hpp_doctor (HikPartner Pro) — por que este server no contesta contra la nube. Solo lectura y NO necesita credenciales: cada check devuelve un finding con code, severity, message y fix, nunca lanza (un doctor que revienta con la config rota es useless justo cuando se necesita). Revisa AppKey/SecretKey declarados pero vacios, si se pudo construir el cliente, si hay constantes de HPP puestas como variables de entorno (HPP_TIMEOUT_MS y familia: se ignoran, dan false confianza) y el modo HPP_READONLY con las tools que deja fuera. Con probe:true pide un token una vez: es lo unico que detecta un AppKey de OTRA region (el host del token es fijo pero areaDomain lo devuelve la llamada, asi que una region equivocada se ve como bloque de datos vacio y no como error) o una clave revocada, y no toca sitios ni equipos. Nunca imprime valores de secretos.');
 
 server.prompt('resumen-sitios', 'Resumen del parque HPP: sitios y equipos online/offline.', {}, async () => ({

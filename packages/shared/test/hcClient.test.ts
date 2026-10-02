@@ -112,3 +112,16 @@ describe('hcClient', () => {
     expect(JSON.stringify(redact(deep))).not.toContain('deep-secret');
   });
 });
+
+describe('hcPost network errors', () => {
+  it('surfaces the hidden TLS cause and the fix', async () => {
+    const err = Object.assign(new TypeError('fetch failed'), { cause: { code: 'UNABLE_TO_VERIFY_LEAF_SIGNATURE' } });
+    const fetchFn = vi.fn(async () => { throw err; });
+    await expect(hcPost({ host: 'gw', appKey: 'k', appSecret: 's' }, '/api/common/v1/version', {}, fetchFn)).rejects.toThrow(/UNABLE_TO_VERIFY_LEAF_SIGNATURE.*HIKCENTRAL_CA_FILE/);
+  });
+  it('names a non-TLS cause without the TLS advice', async () => {
+    const err = Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNREFUSED' } });
+    const fetchFn = vi.fn(async () => { throw err; });
+    await expect(hcPost({ host: 'gw', appKey: 'k', appSecret: 's' }, '/x', {}, fetchFn)).rejects.toThrow(/\(ECONNREFUSED\)$/);
+  });
+});

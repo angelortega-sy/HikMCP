@@ -3,7 +3,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
 import { createDeviceProfileLoader, loadEnvFile, redact, VERSION, type DeviceProfile } from '@hikmcp/shared';
-import { TOOL_DEFS, channelAddBody, channelRemoveBody, channelSearchBody, doctorBody, eventStreamBody, eventSubscribeBody, eventTriggerSetBody, eventWatchBody, healthBody, httpHostSetBody, httpHostTestBody, httpHostsBody, knowledgeBody, netCheckBody, rebootBody, runTool, smartBody, videoSearchBody, visibleTools } from './tools.js';
+import { TOOL_DEFS, channelAddBody, channelRemoveBody, channelSearchBody, doctorBody, eventStreamBody, eventSubscribeBody, eventTriggerSetBody, eventWatchBody, healthBody, httpHostSetBody, httpHostTestBody, httpHostsBody, isapiCallBody, knowledgeBody, netCheckBody, rebootBody, runTool, smartBody, videoSearchBody, visibleTools } from './tools.js';
 
 // MCP clients spawn us with their own environment, which usually lacks operator
 // secrets. Fall back to a .env file; real process env always wins.
@@ -34,7 +34,9 @@ const server = new McpServer({ name: 'hikdevice-mcp', version: VERSION });
 const dev = { device: z.string().optional() };
 const annFor = (name: string) => {
   const def = TOOL_DEFS.find((t) => t.name === name);
-  const isWrite = def?.write ?? false;
+  // A hybrid tool reads or writes depending on the request, so it must not
+  // advertise readOnlyHint: clients use that hint to skip the approval prompt.
+  const isWrite = (def?.write ?? false) || (def as { hybrid?: boolean } | undefined)?.hybrid === true;
   const isLocal = name.endsWith('_knowledge_search');
   return {
     title: name,
@@ -82,6 +84,7 @@ if (visible.has('hd_event_stream')) wrap('hd_event_stream', { ...eventStreamBody
 if (visible.has('hd_event_http_hosts')) wrap('hd_event_http_hosts', { ...httpHostsBody.shape, ...dev });
 if (visible.has('hd_event_watch')) wrap('hd_event_watch', { ...eventWatchBody.shape, ...dev });
 if (visible.has('hd_event_http_test')) wrap('hd_event_http_test', { ...httpHostTestBody.shape, ...dev });
+if (visible.has('hd_isapi_call')) wrap('hd_isapi_call', { ...isapiCallBody.shape, ...dev });
 if (visible.has('hd_site_health')) wrap('hd_site_health', { ...healthBody.shape, ...dev });
 if (visible.has('hd_event_subscribe')) wrap('hd_event_subscribe', { ...eventSubscribeBody.shape, ...dev });
 if (visible.has('hd_event_http_set')) wrap('hd_event_http_set', { ...httpHostSetBody.shape, ...dev });

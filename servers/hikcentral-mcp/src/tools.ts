@@ -1,9 +1,9 @@
-import { mkdirSync, readdirSync, unlinkSync, writeFileSync } from 'node:fs';
+import { createWriteStream, mkdirSync, readdirSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { z } from 'zod';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
-import { auditLog, blankDeclaredValues, describeProtocol, Findings, hostProblem, hcPost, hcPostPaged, isOrderedWindow, normalizeGatewayTime, readonlyFinding, renderPlayerHtml, readConfig, readProfiles, resolveProfile, searchManuals, servePlayerHtml, tcpProbe, type HcConfig, type HcProfile, type ServedPlayer } from '@hikmcp/shared';
+import { auditLog, blankDeclaredValues, capPayload, describeProtocol, findHcEndpoint, Findings, HC_ENDPOINTS, nearestPaths, hostProblem, hcPost, hcPostPaged, isOrderedWindow, normalizeGatewayTime, readonlyFinding, renderPlayerHtml, readConfig, readProfiles, resolveProfile, searchManuals, servePlayerHtml, tcpProbe, type HcConfig, type HcProfile, type ServedPlayer } from '@hikmcp/shared';
 import { runSiteHealth, siteHealthBody, gatewayState } from './siteHealth.js';
 
 export { siteHealthBody };
@@ -35,16 +35,17 @@ export const TOOL_DEFS = [
   { name: 'hc_vehicle_group_list', write: false, description: 'hc_vehicle_group_list (HikCentral) — grupos de vehiculos configurados, para saber contra que grupo comparar una matricula.' },
   { name: 'hc_vehicle_search', write: false, description: 'hc_vehicle_search (HikCentral) — busca vehiculos por matricula y ventana temporal en el historico del sitio.' },
   { name: 'hc_video_playback_urls', write: false, description: 'hc_video_playback_urls (HikCentral) — TRAMO YA GRABADO (a diferencia de hc_view_camera, que es EN VIVO). MEDIDO 2026-10-02 CON curl: el m3u8 de lo GRABADO da 404 en esta instalacion del gateway (misma URL cacheada para ventanas distintas); el HLS EN VIVO del mismo media server da 200 con CORS *. Es un defecto del gateway, no de esta tool. SIEMPRE entrega el campo list con los tramos reales (horas y tamano, y coincide con el grabador) y NUNCA entregues la url muerta como si funcionara. cameraIndexCode es el id del GATEWAY (sale de hc_camera_list), los tiempos van sin Z ni ms, y el default protocol es rtsp.' },
-  { name: 'hc_video_download_status', write: false, description: 'hc_video_download_status (HikCentral) — estado de una descarga de video en curso. La ventana de descarga del gateway es de 60 s como maximo.' },
+  { name: 'hc_video_download_status', write: false, description: 'hc_video_download_status (HikCentral) — estado de una descarga de video en curso (percent, url). Con save:true y percent 100 baja el clip del propio gateway a .cache/hikmcp/videos (o HIKCENTRAL_VIDEO_DIR) y devuelve file y bytes; tope 200 MB y 120 s. La ventana de descarga del gateway es de 60 s como maximo.' },
   { name: 'hc_video_download', write: true, description: 'hc_video_download (HikCentral) — WRITE: pide al gateway descargar un tramo a disco/storage. Exige confirmed:true y dry_run por defecto. La descarga es asincrona: luego se consulta con hc_video_download_status.' },
   { name: 'hc_region_list', write: false, description: 'hc_region_list (HikCentral) — regiones/areas del sitio. Las claves vienen en MINUSCULAS, no como en el ejemplo del YAML del fabricante.' },
   { name: 'hc_region_cameras', write: false, description: 'hc_region_cameras (HikCentral) — cameras que pertenecen a una region. Sirve para acotar la busqueda cuando el sitio es grande.' },
-  { name: 'hc_site_list', write: false, description: 'hc_site_list (HikCentral) — sitios accesibles con la credencial actual, con su siteID. Sirve para saber que sitio问到 antes de tocar nada.' },
+  { name: 'hc_site_list', write: false, description: 'hc_site_list (HikCentral) — sitios accesibles con la credencial actual, con su siteID. Sirve para saber en que sitio estas antes de tocar nada.' },
   { name: 'hc_record_server_list', write: false, description: 'hc_record_server_list (HikCentral) — servidores de grabacion del sitio y su espacio en disco. OJO: el gateway no expone el espacio del disco local del equipo (eso es hd_storage_checks por ISAPI).' },
   { name: 'hc_event_search', write: false, description: 'hc_event_search (HikCentral) — busca eventos del sitio por tipo y ventana temporal. Cero resultados NO prueba que no pasara nada: el filtro de tipos es explicito, asi que siempre reporta los codigos que consultaste.' },
   { name: 'hc_event_subscribe', write: true, description: 'hc_event_subscribe (HikCentral) — WRITE: empieza a recibir eventos del sitio (stream de alarmas). Exige confirmed:true y dry_run por defecto. Hay que cerrarlo despues con hc_event_unsubscribe o el gateway sigue empujando.' },
   { name: 'hc_event_unsubscribe', write: true, description: 'hc_event_unsubscribe (HikCentral) — WRITE: corta la suscripcion de eventos abierta con hc_event_subscribe. Exige confirmed:true y dry_run por defecto.' },
-  { name: 'hc_knowledge_search', write: false, description: 'hc_knowledge_search (HikCentral) — busqueda LEXICAL (no semantica) en los manuales de HikCentral que hay en doc/, sin conexion ni credenciales. Dale el codigo o el endpoint exacto, no una descripcion en lenguaje natural.' },
+  { name: 'hc_knowledge_search', write: false, description: 'hc_knowledge_search (HikCentral) — busqueda offline (BM25, sin conexion ni credenciales) en los manuales de HikCentral y en el catalogo de 234 rutas OpenAPI. Acepta preguntas en espanol o ingles (sinonimos de dominio: grabacion, puerta, matricula...) y codigos exactos. endpoints[] trae la ruta lista para hc_api_call (read:false = escritura).' },
+  { name: 'hc_api_call', write: false, hybrid: true, description: 'hc_api_call (HikCentral) — llama CUALQUIER endpoint documentado del gateway (234 del openapi-api.yaml: visitantes, personas, niveles de acceso, parking, FRS, alarmas I/O...) que no tenga tool propia. Descubre la ruta y el body de ejemplo con hc_knowledge_search (resultados kind:"endpoint"). Solo acepta rutas del catalogo. Las de LECTURA corren directo; las de ESCRITURA exigen confirmed:true, corren en dry_run por defecto y HIKCENTRAL_READONLY=1 las rechaza. Si existe una tool curada (hc_camera_list, hc_door_control...), usa esa.' },
   { name: 'hc_doctor', write: false, description: 'hc_doctor (HikCentral) — por que este server no contesta. Solo lectura y NO necesita credenciales: cada check devuelve un hallazgo con su fix. Cubre variables declaradas pero vacias, perfiles, HIKCENTRAL_CA_FILE sin NODE_EXTRA_CA_CERTS (la CA nunca se usa), NODE_TLS_REJECT_UNAUTHORIZED, audit que se va a stderr porque no hay HIKCENTRAL_AUDIT_FILE, el timeout de 10 s por defecto y si HIKCENTRAL_READONLY=1 esta ocultando las 6 escrituras. probe:true firma una peticion real y detecta el reloj desfasado (la firma HMAC lleva timestamp). Nunca imprime secretos.' },
 ] as const;
 
@@ -91,7 +92,7 @@ export const ptzBody = z.object({
   stop: z.boolean().default(false),
   speed: z.number().int().min(20).max(60).default(40),
   confirmed: z.boolean(),
-  dry_run: z.boolean().default(false),
+  dry_run: z.boolean().default(true),
 });
 
 // YAML /api/acs/v1/door/doControl: up to 10 doors per call.
@@ -102,7 +103,7 @@ export const doorBody = z.object({
   controlType: z.number().int().min(0).max(3),
   controlDirection: z.number().int().min(0).max(1).default(0),
   confirmed: z.boolean(),
-  dry_run: z.boolean().default(false),
+  dry_run: z.boolean().default(true),
 });
 
 // YAML /api/eventService/v1/generalEventRule/triggerAlarm (minVersion V2.0.0).
@@ -114,7 +115,7 @@ export const alarmBody = z.object({
   triggerPopupWindows: z.number().int().min(0).max(1).default(0),
   linkCameraList: z.array(z.object({ cameraIndexCode: z.string(), recordType: z.number().int().optional() })).default([]),
   confirmed: z.boolean(),
-  dry_run: z.boolean().default(false),
+  dry_run: z.boolean().default(true),
 });
 
 // YAML /api/resource/v1/person/personList (pageSize 1-500, PII in results:
@@ -243,6 +244,67 @@ export const eventSearchBody = z.object({
 // span here turns an opaque gateway error into an actionable message.
 export const DOWNLOAD_MAX_WINDOW_MS = 60_000;
 
+export const downloadStatusBody = z.object({
+  downloadID: z.union([z.string(), z.number()]),
+  save: z.boolean().default(false),
+});
+
+/** A 60 s window is ~60 MB even at 8 Mbps; anything far above is not a clip. */
+export const VIDEO_SAVE_MAX_BYTES = 200 * 1024 * 1024;
+export const VIDEO_SAVE_TIMEOUT_MS = 120_000;
+
+export function videoDir(env: NodeJS.ProcessEnv = process.env): string {
+  return resolve(env.HIKCENTRAL_VIDEO_DIR || join(process.cwd(), '.cache', 'hikmcp', 'videos'));
+}
+
+/**
+ * Fetch the finished clip the gateway prepared into videoDir(). The URL comes
+ * from the gateway response, so it is only followed when it points back at the
+ * gateway itself: anything else would turn the tool into a fetch-anything proxy.
+ */
+export async function saveDownload(cfg: HcConfig, downloadID: string | number, url: string): Promise<{ file: string; bytes: number }> {
+  const id = String(downloadID).replace(/[^A-Za-z0-9_-]/g, '');
+  if (!id) throw new Error('Refused: downloadID has no usable characters for a file name.');
+  let u: URL;
+  try { u = new URL(url); } catch { throw new Error('Refused: the gateway returned a download url that is not absolute.'); }
+  const gatewayHost = cfg.host.replace(/:\d+$/, '').replace(/^\[|\]$/g, '').toLowerCase();
+  if (!/^https?:$/.test(u.protocol) || u.hostname.replace(/^\[|\]$/g, '').toLowerCase() !== gatewayHost) {
+    throw new Error(`Refused: download url host '${u.hostname}' is not the gateway (HIKCENTRAL_HOST); not following it.`);
+  }
+  const ext = /\.avi$/i.test(u.pathname) ? 'avi' : 'mp4';
+  const dir = videoDir();
+  mkdirSync(dir, { recursive: true });
+  const file = join(dir, `${id}.${ext}`);
+  const part = `${file}.part`;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), VIDEO_SAVE_TIMEOUT_MS);
+  let bytes = 0;
+  try {
+    const res = await fetch(u, { signal: ctrl.signal });
+    if (!res.ok || !res.body) throw new Error(`Gateway HTTP ${res.status} fetching the prepared clip.`);
+    const declared = Number(res.headers.get('content-length') ?? 0);
+    if (declared > VIDEO_SAVE_MAX_BYTES) throw new Error(`Clip is ${declared} bytes, above the ${VIDEO_SAVE_MAX_BYTES} cap.`);
+    const out = createWriteStream(part);
+    try {
+      for await (const chunk of res.body as unknown as AsyncIterable<Uint8Array>) {
+        bytes += chunk.byteLength;
+        if (bytes > VIDEO_SAVE_MAX_BYTES) throw new Error(`Clip exceeded the ${VIDEO_SAVE_MAX_BYTES} byte cap; aborted.`);
+        if (!out.write(chunk)) await new Promise<void>((r) => out.once('drain', () => r()));
+      }
+    } finally {
+      await new Promise<void>((r) => out.end(r));
+    }
+    renameSync(part, file);
+  } catch (e) {
+    try { unlinkSync(part); } catch { /* nothing written */ }
+    if (ctrl.signal.aborted) throw new Error(`Timed out after ${VIDEO_SAVE_TIMEOUT_MS / 1000}s fetching the prepared clip.`);
+    throw e;
+  } finally {
+    clearTimeout(timer);
+  }
+  return { file, bytes };
+}
+
 export const downloadBody = z.object({
   url: z.string(),
   authentication: z.string(),
@@ -250,7 +312,7 @@ export const downloadBody = z.object({
   endTime: z.string(),
   videoType: z.number().int().min(0).max(1).default(1),
   confirmed: z.boolean(),
-  dry_run: z.boolean().default(false),
+  dry_run: z.boolean().default(true),
 });
 
 // YAML /api/eventService/v1/eventSubscriptionByEventTypes. The gateway pushes
@@ -263,14 +325,14 @@ export const subscribeBody = z.object({
   token: z.string().min(1),
   passBack: z.number().int().min(0).max(1).default(0),
   confirmed: z.boolean(),
-  dry_run: z.boolean().default(false),
+  dry_run: z.boolean().default(true),
 });
 
 // YAML /api/eventService/v1/eventUnSubscriptionByEventTypes.
 export const unsubscribeBody = z.object({
   eventTypes: z.array(z.number().int().min(100000).max(2147483647)).min(1).max(256),
   confirmed: z.boolean(),
-  dry_run: z.boolean().default(false),
+  dry_run: z.boolean().default(true),
 });
 
 // Snapshot captures come back as data-uri JPEGs (YAML resDemo). Return them
@@ -301,6 +363,16 @@ export const knowledgeBody = z.object({
 export const doctorBody = z.object({
   probe: z.boolean().default(false),
   gateway: z.string().optional(),
+});
+
+// hc_api_call: the escape hatch for the ~210 documented routes without a
+// curated tool. The catalogue decides read vs write, never the caller: a model
+// that labels its own call "read" is exactly the failure this guards against.
+export const apiCallBody = z.object({
+  path: z.string().min(5).max(200),
+  body: z.record(z.string(), z.unknown()).default({}),
+  confirmed: z.boolean().default(false),
+  dry_run: z.boolean().default(true),
 });
 
 const DOCTOR_NOTE = 'This tool never contacts the gateway unless probe:true, and never prints a secret value. Its output is safe to paste into a ticket.';
@@ -440,7 +512,7 @@ export async function runTool(name: string, args: Record<string, unknown>, cfg: 
     // gateway is even reachable), so it never resolves a profile.
     if (name === 'hc_knowledge_search') {
       const p = knowledgeBody.parse(args);
-      const data = searchManuals(p.query, { docPrefix: 'Hikcentral', topK: p.topK });
+      const data = searchManuals(p.query, { docPrefix: 'Hikcentral', topK: p.topK, endpoints: HC_ENDPOINTS });
       auditLog({ tool: name, ok: true, ms: Date.now() - start, args });
       return data;
     }
@@ -670,8 +742,12 @@ async function runInner(name: string, args: Record<string, unknown>, cfg: HcConf
       return hcPost(cfg, '/api/video/v1/download', body);
     }
     case 'hc_video_download_status': {
-      const { downloadID } = z.object({ downloadID: z.union([z.string(), z.number()]) }).parse(args);
-      return hcPost(cfg, '/api/video/v1/downloadURL', { downloadID });
+      const { downloadID, save } = downloadStatusBody.parse(args);
+      const status = await hcPost(cfg, '/api/video/v1/downloadURL', { downloadID }) as { percent?: string | number; url?: string } | null;
+      if (!save) return status;
+      const done = Number(status?.percent) >= 100 && typeof status?.url === 'string' && status.url.length > 0;
+      if (!done) return { ...(status ?? {}), saved: false, hint: 'Not finished yet: call again with save:true when percent reaches 100.' };
+      return { ...status, saved: true, ...(await saveDownload(cfg, downloadID, status!.url!)) };
     }
     case 'hc_region_list': {
       const p = regionListBody.parse(args);
@@ -718,6 +794,21 @@ async function runInner(name: string, args: Record<string, unknown>, cfg: HcConf
       const body = { eventTypes: p.eventTypes };
       if (p.dry_run) return { dry_run: true, path: '/api/eventService/v1/eventUnSubscriptionByEventTypes', body };
       return hcPost(cfg, '/api/eventService/v1/eventUnSubscriptionByEventTypes', body);
+    }
+    case 'hc_api_call': {
+      const p = apiCallBody.parse(args);
+      const ep = findHcEndpoint(p.path);
+      if (!ep) {
+        const near = nearestPaths(p.path, HC_ENDPOINTS);
+        throw new Error(`Refused: '${p.path}' is not a documented gateway route (openapi-api.yaml). ${near.length ? `Closest: ${near.join(', ')}. ` : ''}Find the exact path with hc_knowledge_search.`);
+      }
+      const endpoint = { path: ep.path, name: ep.name, read: ep.read, minVersion: ep.minVersion };
+      if (!ep.read) {
+        if (cfg.readOnly) throw new Error(`Refused: server runs with HIKCENTRAL_READONLY=1 and ${ep.path} (${ep.name}) changes state on the gateway.`);
+        if (!p.confirmed) throw new Error(`Refused: ${ep.path} (${ep.name}) changes state on the gateway. Retry with confirmed:true after explicit user approval; it runs as dry_run until you also pass dry_run:false.`);
+        if (p.dry_run) return { dry_run: true, endpoint, path: ep.path, body: p.body, bodyDemo: ep.bodyDemo || null };
+      }
+      return { endpoint, data: capPayload(await hcPost(cfg, ep.path, p.body)) };
     }
     default: throw new Error(`Unknown tool: ${name}`);
   }

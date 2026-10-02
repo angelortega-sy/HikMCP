@@ -16,8 +16,18 @@ OUT = ROOT / ".knowledge" / "raw"
 MANIFEST = ROOT / ".knowledge" / "manifest.json"
 
 
+def doc_key(p: Path) -> str:
+    """Manifest key: posix separators and no redundant leading `doc/`, so the
+    servers' docPrefix (`Hikcentral`, `ISAPI`, `HikPartnerPro`) matches on any
+    OS and whether the PDFs were dropped in doc/ or in doc/doc/."""
+    key = p.relative_to(DOC).as_posix()
+    while key.lower().startswith("doc/"):
+        key = key[4:]
+    return key
+
+
 def pdf_id(p: Path) -> str:
-    h = hashlib.sha1(str(p.relative_to(DOC)).encode()).hexdigest()[:12]
+    h = hashlib.sha1(doc_key(p).encode()).hexdigest()[:12]
     return f"{p.stem}_{h}.txt"
 
 
@@ -37,7 +47,7 @@ def main(force: bool = False) -> int:
     seen: set[str] = set()
     pdfs = sorted(DOC.rglob("*.pdf")) + sorted(DOC.rglob("*.PDF"))
     for pdf in pdfs:
-        key = str(pdf.relative_to(DOC))
+        key = doc_key(pdf)
         if key.lower() in seen:  # Windows FS is case-insensitive: *.pdf==*.PDF
             continue
         seen.add(key.lower())

@@ -4,7 +4,7 @@ import { TOOL_DEFS, WRITE_TOOL_NAMES, runTool, visibleTools } from '../src/tools
 // Gate: TOOL_DEFS is the single source of truth. Adding a tool without
 // listing it here (with its write flag) fails CI.
 describe('tool gate', () => {
-  it('exposes exactly the 27 tools (Fase A+B plus the doctor)', () => {
+  it('exposes exactly the 28 tools (Fase A+B, the generic api call and the doctor)', () => {
     expect(TOOL_DEFS.map((t) => t.name)).toEqual([
       'hc_version',
       'hc_device_list',
@@ -32,6 +32,7 @@ describe('tool gate', () => {
       'hc_event_subscribe',
       'hc_event_unsubscribe',
       'hc_knowledge_search',
+      'hc_api_call',
       'hc_doctor',
     ]);
   });
@@ -157,9 +158,10 @@ describe('tool gate', () => {
       'hc_record_server_list',
       'hc_event_search',
       'hc_knowledge_search',
+      'hc_api_call',
       'hc_doctor',
     ]);
-    expect(visibleTools({ host: 'h', appKey: 'k', appSecret: 's' })).toHaveLength(27);
+    expect(visibleTools({ host: 'h', appKey: 'k', appSecret: 's' })).toHaveLength(28);
   });
   it('runTool refuses writes in readonly without touching the network', async () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch');
@@ -169,6 +171,7 @@ describe('tool gate', () => {
     await expect(runTool('hc_video_download', { url: 'u', authentication: 'a', beginTime: 'b', endTime: 'e', confirmed: true }, { host: 'h', appKey: 'k', appSecret: 's', readOnly: true })).rejects.toThrow(/READONLY/);
     await expect(runTool('hc_event_subscribe', { eventTypes: [131331], eventDest: 'https://h/e', token: 't', confirmed: true }, { host: 'h', appKey: 'k', appSecret: 's', readOnly: true })).rejects.toThrow(/READONLY/);
     await expect(runTool('hc_event_unsubscribe', { eventTypes: [131331], confirmed: true }, { host: 'h', appKey: 'k', appSecret: 's', readOnly: true })).rejects.toThrow(/READONLY/);
+    await expect(runTool('hc_api_call', { path: '/api/resource/v1/person/single/delete', body: { personId: '1' }, confirmed: true, dry_run: false }, { host: 'h', appKey: 'k', appSecret: 's', readOnly: true })).rejects.toThrow(/READONLY/);
     expect(fetchSpy).not.toHaveBeenCalled();
     fetchSpy.mockRestore();
   });
