@@ -63,12 +63,11 @@ const annFor = (name: string) => {
     openWorldHint: !isLocal,
   };
 };
-// `description` is optional: the catalogue is built from one list, so most
-// tools carry their name alone. The few where the model must choose between
-// options (stream protocols) spell the choice out, so that a client which never
-// reads AGENTS.md still gets it right.
+// `description` defaults to the one in TOOL_DEFS, so the catalogue text lives in
+// the same list as the write flag and cannot drift from it. Passing one here is
+// only for the rare tool whose inline text must override it.
 const wrap = (name: string, shape: Record<string, z.ZodTypeAny>, description?: string) =>
-  server.tool(name, description ?? `${name} (HikCentral)`, shape, annFor(name), async (args) => ({
+  server.tool(name, description ?? TOOL_DEFS.find((t) => t.name === name)?.description ?? `${name} (HikCentral)`, shape, annFor(name), async (args) => ({
     content: [{ type: 'text', text: JSON.stringify(redact(await runTool(name, args, resolveProfiles())), null, 2) }],
   }));
 // Offline manual search needs no gateway, so it must not resolve a profile:
@@ -93,11 +92,13 @@ if (visible.has('hc_site_health')) wrap('hc_site_health', { ...siteHealthBody.sh
 // The composed health answer. Start here when something looks wrong: it
 // correlates the platform, the recorders and the cameras in one call and names
 // the endpoint it could not read instead of pretending the site is fine.
-if (visible.has('hc_preview_urls')) wrap('hc_preview_urls', { cameraIds: z.array(z.string()).min(1).max(500), protocol: z.enum(['rtsp', 'websocket', 'hls', 'rtmp']).default('rtsp'), streamType: z.union([z.literal(0), z.literal(1)]).default(0), transmode: z.union([z.literal(0), z.literal(1)]).default(1), ...gw }, 'hc_preview_urls (HikCentral) — URLs de stream de una o varias camaras, para un reproductor nativo. El default "rtsp" NO lo abre ningun navegador: si el objetivo es VER la camara en el navegador pide protocol "hls" o usa hc_view_camera. Cada resultado trae cameraIndexCode, browser y opens_with diciendo con que se abre, mas state (online/offline/unknown) y warning si la camara esta caida: una URL de una camara offline NO reproduce.');
-if (visible.has('hc_view_camera')) wrap('hc_view_camera', { cameraId: z.string().min(1), protocol: z.enum(['rtsp', 'websocket', 'hls', 'rtmp']).default('hls'), streamType: z.union([z.literal(0), z.literal(1)]).default(0), transmode: z.union([z.literal(0), z.literal(1)]).default(1), open: z.boolean().default(false), confirmed: z.boolean().default(false), ...gw }, 'hc_view_camera (HikCentral) — GENERA LA PAGINA DEL REPRODUCTOR para ver la camara EN VIVO en el navegador. OJO: este es el preview EN DIRECTO, no una grabacion; para un tramo ya grabado usa hc_video_playback_urls (que tambien acepta protocol:"hls" y es la unica via a HLS de este server). Sirve la pagina desde 127.0.0.1 (HLS por defecto; Safari nativo, Chrome/Edge/Firefox con hls.js). Devuelve playerUrl (se apaga sola) y playerFile. Con protocol rtsp/rtmp/websocket el navegador no reproduce: la pagina trae la URL y los comandos para VLC/VSPlayer/ffmpeg. open:true exige confirmed:true.');
+if (visible.has('hc_preview_urls')) wrap('hc_preview_urls', { cameraIds: z.array(z.string()).min(1).max(500), protocol: z.enum(['rtsp', 'websocket', 'hls', 'rtmp']).default('rtsp'), streamType: z.union([z.literal(0), z.literal(1)]).default(0), transmode: z.union([z.literal(0), z.literal(1)]).default(1), ...gw });
+if (visible.has('hc_view_camera')) wrap('hc_view_camera', { cameraId: z.string().min(1), protocol: z.enum(['rtsp', 'websocket', 'hls', 'rtmp']).default('hls'), streamType: z.union([z.literal(0), z.literal(1)]).default(0), transmode: z.union([z.literal(0), z.literal(1)]).default(1), open: z.boolean().default(false), confirmed: z.boolean().default(false), ...gw });
 if (visible.has('hc_preset_list')) wrap('hc_preset_list', { cameraId: z.string(), ...gw });
 if (visible.has('hc_snapshot')) {
-  server.tool('hc_snapshot', 'hc_snapshot (HikCentral)', { cameraId: z.string(), ...gw }, annFor('hc_snapshot'), async (args) =>
+  // Same registration as `wrap`, but the payload is formatted for a viewer
+  // instead of raw JSON. The description still comes from TOOL_DEFS.
+  server.tool('hc_snapshot', TOOL_DEFS.find((t) => t.name === 'hc_snapshot')!.description, { cameraId: z.string(), ...gw }, annFor('hc_snapshot'), async (args) =>
     formatSnapshot(await runTool('hc_snapshot', args, resolveProfiles())));
 }
 if (visible.has('hc_door_list')) wrap('hc_door_list', { pageNo: z.number().int().min(1).default(1), pageSize: z.number().int().min(1).max(500).default(100), ...gw });
@@ -107,7 +108,7 @@ if (visible.has('hc_alarm_trigger')) wrap('hc_alarm_trigger', { ruleIndexCodes: 
 if (visible.has('hc_person_search')) wrap('hc_person_search', { pageNo: z.number().int().min(1).default(1), pageSize: z.number().int().min(1).max(500).default(100), ...gw });
 if (visible.has('hc_vehicle_search')) wrap('hc_vehicle_search', { pageNo: z.number().int().min(1).default(1), pageSize: z.number().int().min(1).max(500).default(100), vehicleGroupIndexCode: z.string(), ...gw });
 if (visible.has('hc_vehicle_group_list')) wrap('hc_vehicle_group_list', { pageNo: z.number().int().min(1).default(1), pageSize: z.number().int().min(1).max(500).default(100), ...gw });
-if (visible.has('hc_video_playback_urls')) wrap('hc_video_playback_urls', { cameraIndexCode: z.string(), beginTime: z.string(), endTime: z.string(), recordType: z.enum(['0', '1']).default('0'), protocol: z.enum(['rtsp', 'websocket', 'hls', 'rtmp']).default('rtsp'), transmode: z.enum(['0', '1']).default('1'), uuid: z.string().optional(), ...gw }, 'hc_video_playback_urls (HikCentral) — TRAMO YA GRABADO (a diferencia de hc_view_camera, que es el preview EN VIVO). MEDIDO 2026-10-02 CON curl: el m3u8 de lo GRABADO da 404 en esta instalacion del gateway (misma URL cacheada para ventanas distintas); el HLS EN VIVO del mismo media server da 200 con CORS *. Es un defecto del gateway, no de esta tool. SIEMPRE entrega el campo list (tramos, horas y sizes), que SI es correcto y coincide con el grabador: reportalo como evidencia y di que el stream no esta disponible, NUNCA entregues la url muerta como si funcionara. Para ver EN VIVO en el navegador, usa hc_view_camera, que si funciona. Other notes: el default es protocol:"rtsp" y ningun navegador reproduce un rtsp://; cameraIndexCode es el id del GATEWAY (de hc_camera_list), NO el canal del grabador; los tiempos van sin Z ni ms; pide ventana ~20 min mas ancha que la de hd_video_search (gateway y grabador marcan el mismo archivo con ~17 min de diferencia). Detalle: docs/GUIA-VISIONADO.md y LIMITACIONES.md secciones 13 y 14.');
+if (visible.has('hc_video_playback_urls')) wrap('hc_video_playback_urls', { cameraIndexCode: z.string(), beginTime: z.string(), endTime: z.string(), recordType: z.enum(['0', '1']).default('0'), protocol: z.enum(['rtsp', 'websocket', 'hls', 'rtmp']).default('rtsp'), transmode: z.enum(['0', '1']).default('1'), uuid: z.string().optional(), ...gw });
 if (visible.has('hc_video_download')) wrap('hc_video_download', { url: z.string(), authentication: z.string(), beginTime: z.string(), endTime: z.string(), videoType: z.number().int().min(0).max(1).default(1), confirmed: z.boolean(), dry_run: z.boolean().default(false), ...gw });
 if (visible.has('hc_video_download_status')) wrap('hc_video_download_status', { downloadID: z.union([z.string(), z.number()]), ...gw });
 if (visible.has('hc_region_list')) wrap('hc_region_list', { pageNo: z.number().int().min(1).default(1), pageSize: z.number().int().min(1).max(500).default(100), siteIndexCode: z.string().optional(), ...gw });

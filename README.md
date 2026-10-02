@@ -10,7 +10,7 @@ cliente de red.
 | `servers/hikcentral-mcp` | HikCentral Professional (on-prem) | Artemis OpenAPI, HMAC | 27 `hc_*` (21 read + 6 write) | V3.1.0.0 |
 | `servers/hikpartnerpro-mcp` | Hik-Partner Pro (cloud) | OpenAPI V2.15.500, Bearer | 17 `hpp_*` (13 read + 4 write) | gateway real |
 | `servers/hikdevice-mcp` | ISAPI nativa del grabador | Digest MD5, HTTP puerto 80 | 26 `hd_*` (19 read + 7 write) | V4.90.310 |
-| `packages/shared` | - | - | - | 590 tests en total |
+| `packages/shared` | - | - | - | 596 tests en total |
 
 ## Por qué tres servidores y no uno
 

@@ -84,8 +84,10 @@ describe('hc_site_health: the composed answer', () => {
   });
 
   it('is a read tool, so HIKCENTRAL_READONLY never blocks it', () => {
-    const def = TOOL_DEFS.find((t) => t.name === 'hc_site_health');
-    expect(def).toEqual({ name: 'hc_site_health', write: false });
+    // toMatchObject, not toEqual: the entry also carries the catalogue
+    // description (moved into TOOL_DEFS on 2026-10-02) and this test is only
+    // about the read/write flag.
+    expect(TOOL_DEFS.find((t) => t.name === 'hc_site_health')).toMatchObject({ name: 'hc_site_health', write: false });
   });
 
   it('identifies the platform it is reporting on', async () => {

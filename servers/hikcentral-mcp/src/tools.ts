@@ -11,34 +11,41 @@ export { siteHealthBody };
 // Single source of truth for what this server exposes. `write:true` tools move
 // physical state (PTZ, doors, alarms...) and require confirmed:true + dry_run
 // support; with HIKCENTRAL_READONLY=1 they are not registered at all.
+// Every entry carries a `description` because this is the ONE place the model
+// reads before it reads any doc: an MCP client shows the tool list and nothing
+// else. A tool that falls back to its own name is a tool the model has to guess
+// about, and 19 of 27 were doing exactly that (measured 2026-10-02, P2-3 of the
+// review). One operational line each, not an essay: the long version belongs in
+// docs/ or in a prompt, and a river of text in the catalogue is what made the
+// three that already had one unreadable.
 export const TOOL_DEFS = [
-  { name: 'hc_version', write: false },
-  { name: 'hc_device_list', write: false },
-  { name: 'hc_camera_list', write: false },
-  { name: 'hc_site_health', write: false },
-  { name: 'hc_preview_urls', write: false },
-  { name: 'hc_view_camera', write: false },
-  { name: 'hc_preset_list', write: false },
-  { name: 'hc_snapshot', write: false },
-  { name: 'hc_door_list', write: false },
-  { name: 'hc_ptz_control', write: true },
-  { name: 'hc_door_control', write: true },
-  { name: 'hc_alarm_trigger', write: true },
-  { name: 'hc_person_search', write: false },
-  { name: 'hc_vehicle_group_list', write: false },
-  { name: 'hc_vehicle_search', write: false },
-  { name: 'hc_video_playback_urls', write: false },
-  { name: 'hc_video_download_status', write: false },
-  { name: 'hc_video_download', write: true },
-  { name: 'hc_region_list', write: false },
-  { name: 'hc_region_cameras', write: false },
-  { name: 'hc_site_list', write: false },
-  { name: 'hc_record_server_list', write: false },
-  { name: 'hc_event_search', write: false },
-  { name: 'hc_event_subscribe', write: true },
-  { name: 'hc_event_unsubscribe', write: true },
-  { name: 'hc_knowledge_search', write: false },
-  { name: 'hc_doctor', write: false },
+  { name: 'hc_version', write: false, description: 'hc_version (HikCentral) — version y produceName del gateway. La tool mas barata para confirmar que la conexion y la firma HMAC funcionan.' },
+  { name: 'hc_device_list', write: false, description: 'hc_device_list (HikCentral) — grabadores del sitio con estado online/offline ya resuelto (el campo status crudo del gateway dice 2 = CAIDA) y su IP, que es el dato que hace falta para pasar a hd_*.' },
+  { name: 'hc_camera_list', write: false, description: 'hc_camera_list (HikCentral) — camaras del sitio con su cameraIndexCode del GATEWAY. Ese id NO es el numero de canal del grabador y es lo que exigen las tools de video. OJO: ignora pageSize, pide 3 y devuelve todas.' },
+  { name: 'hc_site_health', write: false, description: 'hc_site_health (HikCentral) — estado del sitio en una llamada: version de plataforma, grabadores, camaras en linea o caidas. El gateway NO ve el disco: lo reporta como NO_DISK_TELEMETRY con las IPs para que hd_* lo consulte.' },
+  { name: 'hc_preview_urls', write: false, description: 'hc_preview_urls (HikCentral) — URLs CRUDAS de la camara EN VIVO. Default rtsp, que no reproduce ningun navegador; con protocol:"hls" da el m3u8 del media server, que si. Para ver en el navegador usa hc_view_camera, que ademas genera la pagina.' },
+  { name: 'hc_view_camera', write: false, description: 'hc_view_camera (HikCentral) — genera la PAGINA del reproductor para ver la camara EN VIVO en el navegador (default hls). OJO: es el preview EN DIRECTO, no una grabacion; para un tramo ya grabado esta hc_video_playback_urls. Se sirve desde 127.0.0.1 con token de un uso porque abierto como file:// los navegadores con hls.js no pueden pedir la playlist.' },
+  { name: 'hc_preset_list', write: false, description: 'hc_preset_list (HikCentral) — presets de PTZ de una camara (por indice de preset), para mover la camara a una posicion guardada.' },
+  { name: 'hc_snapshot', write: false, description: 'hc_snapshot (HikCentral) — foto fija de la camara. Devuelve la URL, no la imagen.' },
+  { name: 'hc_door_list', write: false, description: 'hc_door_list (HikCentral) — puertas del sitio con su estado. Los campos de estado del gateway vienen en chino en algunos firmware; la tool los nombra tal cual para no inventar la traduccion.' },
+  { name: 'hc_ptz_control', write: true, description: 'hc_ptz_control (HikCentral) — WRITE: mueve la camara (pan/tilt/zoom). Exige confirmed:true y por defecto corre en dry_run, que imprime el cuerpo exacto sin enviarlo. Es fisico: la camara se mueve de verdad.' },
+  { name: 'hc_door_control', write: true, description: 'hc_door_control (HikCentral) — WRITE: abre o cierra una puerta. Exige confirmed:true y dry_run por defecto. Es la tool de mayor consecuencia fisica del server.' },
+  { name: 'hc_alarm_trigger', write: true, description: 'hc_alarm_trigger (HikCentral) — WRITE: dispara una alarma en el sitio. Exige confirmed:true y dry_run por defecto.' },
+  { name: 'hc_person_search', write: false, description: 'hc_person_search (HikCentral) — busca personas en el sitio (ANPR/reconocimiento). Filtros opcionales de tiempo, pagina y tamano.' },
+  { name: 'hc_vehicle_group_list', write: false, description: 'hc_vehicle_group_list (HikCentral) — grupos de vehiculos configurados, para saber contra que grupo comparar una matricula.' },
+  { name: 'hc_vehicle_search', write: false, description: 'hc_vehicle_search (HikCentral) — busca vehiculos por matricula y ventana temporal en el historico del sitio.' },
+  { name: 'hc_video_playback_urls', write: false, description: 'hc_video_playback_urls (HikCentral) — TRAMO YA GRABADO (a diferencia de hc_view_camera, que es EN VIVO). MEDIDO 2026-10-02 CON curl: el m3u8 de lo GRABADO da 404 en esta instalacion del gateway (misma URL cacheada para ventanas distintas); el HLS EN VIVO del mismo media server da 200 con CORS *. Es un defecto del gateway, no de esta tool. SIEMPRE entrega el campo list con los tramos reales (horas y tamano, y coincide con el grabador) y NUNCA entregues la url muerta como si funcionara. cameraIndexCode es el id del GATEWAY (sale de hc_camera_list), los tiempos van sin Z ni ms, y el default protocol es rtsp.' },
+  { name: 'hc_video_download_status', write: false, description: 'hc_video_download_status (HikCentral) — estado de una descarga de video en curso. La ventana de descarga del gateway es de 60 s como maximo.' },
+  { name: 'hc_video_download', write: true, description: 'hc_video_download (HikCentral) — WRITE: pide al gateway descargar un tramo a disco/storage. Exige confirmed:true y dry_run por defecto. La descarga es asincrona: luego se consulta con hc_video_download_status.' },
+  { name: 'hc_region_list', write: false, description: 'hc_region_list (HikCentral) — regiones/areas del sitio. Las claves vienen en MINUSCULAS, no como en el ejemplo del YAML del fabricante.' },
+  { name: 'hc_region_cameras', write: false, description: 'hc_region_cameras (HikCentral) — cameras que pertenecen a una region. Sirve para acotar la busqueda cuando el sitio es grande.' },
+  { name: 'hc_site_list', write: false, description: 'hc_site_list (HikCentral) — sitios accesibles con la credencial actual, con su siteID. Sirve para saber que sitio问到 antes de tocar nada.' },
+  { name: 'hc_record_server_list', write: false, description: 'hc_record_server_list (HikCentral) — servidores de grabacion del sitio y su espacio en disco. OJO: el gateway no expone el espacio del disco local del equipo (eso es hd_storage_checks por ISAPI).' },
+  { name: 'hc_event_search', write: false, description: 'hc_event_search (HikCentral) — busca eventos del sitio por tipo y ventana temporal. Cero resultados NO prueba que no pasara nada: el filtro de tipos es explicito, asi que siempre reporta los codigos que consultaste.' },
+  { name: 'hc_event_subscribe', write: true, description: 'hc_event_subscribe (HikCentral) — WRITE: empieza a recibir eventos del sitio (stream de alarmas). Exige confirmed:true y dry_run por defecto. Hay que cerrarlo despues con hc_event_unsubscribe o el gateway sigue empujando.' },
+  { name: 'hc_event_unsubscribe', write: true, description: 'hc_event_unsubscribe (HikCentral) — WRITE: corta la suscripcion de eventos abierta con hc_event_subscribe. Exige confirmed:true y dry_run por defecto.' },
+  { name: 'hc_knowledge_search', write: false, description: 'hc_knowledge_search (HikCentral) — busqueda LEXICAL (no semantica) en los manuales de HikCentral que hay en doc/, sin conexion ni credenciales. Dale el codigo o el endpoint exacto, no una descripcion en lenguaje natural.' },
+  { name: 'hc_doctor', write: false, description: 'hc_doctor (HikCentral) — por que este server no contesta. Solo lectura y NO necesita credenciales: cada check devuelve un hallazgo con su fix. Cubre variables declaradas pero vacias, perfiles, HIKCENTRAL_CA_FILE sin NODE_EXTRA_CA_CERTS (la CA nunca se usa), NODE_TLS_REJECT_UNAUTHORIZED, audit que se va a stderr porque no hay HIKCENTRAL_AUDIT_FILE, el timeout de 10 s por defecto y si HIKCENTRAL_READONLY=1 esta ocultando las 6 escrituras. probe:true firma una peticion real y detecta el reloj desfasado (la firma HMAC lleva timestamp). Nunca imprime secretos.' },
 ] as const;
 
 export type ToolName = (typeof TOOL_DEFS)[number]['name'];

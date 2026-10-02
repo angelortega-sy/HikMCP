@@ -12,33 +12,44 @@ import { auditLog, bridgeAssetFor, bridgeExeName, findBridge, HcError, Findings,
 // Single source of truth for what this server exposes. `write:true` tools
 // change device state and require confirmed:true + dry_run; with
 // HIKDEVICE_READONLY=1 they are not registered at all.
+//
+// Every entry also carries `description`, and that is load-bearing rather than
+// decoration. A description IS the tool documentation for every MCP client: a
+// client only ever sees the catalogue, so if the text is not here the model has
+// nothing to go on and falls back to guessing which tool to call. Measured
+// 2026-10-02: 15 of 26 tools were reaching the client as the bare name
+// "hd_x (ISAPI)". Keep each one to a single operational line carrying the trap
+// that actually bites (a firmware quirk, a wrong default, a unit mistake); the
+// rivers of prose are in the README and the manual, not in the catalogue.
+// NOT `token`/`secret` in these strings: redact() masks any key containing
+// those substrings, and these are not secrets.
 export const TOOL_DEFS = [
-  { name: 'hd_device_info', write: false },
-  { name: 'hd_system_info', write: false },
-  { name: 'hd_storage_checks', write: false },
-  { name: 'hd_input_channels', write: false },
-  { name: 'hd_channel_status', write: false },
-  { name: 'hd_channel_search', write: false },
-  { name: 'hd_network_interfaces', write: false },
-  { name: 'hd_net_check', write: false },
-  { name: 'hd_knowledge_search', write: false },
-  { name: 'hd_doctor', write: false },
-  { name: 'hd_storage_mounts', write: false },
-  { name: 'hd_record_tracks', write: false },
-  { name: 'hd_video_search', write: false },
-  { name: 'hd_event_capabilities', write: false },
-  { name: 'hd_event_stream', write: false },
-  { name: 'hd_event_http_hosts', write: false },
-  { name: 'hd_event_watch', write: false },
-  { name: 'hd_event_http_test', write: false },
-  { name: 'hd_site_health', write: false },
-  { name: 'hd_event_subscribe', write: true },
-  { name: 'hd_event_http_set', write: true },
-  { name: 'hd_event_trigger_set', write: true },
-  { name: 'hd_channel_add', write: true },
-  { name: 'hd_channel_remove', write: true },
-  { name: 'hd_smart_test', write: true },
-  { name: 'hd_reboot', write: true },
+  { name: 'hd_device_info', write: false, description: 'hd_device_info (Hikvision device / ISAPI) — modelo, firmware y serie del grabador. La primera llamada para confirmar a que equipo hablas.' },
+  { name: 'hd_system_info', write: false, description: 'hd_system_info (Hikvision device / ISAPI) — hora del equipo y estado general. En este firmware /System/info da 403, asi que la tool compone la respuesta con otros endpoints y lo dice con _fallback.' },
+  { name: 'hd_storage_checks', write: false, description: 'hd_storage_checks (Hikvision device / ISAPI) — salud fisica del disco (S.M.A.R.T.) y capacidad en MB. OJO: /ISAPI/Storage/checks da 403; la capacidad sale de /ContentMgmt/Storage/hdd.' },
+  { name: 'hd_input_channels', write: false, description: 'hd_input_channels (Hikvision device / ISAPI) — lista de entradas y como esta configurada cada una. Base para hd_channel_status.' },
+  { name: 'hd_channel_status', write: false, description: 'hd_channel_status (Hikvision device / ISAPI) — estado de cada camara conectada: online, offline o unknown (unknown = el equipo no reporta el campo, no es lo mismo que caida). Es el primer paso del diagnostico de camaras.' },
+  { name: 'hd_channel_search', write: false, description: 'hd_channel_search (Hikvision device / ISAPI) — busca camaras en la red local para conectarlas. Tarda 6-7 s; sube HIKDEVICE_TIMEOUT_MS si caduca.' },
+  { name: 'hd_network_interfaces', write: false, description: 'hd_network_interfaces (Hikvision device / ISAPI) — interfaces de red del grabador con su IP, la que handoff te da para conectar por ISAPI.' },
+  { name: 'hd_net_check', write: false, description: 'hd_net_check (Hikvision device / ISAPI) — separa "la camara esta caida" de "no llego a la camara": host_down es cable/PoE, host_up con puerto cerrado es que la camara no sirve ISAPI. Un ECONNREFUSED NO es host caido.' },
+  { name: 'hd_knowledge_search', write: false, description: 'hd_knowledge_search (Hikvision device / ISAPI) — busca en los manuales ISAPI de forma offline, sin tocar el equipo. Busqueda LEXICA: dale el endpoint o el codigo exacto, no una frase.' },
+  { name: 'hd_doctor', write: false, description: 'hd_doctor (Hikvision device / ISAPI) — por que este server no contesta. Solo lectura y NO necesita credenciales: cada hallazgo trae su fix. probe:true ademas prueba el puerto 80 y autentica una vez.' },
+  { name: 'hd_storage_mounts', write: false, description: 'hd_storage_mounts (Hikvision device / ISAPI) — puntos de montaje y particiones del disco. Util para saber si el disco esta montado antes de culpar al SMART.' },
+  { name: 'hd_record_tracks', write: false, description: 'hd_record_tracks (Hikvision device / ISAPI) — pistas de grabacion. OJO: en este firmware reporta Enable="false" y Size=1 aunque SI haya video grabado, asi que no sirve para probar que no se grabo.' },
+  { name: 'hd_video_search', write: false, description: 'hd_video_search (Hikvision device / ISAPI) — busca video grabado en una ventana de tiempo. Es la unica forma de investigar una alarma pasada: ISAPI no guarda historial de eventos. El track de un canal es canal x 100 + 1. Devuelve RTSP.' },
+  { name: 'hd_event_capabilities', write: false, description: 'hd_event_capabilities (Hikvision device / ISAPI) — que tipos de evento soporta este equipo y con que formato. Da 403 con operator y con admin en este firmware: es limitacion del equipo, no de tus credenciales.' },
+  { name: 'hd_event_stream', write: false, description: 'hd_event_stream (Hikvision device / ISAPI) — eventos en vivo del grabador (Arming Mode): tu pides y te los dan. Ventana acotada (budgetMs, max 30 s) y despues se cierra.' },
+  { name: 'hd_event_http_hosts', write: false, description: 'hd_event_http_hosts (Hikvision device / ISAPI) — a que direccion manda el grabador sus alarmas push (Listening Mode). El destino esta en el equipo, por eso 127.0.0.1 no vale.' },
+  { name: 'hd_event_watch', write: false, description: 'hd_event_watch (Hikvision device / ISAPI) — escucha las alarmas push durante unos segundos sin script ni terminal. Acepta el puerto configurado en el equipo y devuelve lo que llega. No reescribe la configuracion.' },
+  { name: 'hd_event_http_test', write: false, description: 'hd_event_http_test (Hikvision device / ISAPI) — pide al grabador que pruebe si alcanza tu direccion. Da 403 con operator Y con admin en este firmware: la prueba real es una alarma de verdad con hd_event_watch.' },
+  { name: 'hd_site_health', write: false, description: 'hd_site_health (Hikvision device / ISAPI) — salud del grabador por ISAPI: disco real, SMART, causa de cada camara caida. Complementa a hc_site_health: el gateway no ve el disco y ISAPI no sabe la IP.' },
+  { name: 'hd_event_subscribe', write: true, description: 'hd_event_subscribe (Hikvision device / ISAPI) — WRITE: subscribe el listening server de HikCentral para recibir alarmas. Exige confirmed:true y viene en dry_run por defecto. Da 403 con admin en este firmware.' },
+  { name: 'hd_event_http_set', write: true, description: 'hd_event_http_set (Hikvision device / ISAPI) — WRITE: apunta el push de alarmas a tu direccion IP. Exige confirmed:true y dry_run por defecto. Manda tu IP de LAN, nunca localhost.' },
+  { name: 'hd_event_trigger_set', write: true, description: 'hd_event_trigger_set (Hikvision device / ISAPI) — WRITE: enlaza un evento (por ejemplo VMD) con el centro de(center-8) que lo publica. Exige confirmed:true. Hace merge: conserva lo que ya habia.' },
+  { name: 'hd_channel_add', write: true, description: 'hd_channel_add (Hikvision device / ISAPI) — WRITE: conecta una camara a un canal del grabador. Exige confirmed:true y dry_run por defecto. Es un PUT por canal: los canales son slots fijos y no se puede tocar la lista entera.' },
+  { name: 'hd_channel_remove', write: true, description: 'hd_channel_remove (Hikvision device / ISAPI) — WRITE: borra un canal. Exige confirmed:true y dry_run por defecto. OJO: DELETE da 403 con operator Y con admin en este firmware (limitacion del equipo).' },
+  { name: 'hd_smart_test', write: true, description: 'hd_smart_test (Hikvision device / ISAPI) — WRITE: lanza un test S.M.A.R.T. en el disco. Exige confirmed:true. Es la accion con mas capacidad de danio de todo el server.' },
+  { name: 'hd_reboot', write: true, description: 'hd_reboot (Hikvision device / ISAPI) — WRITE: reinicia el grabador. Exige confirmed:true y dry_run por defecto. Corta la grabacion de todo el sitio.' },
 ] as const;
 
 export type ToolName = (typeof TOOL_DEFS)[number]['name'];
