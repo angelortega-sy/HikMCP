@@ -4,6 +4,7 @@
 // platform does not silently pick the wrong asset.
 import { describe, expect, it } from 'vitest';
 import { bridgeAssetFor, bridgeExeName, BRIDGE_CACHE_DIR, findBridge } from '../src/bridge.js';
+import { BRIDGE_LOCK, BRIDGE_VERSION, bridgeFileHash, bridgeSha256, bridgeTargetLabel, verifyBridgeFile } from '../src/bridgeLock.js';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -36,6 +37,23 @@ describe('bridgeAssetFor', () => {
     expect(bridgeAssetFor('linux', 'arm64')).toEqual({ file: 'go2rtc_linux_arm64', zipped: false });
     expect(bridgeAssetFor('freebsd', 'x64')).toEqual({ file: 'go2rtc_freebsd_amd64', zipped: false });
   });
+
+  it('maps armv7l to armv6, NOT to amd64', () => {
+    // The regression that made the first version of this table unsafe: a
+    // Raspberry Pi (Node arch string "armv7l") was offered go2rtc_linux_amd64,
+    // a binary that cannot execute there at all. go2rtc publishes no armv7
+    // asset, so armv6 is the correct floor for 32-bit ARM userspace.
+    expect(bridgeAssetFor('linux', 'armv7l')).toEqual({ file: 'go2rtc_linux_armv6', zipped: false });
+    // The other non-amd64 names Node can report must not collapse either.
+    expect(bridgeAssetFor('linux', 'arm')).toEqual({ file: 'go2rtc_linux_arm', zipped: false });
+    expect(bridgeAssetFor('linux', 'ia32')).toEqual({ file: 'go2rtc_linux_i386', zipped: false });
+    expect(bridgeAssetFor('linux', 'mipsel')).toEqual({ file: 'go2rtc_linux_mipsel', zipped: false });
+  });
+
+  it('throws for an unknown platform instead of guessing', () => {
+    // Guessing silently is how the amd64-on-armv7l bug shipped.
+    expect(() => bridgeAssetFor('sunos', 'x64')).toThrow(/No go2rtc asset/);
+  });
 });
 
 describe('findBridge', () => {
@@ -61,5 +79,37 @@ describe('findBridge', () => {
     // hd_doctor turns this into an info finding with the exact command, so a
     // throw here would break the diagnosis it exists to provide.
     expect(findBridge(empty(), 'linux')).toBeNull();
+  });
+});
+
+describe('bridge integrity lock', () => {
+  it('accepts the pinned hash and rejects anything else, case-insensitively', async () => {
+    // The case-insensitive compare is load-bearing: the lock stores lowercase
+    // and PowerShell's Get-FileHash prints uppercase, so a strict compare
+    // would report a tampered binary for a perfectly good one.
+    const dir = mkdtempSync(join(tmpdir(), 'hikmcp-sha-'));
+    const file = join(dir, 'go2rtc.exe');
+    writeFileSync(file, 'contenido de prueba');
+    const real = await bridgeFileHash(file);
+    expect(await verifyBridgeFile(file, real)).toBe(true);
+    expect(await verifyBridgeFile(file, real.toUpperCase())).toBe(true);
+    expect(await verifyBridgeFile(file, '0'.repeat(64))).toBe(false);
+  });
+
+  it('reports the locked hash only for the platforms we measured', () => {
+    // Absent means "unknown integrity", and the installer refuses in that
+    // case rather than downloading an unverified executable silently.
+    expect(bridgeSha256('win32', 'x64')).toMatch(/^[0-9a-f]{64}$/);
+    expect(bridgeSha256('linux', 'armv7l')).toBeNull();
+    expect(bridgeSha256('darwin', 'arm64')).toBeNull();
+  });
+
+  it('names the asset in the refusal message so the operator can fix it', () => {
+    expect(bridgeTargetLabel('linux', 'armv7l')).toContain('go2rtc_linux_armv6');
+  });
+
+  it('pins a version, and the lock is not silently empty', () => {
+    expect(BRIDGE_VERSION).toMatch(/^\d+\.\d+\.\d+$/);
+    expect(Object.keys(BRIDGE_LOCK).length).toBeGreaterThan(0);
   });
 });

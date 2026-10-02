@@ -171,7 +171,7 @@ Todas las 18 tools se invocaron contra el equipo real. Resultado:
 | `hc_preview_urls`                        | ✓ rtsp / websocket / hls / rtmp                 |
 | `hc_preset_list`                         | ✓ `total: 0` (sin presets configurados)          |
 | `hc_snapshot`                            | ⚠ `code 0` con `data: null` (ver §2)             |
-| `hc_video_playback_urls`                 | ✓ `rtsp://` histórico, ventana de 30 min         |
+| `hc_video_playback_urls`                 | ⚠ `list` correcta; el m3u8 grabado da **404** (§10) |
 | `hc_video_download` + `_status`          | ✓ MP4 real descargado (§9)                       |
 | `hc_ptz_control`                         | ✓ **ejecutado de verdad** (giro izq., speed 30)   |
 | `hc_door_control` / `hc_alarm_trigger`   | ⚠ `dry_run` correcto; no hay ACS/alarmas (§1)    |
@@ -181,6 +181,56 @@ Todas las 18 tools se invocaron contra el equipo real. Resultado:
 
 El `token` de `hc_event_subscribe` aparece como `***` en la auditoría: la
 redacción de secretos funciona.
+
+## 13. El gateway anuncia HLS grabado pero en esta instalación no lo genera
+
+Medido el **2026-10-02** contra este laboratorio (gateway **V3.1.0.0**, grabador
+firmware **V4.90.310**, cámara `cameraIndexCode` 179). No re-derivar: es una
+medición, y contradice lo que este repo afirmaba hasta esa fecha.
+
+| Ruta | `curl` a la URL que devuelve la tool | Resultado |
+|---|---|---|
+| `hc_preview_urls` `protocol:'hls'` (**vivo**) | `http://192.168.10.11:83/sms/HCPEurl/.../live.m3u8` | **200**, `application/x-mpegURL`, `Access-Control-Allow-Origin: *` |
+| `hc_video_playback_urls` `protocol:'hls'` (**grabado**) | `http://192.168.10.11:83/sms/HCPEurl/.../playback.m3u8?playBackMode=1` | **404 Not Found**, `Server: Media`, cuerpo vacío |
+
+Lo decisivo es que **el gateway devuelve la misma URL para ventanas distintas**:
+se pidió playback de ayer `15:30-16:45` y de hoy `06:21`-ahora, y el token fue
+idéntico (`commonvideobiz_MFUtiDRf1qxZ0AM82...`). Un endpoint que da la misma
+URL para dos ventanas no está generando playback: está devolviendo una caché
+muerta.
+
+Lo que **sí** es correcto es el campo `list`: los 3 tramos de hoy (05:44:50,
+06:54:53, 08:12:22, con `size` ~1.06 GB) coinciden con lo que devuelve el
+grabador por ISAPI. El dato es bueno; el stream no llega.
+
+**Esto es un defecto de esta instalación del gateway, no de este MCP.** La tool
+llama al endpoint documentado, valida la ventana y parsea la respuesta; lo que
+falta es el m3u8. Con otro gateway puede funcionar: por eso la tool no lo trata
+como error, solo lo documenta. Detalle completo en `docs/GUIA-VISIONADO.md`.
+
+## 14. El puente go2rtc no sirve el playback grabado de este grabador
+
+Medido el **2026-10-02** con go2rtc **v1.9.14** (`pnpm setup-player --install`),
+origen `/Streaming/…` del grabador:
+
+| Origen RTSP | Resultado |
+|---|---|
+| `/Streaming/channels/801` (vivo) | **`medias=2` negociadas, cero errores** |
+| `/Streaming/tracks/801/?starttime=…` (grabado) | bucle de `size 1400 < 2564: RTP header size insufficient for extension` |
+
+El grabador manda en la ruta de playback grabado una extensión RTP que go2rtc no
+tolera. No es red ni un defecto de go2rtc en general: el vivo funciona en la misma
+máquina contra el mismo grabador con el mismo proceso. Tampoco es el códec: el
+HLS que anuncia go2rtc es **H.265** (`hvc1.1.6.L153.B0`) y el vivo también lo es.
+
+Consecuencia: con este grabador el puente sirve para el **directo** de un canal
+suelto, y **no** para el playback grabado.
+
+Dos trampas del propio puente, medidas:
+- `/api/frame.jpeg` **shella a `ffmpeg`** (500 `executable file not found` sin él).
+  El WebRTC y el HLS no lo necesitan; el snapshot sí.
+- El HLS se sirve en el **puerto de la API**, no en el listener `hls`:
+  `http://127.0.0.1:<api>/api/stream.m3u8?src=<nombre>`.
 
 ## 12. Gates de seguridad que limitan la prueba
 
@@ -204,11 +254,14 @@ redacción de secretos funciona.
 - ✅ Receptor de eventos (callback REST) de ejemplo → **cerrado 2026-10-01**:
   `scripts/listen-events.mjs` (`pnpm listen-events`) y `hd_event_watch`, que
   verificó en vivo 43 POSTs reales del grabador.
-- ✅ Guía de visionado para clientes sin ffmpeg/VLC → **cerrada 2026-10-02**, ver
-  `docs/GUIA-VISIONADO.md`. Corto: en el gateway todo se ve en navegador con
-  `protocol:"hls"` y nada instalado (Safari directo; Chrome/Edge/Firefox con el
-  player de `hc_view_camera` o hls.js). En esta máquina **no hay `ffmpeg` ni
-  VLC** (ver línea 23) y aun así el playback grabado funciona, porque el m3u8 lo
-  sirve el media server del gateway, no el cliente.
+- ⚠️ Guía de visionado para clientes sin ffmpeg/VLC → **abierta 2026-10-02**, ver
+  `docs/GUIA-VISIONADO.md`. Medido en este laboratorio: el **vivo** funciona sin
+  instalar nada (`hc_preview_urls protocol:"hls"` → `curl` da **200** con
+  `Access-Control-Allow-Origin: *`; Safari directo, Chrome/Edge/Firefox con el
+  player de `hc_view_camera` o hls.js). El **playback grabado NO**: en esta
+  instalación el gateway devuelve la **misma URL cacheada** para ventanas
+  distintas (ayer 15:30 y hoy 06:21) y esa URL da **404**. La `list` de tramos sí
+  es correcta y útil; el m3u8 no llega. No es límite de esta tool: la respuesta
+  del gateway es lo que llega.
 - 🔲 `hc_door_control` / `hc_alarm_trigger` contra un equipo con ACS y alarmas reales.
 - 🔲 Verificación en un segundo gateway (perfiles multi-gateway hay que probarlos con 2 equipos).

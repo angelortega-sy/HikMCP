@@ -3,6 +3,7 @@ export * from './hikTime.js';
 export * from './isapi.js';
 export * from './eventHttp.js';
 export * from './bridge.js';
+export * from './bridgeLock.js';
 export * from './doctor.js';
 export * from './playerHtml.js';
 export * from './playback.js';

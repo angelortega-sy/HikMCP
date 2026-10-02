@@ -31,7 +31,6 @@ import { spawnSync } from 'node:child_process';
 import { Readable } from 'node:stream';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-const cacheDir = join(root, '.cache', 'hikmcp');
 
 // Pin, no "latest": una release nueva puede cambiar el nombre de los assets o
 // el formato de la config, y un MCP que se rompe solo al actualizarse es peor
@@ -39,18 +38,27 @@ const cacheDir = join(root, '.cache', 'hikmcp');
 const DEFAULT_VERSION = '1.9.14';
 const RELEASE_BASE = 'https://github.com/AlexxIT/go2rtc/releases/download';
 
-// go2rtc publica los assets con el nombre de la plataforma en el NOMBRE del
-// archivo, y solo Windows/macOS vienen comprimidos: los de Linux son el
-// binario pelado. Medido en la release v1.9.14, los 13 assets.
-function assetFor(os, cpu) {
-  const arm = cpu.startsWith('arm');
-  const x64 = cpu === 'x64';
-  if (os === 'win32') return { file: `go2rtc_win${arm ? '_arm64' : x64 ? '64' : '32'}.zip`, exe: 'go2rtc.exe', zipped: true };
-  if (os === 'darwin') return { file: `go2rtc_mac_${arm ? 'arm64' : x64 ? 'amd64' : 'amd64'}.zip`, exe: 'go2rtc', zipped: true };
-  if (os === 'freebsd') return { file: `go2rtc_freebsd_${arm ? 'arm64' : x64 ? 'amd64' : 'amd64'}`, exe: 'go2rtc', zipped: false };
-  const linux = arm ? (cpu === 'armv7l' ? 'armv6' : 'arm64') : x64 ? 'amd64' : 'i386';
-  return { file: `go2rtc_linux_${linux}`, exe: 'go2rtc', zipped: false };
+// El mapa de assets y la busqueda del binario viven en packages/shared, NO aqui.
+// Este script los reimplementaba y divergieron: el instalador bajaba armv6 en
+// armv7l mientras el doctor (que usa bridge.ts) caia en la rama que no existe.
+// Un doctor que nombra un asset distinto del que el instalador descarga es una
+// mentira con pasos. Si el import falla casi siempre es que falta el build, y
+// el remedio es uno solo, no dos.
+const shared = await import(`file://${join(root, 'packages/shared/dist/index.js').replace(/\\/g, '/')}`).catch(() => null);
+if (!shared) {
+  console.error('setup-player: no encuentro packages/shared/dist/.');
+  console.error('El mapa de assets vive en el paquete compartido. Compilalo una vez: pnpm build');
+  process.exit(1);
 }
+const { BRIDGE_CACHE_DIR, bridgeAssetFor, bridgeExeName, findBridge, BRIDGE_VERSION, bridgeSha256, bridgeTargetLabel, bridgeFileHash } = shared;
+
+const cacheDir = join(root, BRIDGE_CACHE_DIR);
+const EXE_NAME = bridgeExeName();
+
+// Enmascara user:pass@ en cualquier linea antes de escribirla. go2rtc imprime
+// la url de origen CON la credencial en su log (medido), asi que sin esto el
+// puente escribiria la contraseña del grabador en la consola.
+const CRED_RE = /(\w+):[^@/\s]*@/g;
 
 const argv = process.argv.slice(2);
 const flag = (name) => argv.includes(`--${name}`);
@@ -74,6 +82,10 @@ Opciones:
   (ninguna)                Diagnostico: que falta y el comando exacto.
   --install                Descarga go2rtc pinneado en .cache/hikmcp/.
   --version <semver>       Otra version de go2rtc (por defecto ${DEFAULT_VERSION}).
+  --allow-unverified       Instala sin comprobar el hash de integridad. El
+                           lock solo cubre las plataformas medidas a mano; esto
+                           es TOFU y solo detecta descargas corruptas, NO
+                           protege de un upstream comprometido.
   --run [rtsp-url]         Levanta el puente y dice que URL abrir.
   --uninstall              Borra .cache/hikmcp/.
   --help                   Esto.
@@ -85,17 +97,12 @@ Notas:
 `);
 }
 
-// ---------- deteccion ----------
+// ---------- deteccion ---------
 
-const EXE_NAME = platform() === 'win32' ? 'go2rtc.exe' : 'go2rtc';
-
-// Busca el ejecutable en el PATH y en nuestra cache. Devuelve de donde salio:
-// 'cache', 'path' o null.
-//
-// Solo se MIRA, no se ejecuta: lanzar `go2rtc -version` para saber si existe
-// tiene dos fallos (un shell que no resuelve igual en cada SO, y arrancar el
-// puente sin querer). `where` en Windows y `command -v` en POSIX devuelven la
-// ruta y nada mas.
+// `which` sigue siendo local porque `hasBinary` lo necesita para VLC, ffmpeg y
+// VSPlayer, que no son parte del puente. Para el puente mismo se usa
+// findBridge() del paquete compartido, que es la misma funcion que ejecuta
+// hd_doctor.
 function which(name) {
   const r = platform() === 'win32'
     ? spawnSync('where', [name], { encoding: 'utf8' })
@@ -106,10 +113,8 @@ function which(name) {
 }
 
 function findGo2rtc() {
-  const cached = join(cacheDir, EXE_NAME);
-  if (existsSync(cached)) return { where: 'cache', path: cached };
-  const onPath = which(platform() === 'win32' ? 'go2rtc.exe' : 'go2rtc');
-  return onPath ? { where: 'path', path: onPath } : null;
+  const found = findBridge(root, platform());
+  return found ? { where: found.source, path: found.path } : null;
 }
 
 function hasBinary(name) {
@@ -145,11 +150,38 @@ function unzip(file, destDir) {
 }
 
 async function install(version) {
-  const asset = assetFor(platform(), arch());
+  const asset = bridgeAssetFor(platform(), arch());
   const url = `${RELEASE_BASE}/v${version}/${asset.file}`;
   console.log(`go2rtc v${version} (${platform()}/${arch()})`);
   console.log(`  asset: ${asset.file}${asset.zipped ? ' (comprimido)' : ' (binario directo)'}`);
   console.log(`  url:   ${url}`);
+
+  // La version pineada debe coincidir con la del lock: un lock viejo con un
+  // --version nuevo validaria el hash contra un binario distinto.
+  if (version !== BRIDGE_VERSION && !flag('allow-unverified')) {
+    throw new Error(
+      `el lock de integridad esta pineado en go2rtc v${BRIDGE_VERSION} y pediste v${version}.\n` +
+      `  Para usar otra version: pasa --allow-unverified (no se verificara el hash), o\n` +
+      `  actualiza BRIDGE_VERSION y BRIDGE_LOCK en packages/shared/src/bridgeLock.ts.`,
+    );
+  }
+
+  // Pin de integridad. go2rtc NO publica checksums.txt (medido 2026-10-02), asi
+  // que el lock es TOFU: detecta descarga truncada, zip corrupto o asset
+  // cambiado, NO protege de un upstream ya comprometido. Sin hash para esta
+  // plataforma no instalo: un binario de terceros sin verificar no es
+  // ofrecible, y --allow-unverified lo dice en voz alta.
+  const expected = bridgeSha256(platform(), arch());
+  if (!expected) {
+    if (!flag('allow-unverified')) {
+      throw new Error(
+        `no hay hash pineado para ${bridgeTargetLabel(platform(), arch())}.\n` +
+        `  El lock solo cubre las plataformas verificadas a mano; esta no lo esta.\n` +
+        `  Pasame --allow-unverified si de verdad quieres instalarlo sin verificar.`,
+      );
+    }
+    console.log(`  aviso: SIN verificacion de integridad (no hay hash pineado para esta plataforma)`);
+  }
 
   const staging = join(cacheDir, '.staging');
   rmSync(staging, { recursive: true, force: true });
@@ -163,6 +195,18 @@ async function install(version) {
     // layout futuro: busco en profundidad y acepto el primer ejecutable.
     const found = findExe(staging, EXE_NAME);
     if (!found) throw new Error(`no encontre ${EXE_NAME} dentro de ${asset.file}`);
+    // Verifico ANTES del rename: hasta aqui el binario es descartable, y a
+    // partir del rename es el que se ejecuta.
+    if (expected) {
+      const actual = await bridgeFileHash(found);
+      if (actual !== expected) {
+        throw new Error(
+          `hash no coincide: ${asset.file} descarga ${actual.slice(0, 16)}..., esperado ${expected.slice(0, 16)}...\n` +
+          `  Descarga truncada, zip corrupto o el asset cambio upstream. No lo instalo.`,
+        );
+      }
+      console.log(`  sha256: ok (${expected.slice(0, 16)}...)`);
+    }
     rmSync(join(cacheDir, EXE_NAME), { force: true });
     renameSync(found, join(cacheDir, EXE_NAME));
     writeFileSync(join(cacheDir, 'VERSION'), `${version}\n`);
@@ -238,6 +282,29 @@ function report() {
   }
 }
 
+// go2rtc v1.9.14 solo acepta -c/--config, -d/--daemon y -v/--version. Medido:
+// pasarle '-api 1984' responde `flag provided but not defined: -api` y no
+// arranca. TODO (api, webrtc, hls, streams, log) va por YAML, asi que el YAML
+// es la unica forma de decirlo.
+function bridgeYaml(name, url) {
+  // El valor va entre comillas: la url trae '&' y '?' de su query string, que
+  // en YAML plano seria sintaxis.
+  return [
+    '# Generado por pnpm setup-player. Se puede borrar sin consecuencias.',
+    'api:',
+    '  listen: ":1984"',
+    'webrtc:',
+    '  listen: ":8555"',
+    'hls:',
+    '  listen: ":1935"',
+    'streams:',
+    `  ${name}: "${url}"`,
+    'log:',
+    '  level: info',
+    '',
+  ].join('\n');
+}
+
 function runBridge(exe, url) {
   if (!url) {
     console.log('Uso: pnpm setup-player --run "<rtsp-url>"');
@@ -246,11 +313,28 @@ function runBridge(exe, url) {
     console.log('  rtsp://192.168.10.164/Streaming/tracks/801/?starttime=20261001T134518Z&endtime=20261001T141641Z');
     process.exit(2);
   }
+  const name = opt('name') ?? 'lab';
+  const cfg = join(cacheDir, 'bridge.yaml');
+  mkdirSync(cacheDir, { recursive: true });
+  // 0600: la url puede traer user:pass@, y este fichero es el unico sitio donde
+  // esa credencial puede existir (nunca en la linea de comandos, que queda en el
+  // historial y en el visor de procesos).
+  writeFileSync(cfg, bridgeYaml(name, url), { mode: 0o600 });
   console.log('Levantando go2rtc. La UI y el WebRTC salen en http://localhost:1984/');
-  console.log('Ctrl+C para parar. La url que has puesto es origen:');
-  console.log(`  ${url}`);
+  console.log(`Stream "${name}". HLS en http://127.0.0.1:1984/api/stream.m3u8?src=${name}`);
+  console.log('Ctrl+C para parar.');
+  console.log(`Config: ${cfg} (se regenera en cada --run; bórrala si no la quieres).`);
   console.log('');
-  const r = spawnSync(exe, ['-api', '1984', '-webrtc', ':8555', '-hls', ':1935'], { stdio: 'inherit' });
+  // go2rtc escribe el log en stdout, y su linea de productor incluye la url DE
+  // ORIGEN COMPLETA con la credencial dentro. Filtrar stdout por stdout no
+  // protege nada si lo dejamos en inherit: hay que pasar por el filtro.
+  const r = spawnSync(exe, ['-c', cfg], {
+    stdio: ['inherit', 'pipe', 'pipe'],
+    encoding: 'utf8',
+  });
+  for (const stream of [r.stdout, r.stderr]) {
+    if (stream) process.stdout.write(String(stream).replace(CRED_RE, '$1:***@'));
+  }
   process.exit(r.status ?? 0);
 }
 

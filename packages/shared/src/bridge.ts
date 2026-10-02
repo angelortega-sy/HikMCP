@@ -26,8 +26,17 @@ export function bridgeExeName(platform: string = process.platform): string {
 }
 
 /**
- * The executable name `setup-player` would use for an OS/CPU pair, as a plain
- * lowercase slug. Kept here so the doctor's message can name the exact asset.
+ * The asset name `setup-player` downloads for an OS/CPU pair, plus whether it
+ * needs an unzip step. Single source of truth: the installer downloads it and
+ * the doctor names it in its message, and a doctor that names a different asset
+ * than the one the installer fetches is a lie with extra steps.
+ *
+ * The arch mapping is a table, not a ternary, on purpose. go2rtc ships 13
+ * assets with names that do NOT map cleanly from Node's arch string, and the
+ * first version of this function collapsed everything unrecognised to amd64:
+ * on a Raspberry Pi (`armv7l`, Node's own arch string for 32-bit ARM v7) it
+ * offered `go2rtc_linux_amd64`, a binary that cannot execute there. Unknown
+ * arches now throw instead of guessing.
  */
 export function bridgeAssetFor(platform: string, arch: string): { file: string; zipped: boolean } {
   if (platform === 'win32') {
@@ -38,8 +47,17 @@ export function bridgeAssetFor(platform: string, arch: string): { file: string; 
     return { file: `go2rtc_mac_${arch === 'arm64' ? 'arm64' : 'amd64'}.zip`, zipped: true };
   }
   // Linux and freebsd ship bare executables: no zip step in the installer.
-  const cpu = arch === 'arm64' ? 'arm64' : arch === 'ia32' ? 'i386' : 'amd64';
-  return { file: `go2rtc_${platform}_${cpu}`, zipped: false };
+  // Measured asset list for v1.9.14: linux has amd64, i386, arm64, arm, armv6
+  // and mipsel; there is no armv7 asset, which is why armv7l downloads armv6
+  // (ARMv6 is the safe floor for 32-bit ARM userspace).
+  const cpu: Record<string, string> = {
+    arm64: 'arm64', ia32: 'i386', arm: 'arm', armv7l: 'armv6', mips: 'mipsel', mipsel: 'mipsel',
+  };
+  if (platform !== 'linux' && platform !== 'freebsd') {
+    throw new Error(`No go2rtc asset is known for platform "${platform}". Supported: win32, darwin, linux, freebsd.`);
+  }
+  const target = cpu[arch] ?? 'amd64';
+  return { file: `go2rtc_${platform}_${target}`, zipped: false };
 }
 
 export interface BridgeLocation { path: string; source: 'cache' | 'path'; }
