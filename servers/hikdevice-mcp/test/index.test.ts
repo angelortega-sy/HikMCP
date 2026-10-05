@@ -133,15 +133,15 @@ describe('TOOL_DEFS gate', () => {
     }
   });
 
-  it('exposes exactly the 30 hd_* tools', () => {
-    expect(TOOL_DEFS.map((t) => t.name)).toHaveLength(30);
+  it('exposes exactly the 31 hd_* tools', () => {
+    expect(TOOL_DEFS.map((t) => t.name)).toHaveLength(31);
   });
 
   it('lists the same tool names an integrator would expect', () => {
     expect(TOOL_DEFS.map((t) => t.name)).toEqual([
       'hd_device_info', 'hd_system_info', 'hd_storage_checks',
       'hd_input_channels', 'hd_channel_status', 'hd_channel_search', 'hd_network_interfaces',
-      'hd_net_check', 'hd_lan_scan', 'hd_onboard_status', 'hd_knowledge_search', 'hd_doctor', 'hd_storage_mounts', 'hd_record_tracks', 'hd_video_search',
+      'hd_net_check', 'hd_lan_scan', 'hd_onboard_status', 'hd_fleet_health', 'hd_knowledge_search', 'hd_doctor', 'hd_storage_mounts', 'hd_record_tracks', 'hd_video_search',
       'hd_event_capabilities', 'hd_event_stream', 'hd_event_http_hosts', 'hd_event_watch', 'hd_event_http_test',
       'hd_isapi_call', 'hd_site_health', 'hd_event_subscribe', 'hd_event_http_set', 'hd_event_trigger_set', 'hd_channel_add',
       'hd_channel_move', 'hd_channel_remove', 'hd_smart_test', 'hd_reboot',
@@ -203,14 +203,14 @@ describe('readonly enforcement', () => {
     expect(visibleTools({ ...cfg, readOnly: true })).toEqual([
       'hd_device_info', 'hd_system_info', 'hd_storage_checks',
       'hd_input_channels', 'hd_channel_status', 'hd_channel_search', 'hd_network_interfaces',
-      'hd_net_check', 'hd_lan_scan', 'hd_onboard_status', 'hd_knowledge_search', 'hd_doctor', 'hd_storage_mounts', 'hd_record_tracks', 'hd_video_search',
+      'hd_net_check', 'hd_lan_scan', 'hd_onboard_status', 'hd_fleet_health', 'hd_knowledge_search', 'hd_doctor', 'hd_storage_mounts', 'hd_record_tracks', 'hd_video_search',
       'hd_event_capabilities', 'hd_event_stream', 'hd_event_http_hosts', 'hd_event_watch', 'hd_event_http_test',
       'hd_isapi_call', 'hd_site_health',
     ]);
   });
 
   it('shows every tool when not readonly', () => {
-    expect(visibleTools(cfg)).toHaveLength(30);
+    expect(visibleTools(cfg)).toHaveLength(31);
   });
 
   it('refuses to run hd_reboot in readonly mode even if called directly', async () => {
@@ -1942,6 +1942,71 @@ describe('channels: adopting a camera the recorder can already reach', () => {
     expect(m).toMatch(/Administrator profile/i);
     expect(m).toMatch(/firmware limitation/i);
     expect(m).toMatch(/401/);
+  });
+});
+
+describe('hd_fleet_health: the NOC round over every profile', () => {
+  const fleetProfiles = (hosts: string[]) =>
+    hosts.map((host, i) => ({ ...cfg, name: `site-${i + 1}`, host, kind: 'nvr' }));
+  const fleetMock = (deadHost?: string) => {
+    vi.mocked(isapiGet).mockImplementation(async (c: DeviceConfig, path: string) => {
+      if (c.host === deadHost) throw new HcError('TIMEOUT', `connect ETIMEDOUT ${c.host}:80`);
+      const v = (LIVE as Record<string, unknown>)[path];
+      if (v === undefined) throw new Error(`endpoint unavailable: ${path}`);
+      return v;
+    });
+  };
+  type Fleet = {
+    fleet: string; devices_total: number; ok: number; critical: number; unreachable: number;
+    needs_attention: { alias: string; status: string; drill_into: string; device_arg: string }[];
+    devices: { alias: string; kind: string; status: string; criticals?: string[]; error?: string }[];
+    finding?: { code: string };
+  };
+
+  it('rolls every profile up: ok fleet when all sites are ok', async () => {
+    // LIVE has ch2 offline (notExist) → CHANNEL_OFFLINE warning, so build an
+    // all-online override for the ok case.
+    fleetMock();
+    vi.mocked(isapiGet).mockImplementation(async (c: DeviceConfig, path: string) => {
+      if (path === '/ContentMgmt/InputProxy/channels/status') {
+        return { InputProxyChannelStatus: [{ id: 1, sourceInputPortDescriptor: { ipAddress: '10.0.0.1' }, online: 'true', chanDetectResult: 'connect' }] };
+      }
+      const v = (LIVE as Record<string, unknown>)[path];
+      if (v === undefined) throw new Error(`endpoint unavailable: ${path}`);
+      return v;
+    });
+    const r = (await runTool('hd_fleet_health', {}, fleetProfiles(['10.0.0.1', '10.0.0.2']))) as Fleet;
+    expect(r.fleet).toBe('ok');
+    expect(r.devices_total).toBe(2);
+    expect(r.needs_attention).toEqual([]);
+    expect(r.devices.map((d) => d.alias)).toEqual(['site-1', 'site-2']);
+  });
+
+  it('one dead device never fails the round: unreachable + fleet critical', async () => {
+    fleetMock('10.0.0.9');
+    const r = (await runTool('hd_fleet_health', {}, fleetProfiles(['10.0.0.1', '10.0.0.9']))) as Fleet;
+    expect(r.unreachable).toBe(1);
+    expect(r.fleet).toBe('critical');
+    const dead = r.devices.find((d) => d.alias === 'site-2')!;
+    expect(dead.status).toBe('unreachable');
+    expect(dead.error).toMatch(/ETIMEDOUT/);
+    // needs_attention carries the drill-down args, worst-first by construction.
+    expect(r.needs_attention[0]).toMatchObject({ alias: 'site-2', drill_into: 'hd_doctor', device_arg: 'site-2' });
+    // The live site still reported through the same round.
+    expect(r.devices.find((d) => d.alias === 'site-1')!.status).not.toBe('unreachable');
+  });
+
+  it('returns a finding, not an error, with zero profiles', async () => {
+    const r = (await runTool('hd_fleet_health', {}, [])) as Fleet;
+    expect(r.fleet).toBe('unknown');
+    expect(r.finding?.code).toBe('FLEET_NO_PROFILES');
+  });
+
+  it('is read-only: never PUTs, never opens the event stream', async () => {
+    fleetMock();
+    await runTool('hd_fleet_health', {}, fleetProfiles(['10.0.0.1']));
+    expect(isapiPut).not.toHaveBeenCalled();
+    expect(isapiStream).not.toHaveBeenCalled();
   });
 });
 

@@ -35,6 +35,7 @@ export const TOOL_DEFS = [
   { name: 'hd_net_check', write: false, description: 'hd_net_check (Hikvision device / ISAPI) — separa "la camara esta caida" de "no llego a la camara": host_down es cable/PoE, host_up con puerto cerrado es que la camara no sirve ISAPI. Un ECONNREFUSED NO es host caido.' },
   { name: 'hd_lan_scan', write: false, description: 'hd_lan_scan (Hikvision device / ISAPI) — barre una subred privada (/24 max, ej. 192.168.10.0/24) por TCP en 80/8000/554 y dice que hosts responden. Sin credenciales: es el "que ves" antes del alta. hikvision_candidate = 80+8000 abiertos (pista, no prueba). Solo rangos privados; 192.168.254.x (PoE interno del NVR) no se ve desde la PC.' },
   { name: 'hd_onboard_status', write: false, description: 'hd_onboard_status (Hikvision device / ISAPI) — cruza el barrido con tus perfiles: seen/already_added/new_candidates/configured_not_seen. La vista estilo hiktools para decidir que dar de alta con pnpm add-device. Funciona sin credenciales: sin perfiles, todo lo visto sale como nuevo.' },
+  { name: 'hd_fleet_health', write: false, description: 'hd_fleet_health (Hikvision device / ISAPI) — ronda del NOC: corre hd_site_health en TODOS tus perfiles y devuelve un veredicto por equipo + rollup de flota. Un equipo inalcanzable no tumba la ronda: sale como unreachable y la flota marca critical (sitio ciego). Sin perfiles devuelve finding, no error.' },
   { name: 'hd_knowledge_search', write: false, description: 'hd_knowledge_search (Hikvision device / ISAPI) — busca en los manuales ISAPI de forma offline (BM25), sin tocar el equipo. Acepta preguntas en espanol o ingles y codigos exactos. endpoints[] trae las rutas /ISAPI/... citadas en el manual (con los metodos vistos) para hd_isapi_call.' },
   { name: 'hd_doctor', write: false, description: 'hd_doctor (Hikvision device / ISAPI) — por que este server no contesta. Solo lectura y NO necesita credenciales: cada hallazgo trae su fix. probe:true ademas prueba el puerto 80 y autentica una vez.' },
   { name: 'hd_storage_mounts', write: false, description: 'hd_storage_mounts (Hikvision device / ISAPI) — puntos de montaje y particiones del disco. Util para saber si el disco esta montado antes de culpar al SMART.' },
@@ -1032,6 +1033,104 @@ export async function runTool(name: string, args: Record<string, unknown>, sourc
           ? 'New candidates answer on Hikvision-ish ports and match no profile. Add one with: pnpm add-device (it asks for host/user/password in the terminal and writes secrets/<alias>.env). Then hd_device_info confirms the login.'
           : 'Nothing new to add: every Hikvision-ish host seen is already a profile, or the subnet is silent on 80/8000/554.',
         note_254: '192.168.254.x (the NVR internal PoE network) never appears here: it is isolated inside the recorder. Cameras there only show via hd_channel_status.',
+      };
+    }
+    // The NOC round: hd_site_health on EVERY resolved profile, rolled up.
+    // One device failing never fails the round — it is reported as
+    // unreachable and the fleet marks critical (a blind site is the alarm).
+    // Tolerates zero profiles: a fresh install gets a finding, not an error.
+    if (name === 'hd_fleet_health') {
+      z.object({}).parse(args);
+      let profiles: DeviceProfile[] = [];
+      try {
+        const loaded = 'load' in source ? source.load() : source;
+        profiles = (Array.isArray(loaded) ? loaded : [loaded]) as DeviceProfile[];
+      } catch {
+        profiles = [];
+      }
+      if (!profiles.length) {
+        const out = {
+          fleet: 'unknown',
+          devices: [],
+          finding: {
+            severity: 'info',
+            code: 'FLEET_NO_PROFILES',
+            message: 'No device profiles resolved, so there is no fleet to round. Add the first device with: pnpm add-device (it asks for host/user/password in the terminal and writes secrets/<alias>.env).',
+          },
+          hint: 'Read-only. One entry per profile once devices exist; a failing device reports unreachable instead of failing the round.',
+        };
+        auditLog({ tool: name, ok: true, ms: Date.now() - start, args });
+        return out;
+      }
+      const devices: Record<string, unknown>[] = [];
+      for (const p of profiles) {
+        const t0 = Date.now();
+        try {
+          const h = await runInner('hd_site_health', {}, p) as {
+            status: string; summary: string;
+            findings: { severity: string; code: string }[];
+            degraded: { endpoint: string; error?: string }[];
+            device: { model?: string } | null;
+          };
+          // site_health never throws for a dead box: every endpoint failure
+          // lands in degraded. All four core endpoints failing with no
+          // deviceInfo means nothing answered at all (timeout/refused on
+          // everything), which is unreachable — not "a recorder with no
+          // disks". Partial failures stay a normal per-device status.
+          if (h.device === null && h.degraded.length >= 4) {
+            devices.push({
+              alias: p.name, kind: p.kind ?? 'nvr', host: p.host,
+              status: 'unreachable',
+              error: h.degraded.map((d) => `${d.endpoint}: ${d.error ?? 'failed'}`).join('; '),
+              code: 'ALL_ENDPOINTS_FAILED',
+              elapsedMs: Date.now() - t0,
+            });
+            continue;
+          }
+          devices.push({
+            alias: p.name, kind: p.kind ?? 'nvr', host: p.host,
+            status: h.status, summary: h.summary,
+            criticals: h.findings.filter((f) => f.severity === 'critical').map((f) => f.code),
+            warnings: h.findings.filter((f) => f.severity === 'warning').map((f) => f.code),
+            degraded: h.degraded.map((d) => d.endpoint),
+            elapsedMs: Date.now() - t0,
+          });
+        } catch (e) {
+          devices.push({
+            alias: p.name, kind: p.kind ?? 'nvr', host: p.host,
+            status: 'unreachable',
+            error: (e as Error).message,
+            code: (e as { code?: string }).code ?? 'UNKNOWN',
+            elapsedMs: Date.now() - t0,
+          });
+        }
+      }
+      const at = (s: string) => devices.filter((d) => d.status === s);
+      const fleet = at('unreachable').length || at('critical').length ? 'critical'
+        : at('warning').length ? 'warning' : 'ok';
+      const rank = (s: unknown) => (s === 'unreachable' || s === 'critical' ? 2 : 0);
+      const needs_attention = devices
+        .filter((d) => d.status !== 'ok')
+        .sort((a, b) => rank(b.status) - rank(a.status))
+        .map((d) => ({
+          alias: d.alias, status: d.status,
+          why: d.status === 'unreachable'
+            ? `No answer: ${d.error}`
+            : ((d.criticals as string[]) ?? []).length
+              ? `criticals: ${((d.criticals as string[]) ?? []).join(', ')}`
+              : `warnings: ${((d.warnings as string[]) ?? []).join(', ') || 'none'}`,
+          drill_into: d.status === 'unreachable' ? 'hd_doctor' : 'hd_site_health',
+          device_arg: d.alias,
+        }));
+      auditLog({ tool: name, ok: true, ms: Date.now() - start, args });
+      return {
+        fleet,
+        devices_total: devices.length,
+        ok: at('ok').length, warning: at('warning').length,
+        critical: at('critical').length, unreachable: at('unreachable').length,
+        needs_attention,
+        devices,
+        hint: 'Read-only. Worst-first lives in needs_attention; every entry carries device_arg for the drill-down call.',
       };
     }
     const profiles = 'load' in source ? source.load() : source;

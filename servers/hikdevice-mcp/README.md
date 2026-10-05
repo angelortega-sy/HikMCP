@@ -1,7 +1,7 @@
 # hikdevice-mcp
 
 Servidor MCP para hablar con el **grabador** por su API nativa (ISAPI), no con
-la plataforma de gestión. 30 tools (incluida `hd_isapi_call`, la passthrough ISAPI validada, más `hd_lan_scan` / `hd_onboard_status` para el barrido de red estilo hiktools): inventario real por cámara, espacio en disco
+la plataforma de gestión. 31 tools (incluida `hd_isapi_call`, la passthrough ISAPI validada, más `hd_lan_scan` / `hd_onboard_status` para el barrido de red estilo hiktools y `hd_fleet_health` para la ronda multi-sitio): inventario real por cámara, espacio en disco
 local, estado de cada canal, búsqueda de video grabado, eventos (push y poll) y
 autodiagnóstico.
 Verificado en vivo contra un
@@ -28,12 +28,13 @@ gestor esté vivo.
 
 ## Tools
 
-### Lectura (22)
+### Lectura (23)
 
 | Tool | Qué responde |
 | --- | --- |
 | `hd_lan_scan` | **¿qué ves?** Barre una subred privada (/24 max) por TCP en 80/8000/554 y dice qué hosts responden, con guess (`hikvision_candidate` = 80+8000 abiertos, pista no prueba). Sin credenciales. Solo rangos privados |
 | `hd_onboard_status` | **¿qué falta por agregar?** Cruza el barrido con tus perfiles: `seen` / `already_added` / `new_candidates` / `configured_not_seen`. La vista estilo hiktools para decidir altas con `pnpm add-device` |
+| `hd_fleet_health` | **ronda del NOC.** Corre `hd_site_health` en TODOS tus perfiles y devuelve veredicto por equipo + rollup (`ok`/`warning`/`critical`). Un equipo que no responde sale como `unreachable` (flota en `critical`: sitio ciego) sin tumbar la ronda |
 
 | Tool | Qué responde |
 | --- | --- |

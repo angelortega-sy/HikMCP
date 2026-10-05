@@ -75,6 +75,7 @@ if (visible.has('hd_network_interfaces')) wrap('hd_network_interfaces', { ...dev
 if (visible.has('hd_net_check')) wrap('hd_net_check', { ...netCheckBody.shape, ...dev });
 if (visible.has('hd_lan_scan')) wrapLocal('hd_lan_scan', lanScanBody.shape);
 if (visible.has('hd_onboard_status')) wrapLocal('hd_onboard_status', lanScanBody.shape);
+if (visible.has('hd_fleet_health')) wrapLocal('hd_fleet_health', {});
 if (visible.has('hd_knowledge_search')) wrapLocal('hd_knowledge_search', knowledgeBody.shape);
 if (visible.has('hd_storage_mounts')) wrap('hd_storage_mounts', { ...dev });
 if (visible.has('hd_record_tracks')) wrap('hd_record_tracks', { ...dev });
