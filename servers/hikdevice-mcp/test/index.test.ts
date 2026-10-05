@@ -133,8 +133,8 @@ describe('TOOL_DEFS gate', () => {
     }
   });
 
-  it('exposes exactly the 31 hd_* tools', () => {
-    expect(TOOL_DEFS.map((t) => t.name)).toHaveLength(31);
+  it('exposes exactly the 34 hd_* tools', () => {
+    expect(TOOL_DEFS.map((t) => t.name)).toHaveLength(34);
   });
 
   it('lists the same tool names an integrator would expect', () => {
@@ -143,7 +143,7 @@ describe('TOOL_DEFS gate', () => {
       'hd_input_channels', 'hd_channel_status', 'hd_channel_search', 'hd_network_interfaces',
       'hd_net_check', 'hd_lan_scan', 'hd_onboard_status', 'hd_fleet_health', 'hd_knowledge_search', 'hd_doctor', 'hd_storage_mounts', 'hd_record_tracks', 'hd_video_search',
       'hd_event_capabilities', 'hd_event_stream', 'hd_event_http_hosts', 'hd_event_watch', 'hd_event_http_test',
-      'hd_isapi_call', 'hd_site_health', 'hd_event_subscribe', 'hd_event_http_set', 'hd_event_trigger_set', 'hd_channel_add',
+      'hd_isapi_call', 'hd_site_health', 'hd_acs_doors', 'hd_acs_events', 'hd_acs_users', 'hd_event_subscribe', 'hd_event_http_set', 'hd_event_trigger_set', 'hd_channel_add',
       'hd_channel_move', 'hd_channel_remove', 'hd_smart_test', 'hd_reboot',
     ]);
   });
@@ -205,12 +205,12 @@ describe('readonly enforcement', () => {
       'hd_input_channels', 'hd_channel_status', 'hd_channel_search', 'hd_network_interfaces',
       'hd_net_check', 'hd_lan_scan', 'hd_onboard_status', 'hd_fleet_health', 'hd_knowledge_search', 'hd_doctor', 'hd_storage_mounts', 'hd_record_tracks', 'hd_video_search',
       'hd_event_capabilities', 'hd_event_stream', 'hd_event_http_hosts', 'hd_event_watch', 'hd_event_http_test',
-      'hd_isapi_call', 'hd_site_health',
+      'hd_isapi_call', 'hd_site_health', 'hd_acs_doors', 'hd_acs_events', 'hd_acs_users',
     ]);
   });
 
   it('shows every tool when not readonly', () => {
-    expect(visibleTools(cfg)).toHaveLength(31);
+    expect(visibleTools(cfg)).toHaveLength(34);
   });
 
   it('refuses to run hd_reboot in readonly mode even if called directly', async () => {
@@ -2007,6 +2007,75 @@ describe('hd_fleet_health: the NOC round over every profile', () => {
     await runTool('hd_fleet_health', {}, fleetProfiles(['10.0.0.1']));
     expect(isapiPut).not.toHaveBeenCalled();
     expect(isapiStream).not.toHaveBeenCalled();
+  });
+});
+
+describe('hd_acs_*: access-control reads on an ACS terminal', () => {
+  const acsCfg = { ...cfg, name: 'acs-1', kind: 'acs' };
+
+  it('hd_acs_doors extracts the door list and flags itself unverified-live', async () => {
+    vi.mocked(isapiGet).mockResolvedValue({ AcsCfg: { DoorInfos: [{ doorNo: 1, doorName: 'Main' }, { doorNo: 2, doorName: 'Side' }] } });
+    const r = (await runTool('hd_acs_doors', {}, acsCfg)) as { doors_total: number; doors: { door_no: number; name: string }[]; verified_live: boolean };
+    expect(vi.mocked(isapiGet).mock.calls[0][1]).toBe('/AccessControl/AcsCfg?format=json');
+    expect(r.doors_total).toBe(2);
+    expect(r.doors[0]).toMatchObject({ door_no: 1, name: 'Main' });
+    expect(r.verified_live).toBe(false);
+  });
+
+  it('hd_acs_doors on a non-ACS unit reads as wrong device, never as no doors', async () => {
+    vi.mocked(isapiGet).mockRejectedValue(new HcError('NOT_FOUND', 'Device answered 404 on GET /ISAPI/AccessControl/AcsCfg?format=json.'));
+    const err = await runTool('hd_acs_doors', {}, cfg).then(() => null, (e) => e as Error);
+    expect(err?.message).toMatch(/not an ACS terminal/);
+  });
+
+  it('hd_acs_events posts AcsEventCond and maps InfoList with pagination', async () => {
+    vi.mocked(isapiPost).mockResolvedValue({
+      AcsEvent: {
+        searchID: 's', responseStatusStrg: 'OK', numOfMatches: 1, totalMatches: 1,
+        InfoList: [{ major: 5, minor: 1, time: '2026-10-01T14:48:27-06:00', doorNo: 1, cardNo: '123', employeeNoString: '7', name: 'Ana', type: 1, serialNo: 9 }],
+      },
+    });
+    const r = (await runTool('hd_acs_events', { startTime: '2026-10-01T14:00:00-06:00', endTime: '2026-10-01T15:00:00-06:00' }, acsCfg)) as {
+      total_matches: number; events: { time: string; door_no: number; employee_no: string; name: string }[]; verified_live: boolean;
+    };
+    const [c, path, body] = vi.mocked(isapiPost).mock.calls[0] as unknown as [DeviceConfig, string, { AcsEventCond: Record<string, unknown> }];
+    expect(path).toBe('/AccessControl/AcsEvent?format=json');
+    expect(body.AcsEventCond).toMatchObject({ maxResults: 10, searchResultPosition: 0 });
+    expect(r.total_matches).toBe(1);
+    expect(r.events[0]).toMatchObject({ time: '2026-10-01T14:48:27-06:00', door_no: 1, employee_no: '7', name: 'Ana' });
+    expect(r.verified_live).toBe(false);
+  });
+
+  it('hd_acs_events requires the window as a pair and ordered', async () => {
+    await expect(runTool('hd_acs_events', { startTime: '2026-10-01T14:00:00-06:00' }, acsCfg)).rejects.toThrow(/pair/);
+    expect(isapiPost).not.toHaveBeenCalled();
+  });
+
+  it('hd_acs_users lists everybody without employeeNo and maps UserInfo', async () => {
+    vi.mocked(isapiPost).mockResolvedValue({
+      UserInfoSearch: {
+        searchID: 's', responseStatusStrg: 'OK', numOfMatches: 1, totalMatches: 1,
+        UserInfo: [{ employeeNo: '7', name: 'Ana', userType: 'normal' }],
+      },
+    });
+    const r = (await runTool('hd_acs_users', {}, acsCfg)) as { search_all: boolean; users: { employee_no: string; name: string }[] };
+    const [, path, body] = vi.mocked(isapiPost).mock.calls[0] as unknown as [DeviceConfig, string, { UserInfoSearchCond: Record<string, unknown> }];
+    expect(path).toBe('/AccessControl/UserInfo/Search?format=json');
+    expect(body.UserInfoSearchCond).not.toHaveProperty('EmployeeNoList');
+    expect(r.search_all).toBe(true);
+    expect(r.users[0]).toMatchObject({ employee_no: '7', name: 'Ana' });
+  });
+
+  it('hd_acs_users with employeeNo searches that person only', async () => {
+    vi.mocked(isapiPost).mockResolvedValue({ UserInfoSearch: { responseStatusStrg: 'OK', totalMatches: 0, numOfMatches: 0 } });
+    const r = (await runTool('hd_acs_users', { employeeNo: '999' }, acsCfg)) as { finding: string };
+    const [, , body] = vi.mocked(isapiPost).mock.calls[0] as unknown as [DeviceConfig, string, { UserInfoSearchCond: Record<string, unknown> }];
+    expect(body.UserInfoSearchCond).toMatchObject({ EmployeeNoList: [{ employeeNo: '999' }] });
+    expect(r.finding).toMatch(/999/);
+  });
+
+  it('acs reads stay registered in readonly (they change nothing)', async () => {
+    expect(visibleTools({ ...cfg, readOnly: true })).toEqual(expect.arrayContaining(['hd_acs_doors', 'hd_acs_events', 'hd_acs_users']));
   });
 });
 

@@ -48,6 +48,9 @@ export const TOOL_DEFS = [
   { name: 'hd_event_http_test', write: false, description: 'hd_event_http_test (Hikvision device / ISAPI) — pide al grabador que pruebe si alcanza tu direccion. Da 403 con operator Y con admin en este firmware: la prueba real es una alarma de verdad con hd_event_watch.' },
   { name: 'hd_isapi_call', write: false, hybrid: true, description: 'hd_isapi_call (Hikvision device / ISAPI) — llama CUALQUIER ruta ISAPI del grabador o camara que no tenga tool propia (ANPR, control de acceso, imagen, streaming, eventos...). Busca la ruta en hd_knowledge_search. uri empieza por ISAPI/. GET (y unos pocos POST de busqueda) corren directo; PUT/POST/DELETE exigen confirmed:true, corren en dry_run por defecto y HIKDEVICE_READONLY=1 los rechaza. Bloqueado siempre: formateo de disco, factory reset, firmware, reboot (usa hd_reboot), usuarios y export de configuracion. OJO: ISAPI responde XML aunque pidas JSON.' },
   { name: 'hd_site_health', write: false, description: 'hd_site_health (Hikvision device / ISAPI) — salud del grabador por ISAPI: disco real, SMART, causa de cada camara caida. Complementa a hc_site_health: el gateway no ve el disco y ISAPI no sabe la IP.' },
+  { name: 'hd_acs_doors', write: false, description: 'hd_acs_doors (Hikvision device / ISAPI) — puertas del terminal de acceso (que hay y como estan). Solo responde un terminal ACS/intercom: un NVR contesta 400/404 y eso es equipo equivocado, no credencial mal.' },
+  { name: 'hd_acs_events', write: false, description: 'hd_acs_events (Hikvision device / ISAPI) — historial de accesos del terminal (quien, que puerta, cuando). Los terminales ACS si guardan historial (el NVR no). maxResults default 10 (lo que pide el manual); pagina con offset. No todos los modelos lo soportan.' },
+  { name: 'hd_acs_users', write: false, description: 'hd_acs_users (Hikvision device / ISAPI) — personas dadas de alta en el terminal (employeeNo/nombre). Sin employeeNo lista todas, paginado. Huella/cara van por FDLib, no salen aqui.' },
   { name: 'hd_event_subscribe', write: true, description: 'hd_event_subscribe (Hikvision device / ISAPI) — WRITE: subscribe el listening server de HikCentral para recibir alarmas. Exige confirmed:true y viene en dry_run por defecto. Da 403 con admin en este firmware.' },
   { name: 'hd_event_http_set', write: true, description: 'hd_event_http_set (Hikvision device / ISAPI) — WRITE: apunta el push de alarmas a tu direccion IP. Exige confirmed:true y dry_run por defecto. Manda tu IP de LAN, nunca localhost.' },
   { name: 'hd_event_trigger_set', write: true, description: 'hd_event_trigger_set (Hikvision device / ISAPI) — WRITE: enlaza un evento (por ejemplo VMD) con el centro de(center-8) que lo publica. Exige confirmed:true. Hace merge: conserva lo que ya habia.' },
@@ -343,6 +346,77 @@ export const videoSearchBody = z
  *  is track 801, and sending 8 gets `400 statusCode 6: Invalid track id`. */
 export function trackIdForChannel(channelId: number): number {
   return channelId * 100 + 1;
+}
+
+// ---- Access control (ACS terminals / intercoms, NOT the NVR) ---------------
+// Evidence: "Intelligent Security API (Person-Based Access Control)" in the
+// local corpus + HPP guide A.5 (full AcsEvent / UserInfo/Search schemas).
+// Shaped after hd_video_search: POST-read with searchID + pagination, strict
+// about responseStatus, defensive about the payload (door/user shapes vary by
+// model, so extraction is best-effort and the raw subtree rides along capped).
+// None of this is verified live: the test station has no ACS hardware, so
+// every reply carries verified_live:false until a real terminal answers.
+export const acsEventsBody = z
+  .object({
+    startTime: z.string().regex(ISO_ANY, 'startTime must be ISO 8601, e.g. 2026-10-01T14:40:00 or with zone 2026-10-01T14:40:00-06:00').optional(),
+    endTime: z.string().regex(ISO_ANY, 'endTime must be ISO 8601, same format as startTime').optional(),
+    // AcsEventCond major/minor: event class/subclass filters (0 = all).
+    major: z.coerce.number().int().min(0).max(255).default(0),
+    minor: z.coerce.number().int().min(0).max(65535).default(0),
+    doorNo: z.coerce.number().int().min(1).max(512).optional(),
+    employeeNo: z.string().min(1).max(64).optional(),
+    cardNo: z.string().min(1).max(64).optional(),
+    // The terminal guide recommends maxResults = 10 per page.
+    maxResults: z.number().int().min(1).max(100).default(10),
+    offset: z.number().int().min(0).default(0),
+  })
+  .superRefine((v, ctx) => {
+    if ((v.startTime === undefined) !== (v.endTime === undefined)) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['endTime'], message: 'startTime and endTime come as a pair: pass both or neither.' });
+    }
+    if (v.startTime !== undefined && v.endTime !== undefined && v.endTime <= v.startTime) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['endTime'], message: 'endTime must be after startTime.' });
+    }
+  });
+
+export const acsUsersBody = z.object({
+  // Without employeeNo the terminal lists everybody (paginated): that is the
+  // documented "search all" (corpus: missing/NULL employeeNo = all persons).
+  employeeNo: z.string().min(1).max(64).optional(),
+  maxResults: z.number().int().min(1).max(100).default(20),
+  offset: z.number().int().min(0).default(0),
+});
+
+/** A 401 is credentials; anything else on an ACS-only route usually means the
+ *  profile points at a non-ACS unit (NVR/camera/switch). Say so explicitly so
+ *  a 404 is never read as "no doors" or "nobody enrolled". */
+function acsWrongDevice(e: unknown, route: string): HcError {
+  if (e instanceof HcError && (e.code === 'AUTH' || e.code === 'NETWORK')) return e;
+  const msg = e instanceof Error ? e.message : String(e);
+  const m404 = /404|not found|statusCode 4\b/i.test(msg);
+  return new HcError(
+    e instanceof HcError ? e.code : 'DEVICE',
+    `${route} failed: ${msg}${m404 ? ' This usually means the profile is not an ACS terminal (NVR/camera/switch answer 404 here); check hd_device_info deviceType and the profile kind.' : ' Not every terminal model supports this route.'}`,
+  );
+}
+
+/** Best-effort door extraction: AcsCfg door shapes vary by terminal model, so
+ *  try the known containers and return [] (with shape_note upstream) rather
+ *  than inventing doors. */
+function extractAcsDoors(acsCfg: Record<string, unknown>): Record<string, unknown>[] {
+  for (const key of ['DoorInfos', 'doorInfos', 'DoorInfoList', 'doors']) {
+    const items = listOf(acsCfg, key);
+    if (items.length) return items.map((d) => ({ door_no: d.doorNo ?? d.id ?? d.no ?? null, name: d.doorName ?? d.name ?? null, raw: capPayload(d) }));
+  }
+  const single = asRecord(acsCfg.DoorInfo ?? acsCfg.doorInfo);
+  if (single) return [{ door_no: single.doorNo ?? single.id ?? null, name: single.doorName ?? single.name ?? null, raw: capPayload(single) }];
+  return [];
+}
+
+/** An AcsEvent InfoList item carries at least a time or a major/minor pair;
+ *  anything else under InfoList is a wrapper, not an event. */
+function isAcsEventItem(it: Record<string, unknown>): boolean {
+  return typeof it.time === 'string' || it.major !== undefined || it.minor !== undefined;
 }
 
 /** The request the manual documents, byte for byte in structure. Note the
@@ -1984,6 +2058,146 @@ async function runInner(name: string, args: Record<string, unknown>, cfg: Device
         }
         throw e;
       }
+    }
+    // ---- Access control reads (ACS terminal / intercom, not the NVR) ----
+    // AcsCfg carries the door configuration; the door list shape varies by
+    // model, so extraction is best-effort and the raw subtree rides along
+    // capped. A 400/404 here means "this is not an ACS terminal" (e.g. an NVR
+    // profile), not broken credentials: 401 is the credential answer.
+    case 'hd_acs_doors': {
+      infoBody.parse(args);
+      let raw: unknown;
+      try {
+        raw = await isapiGet(cfg, '/AccessControl/AcsCfg?format=json');
+      } catch (e) {
+        throw acsWrongDevice(e, 'GET /AccessControl/AcsCfg?format=json');
+      }
+      const root = asRecord(raw);
+      const acsCfg = asRecord(root?.AcsCfg) ?? root ?? {};
+      const doors = extractAcsDoors(acsCfg);
+      return {
+        device: cfg.name ?? cfg.host,
+        verified_live: false,
+        doors_total: doors.length,
+        doors,
+        acs_cfg: capPayload(acsCfg),
+        ...(doors.length
+          ? {}
+          : { shape_note: 'No door list found under the known AcsCfg shapes; read acs_cfg for this model and narrow with hd_isapi_call.' }),
+        note: 'ACS shapes vary by terminal model. verified_live:false = shaped from the manual, never answered by a real terminal yet (no ACS hardware in the test station).',
+      };
+    }
+    // History search on the terminal itself. Unlike the NVR (no event log at
+    // all), ACS terminals keep access records retrievable with AcsEventCond —
+    // but not every model supports it, and history has no temperature/mask
+    // data on current firmware (corpus: Person-Based Access Control guide).
+    case 'hd_acs_events': {
+      const p = acsEventsBody.parse(args);
+      const cond: Record<string, unknown> = {
+        searchID: crypto.randomUUID(),
+        searchResultPosition: p.offset,
+        maxResults: p.maxResults,
+        major: p.major,
+        minor: p.minor,
+      };
+      if (p.startTime !== undefined) cond.startTime = p.startTime;
+      if (p.endTime !== undefined) cond.endTime = p.endTime;
+      if (p.doorNo !== undefined) cond.doorNo = p.doorNo;
+      if (p.employeeNo !== undefined) cond.employeeNoString = p.employeeNo;
+      if (p.cardNo !== undefined) cond.cardNo = p.cardNo;
+      let raw: unknown;
+      try {
+        raw = await isapiPost(cfg, '/AccessControl/AcsEvent?format=json', { AcsEventCond: cond });
+      } catch (e) {
+        throw acsWrongDevice(e, 'POST /AccessControl/AcsEvent?format=json');
+      }
+      const root = asRecord(raw);
+      const ev = asRecord(root?.AcsEvent);
+      if (!ev) throw new HcError('PARSE', 'The terminal answered AcsEvent with something that is not a JSON_AcsEvent document.');
+      if (String(ev.responseStatusStrg ?? 'OK') !== 'OK') {
+        throw new HcError('DEVICE', `The terminal refused the event search: responseStatusStrg ${String(ev.responseStatusStrg)}.`);
+      }
+      const total = typeof ev.totalMatches === 'number' ? ev.totalMatches : typeof ev.numOfMatches === 'number' ? ev.numOfMatches : 0;
+      const items = listOf(ev, 'InfoList');
+      const flat = items.length === 1 && !isAcsEventItem(items[0]) ? listOf(items[0], 'Info') : items;
+      const events = (flat.length ? flat : items).filter(isAcsEventItem).map((it) => ({
+        time: typeof it.time === 'string' ? it.time : null,
+        major: it.major ?? null,
+        minor: it.minor ?? null,
+        door_no: it.doorNo ?? null,
+        card_no: typeof it.cardNo === 'string' && it.cardNo !== '' ? it.cardNo : null,
+        employee_no: typeof it.employeeNoString === 'string' && it.employeeNoString !== '' ? it.employeeNoString : null,
+        name: typeof it.name === 'string' && it.name !== '' ? it.name : null,
+        type: it.type ?? null,
+        serial_no: it.serialNo ?? null,
+      }));
+      return {
+        device: cfg.name ?? cfg.host,
+        verified_live: false,
+        requested_window: p.startTime !== undefined ? { start: p.startTime, end: p.endTime } : null,
+        total_matches: total,
+        returned: events.length,
+        has_more: p.offset + events.length < total,
+        next_offset: p.offset + events.length < total ? p.offset + events.length : null,
+        events,
+        ...(total === 0
+          ? {
+              finding: 'No access event matches that search.',
+              next_steps: [
+                'Widen the window or drop the filters (doorNo/employeeNo/cardNo/major/minor).',
+                'Not every terminal model keeps history: a 400/403/404 on this route reads as unsupported model, not missing events.',
+                'For live arrivals use hd_event_stream (Arming Mode) instead of history.',
+              ],
+            }
+          : {}),
+      };
+    }
+    // Person search on the terminal. Missing/NULL employeeNo = list everybody
+    // (documented "search all", corpus §"How to search one/all person").
+    case 'hd_acs_users': {
+      const p = acsUsersBody.parse(args);
+      const cond: Record<string, unknown> = {
+        searchID: crypto.randomUUID(),
+        searchResultPosition: p.offset,
+        maxResults: p.maxResults,
+      };
+      if (p.employeeNo !== undefined) cond.EmployeeNoList = [{ employeeNo: p.employeeNo }];
+      let raw: unknown;
+      try {
+        raw = await isapiPost(cfg, '/AccessControl/UserInfo/Search?format=json', { UserInfoSearchCond: cond });
+      } catch (e) {
+        throw acsWrongDevice(e, 'POST /AccessControl/UserInfo/Search?format=json');
+      }
+      const root = asRecord(raw);
+      const search = asRecord(root?.UserInfoSearch) ?? root ?? {};
+      if (String(search.responseStatusStrg ?? 'OK') !== 'OK') {
+        throw new HcError('DEVICE', `The terminal refused the person search: responseStatusStrg ${String(search.responseStatusStrg)}.`);
+      }
+      const total = typeof search.totalMatches === 'number' ? search.totalMatches : typeof search.numOfMatches === 'number' ? search.numOfMatches : 0;
+      const users = listOf(search, 'UserInfo').map((u) => ({
+        employee_no: u.employeeNo ?? null,
+        name: typeof u.name === 'string' && u.name !== '' ? u.name : null,
+        user_type: u.userType ?? null,
+        door_right: u.doorRight ?? null,
+        valid: u.Valid ?? null,
+      }));
+      return {
+        device: cfg.name ?? cfg.host,
+        verified_live: false,
+        search_all: p.employeeNo === undefined,
+        total_matches: total,
+        returned: users.length,
+        has_more: p.offset + users.length < total,
+        next_offset: p.offset + users.length < total ? p.offset + users.length : null,
+        users,
+        cards_note: 'Cards live under a separate search (POST /AccessControl/CardInfo/Search?format=json via hd_isapi_call); faces/fingerprints under /Intelligent/FDLib via hd_isapi_call.',
+        ...(total === 0
+          ? {
+              finding: p.employeeNo === undefined ? 'The terminal reports no enrolled persons.' : `No person with employeeNo ${p.employeeNo} on this terminal.`,
+              next_steps: ['Check the alias: this may be the wrong terminal.', 'Enroll via PUT /AccessControl/UserInfo/SetUp?format=json (hd_isapi_call, write path with confirmed:true).'],
+            }
+          : {}),
+      };
     }
     // Configuring which event types the device pushes/serves changes device
     // state, so subscribe and unsubscribe are writes with the double gate.

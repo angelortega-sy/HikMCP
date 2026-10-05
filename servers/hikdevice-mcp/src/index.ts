@@ -3,7 +3,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
 import { createDeviceProfileLoader, loadEnvFile, redact, VERSION, type DeviceProfile } from '@hikmcp/shared';
-import { TOOL_DEFS, channelAddBody, channelMoveBody, channelRemoveBody, channelSearchBody, doctorBody, eventStreamBody, eventSubscribeBody, eventTriggerSetBody, eventWatchBody, healthBody, httpHostSetBody, httpHostTestBody, httpHostsBody, isapiCallBody, knowledgeBody, lanScanBody, netCheckBody, rebootBody, runTool, smartBody, videoSearchBody, visibleTools } from './tools.js';
+import { TOOL_DEFS, acsEventsBody, acsUsersBody, channelAddBody, channelMoveBody, channelRemoveBody, channelSearchBody, doctorBody, eventStreamBody, eventSubscribeBody, eventTriggerSetBody, eventWatchBody, healthBody, httpHostSetBody, httpHostTestBody, httpHostsBody, isapiCallBody, knowledgeBody, lanScanBody, netCheckBody, rebootBody, runTool, smartBody, videoSearchBody, visibleTools } from './tools.js';
 
 // MCP clients spawn us with their own environment, which usually lacks operator
 // secrets. Fall back to a .env file; real process env always wins.
@@ -89,6 +89,9 @@ if (visible.has('hd_event_watch')) wrap('hd_event_watch', { ...eventWatchBody.sh
 if (visible.has('hd_event_http_test')) wrap('hd_event_http_test', { ...httpHostTestBody.shape, ...dev });
 if (visible.has('hd_isapi_call')) wrap('hd_isapi_call', { ...isapiCallBody.shape, ...dev });
 if (visible.has('hd_site_health')) wrap('hd_site_health', { ...healthBody.shape, ...dev });
+if (visible.has('hd_acs_doors')) wrap('hd_acs_doors', { ...dev });
+if (visible.has('hd_acs_events')) wrap('hd_acs_events', { ...acsEventsBody.shape, ...dev });
+if (visible.has('hd_acs_users')) wrap('hd_acs_users', { ...acsUsersBody.shape, ...dev });
 if (visible.has('hd_event_subscribe')) wrap('hd_event_subscribe', { ...eventSubscribeBody.shape, ...dev });
 if (visible.has('hd_event_http_set')) wrap('hd_event_http_set', { ...httpHostSetBody.shape, ...dev });
 if (visible.has('hd_event_trigger_set')) wrap('hd_event_trigger_set', { ...eventTriggerSetBody.shape, ...dev });
