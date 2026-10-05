@@ -2031,13 +2031,13 @@ describe('hd_fleet_health: the NOC round over every profile', () => {
 describe('hd_acs_*: access-control reads on an ACS terminal', () => {
   const acsCfg = { ...cfg, name: 'acs-1', kind: 'acs' };
 
-  it('hd_acs_doors extracts the door list and flags itself unverified-live', async () => {
+  it('hd_acs_doors extracts the door list and flags itself verified-live', async () => {
     vi.mocked(isapiGet).mockResolvedValue({ AcsCfg: { DoorInfos: [{ doorNo: 1, doorName: 'Main' }, { doorNo: 2, doorName: 'Side' }] } });
     const r = (await runTool('hd_acs_doors', {}, acsCfg)) as { doors_total: number; doors: { door_no: number; name: string }[]; verified_live: boolean };
     expect(vi.mocked(isapiGet).mock.calls[0][1]).toBe('/AccessControl/AcsCfg?format=json');
     expect(r.doors_total).toBe(2);
     expect(r.doors[0]).toMatchObject({ door_no: 1, name: 'Main' });
-    expect(r.verified_live).toBe(false);
+    expect(r.verified_live).toBe(true);
   });
 
   it('hd_acs_doors on a non-ACS unit reads as wrong device, never as no doors', async () => {
@@ -2071,7 +2071,24 @@ describe('hd_acs_*: access-control reads on an ACS terminal', () => {
     expect(body.AcsEventCond).toMatchObject({ maxResults: 10, searchResultPosition: 0 });
     expect(r.total_matches).toBe(1);
     expect(r.events[0]).toMatchObject({ time: '2026-10-01T14:48:27-06:00', door_no: 1, employee_no: '7', name: 'Ana' });
-    expect(r.verified_live).toBe(false);
+    expect(r.verified_live).toBe(true);
+  });
+
+  it('hd_acs_events passes offset through as searchResultPosition (live 2026-10-05: offset 8045 returned serials 8046+)', async () => {
+    vi.mocked(isapiPost).mockResolvedValue({
+      AcsEvent: {
+        searchID: 's', responseStatusStrg: 'OK', numOfMatches: 2, totalMatches: 8052,
+        InfoList: [{ major: 5, minor: 75, time: '2026-10-05T07:21:00-12:00', doorNo: 1, serialNo: 8046 }, { major: 5, minor: 75, time: '2026-10-05T07:22:00-12:00', doorNo: 1, serialNo: 8047 }],
+      },
+    });
+    const r = (await runTool('hd_acs_events', { offset: 8045, maxResults: 10 }, acsCfg)) as {
+      total_matches: number; returned: number; has_more: boolean; next_offset: number; events: { serial_no: number }[];
+    };
+    const [, , body] = vi.mocked(isapiPost).mock.calls[0] as unknown as [DeviceConfig, string, { AcsEventCond: Record<string, unknown> }];
+    expect(body.AcsEventCond).toMatchObject({ searchResultPosition: 8045, maxResults: 10 });
+    expect(r.events.map((e) => e.serial_no)).toEqual([8046, 8047]);
+    expect(r.has_more).toBe(true);
+    expect(r.next_offset).toBe(8047);
   });
 
   it('hd_acs_events requires the window as a pair and ordered', async () => {
@@ -2115,6 +2132,19 @@ describe('hd_acs_*: access-control reads on an ACS terminal', () => {
     const [, , body] = vi.mocked(isapiPost).mock.calls[0] as unknown as [DeviceConfig, string, { UserInfoSearchCond: Record<string, unknown> }];
     expect(body.UserInfoSearchCond).toMatchObject({ EmployeeNoList: [{ employeeNo: '999' }] });
     expect(r.finding).toMatch(/999/);
+  });
+
+  it('hd_acs_users treats MORE as pagination like events, not a refusal', async () => {
+    vi.mocked(isapiPost).mockResolvedValue({
+      UserInfoSearch: {
+        searchID: 's', responseStatusStrg: 'MORE', numOfMatches: 1, totalMatches: 3,
+        UserInfo: [{ employeeNo: '7', name: 'Ana', userType: 'normal' }],
+      },
+    });
+    const r = (await runTool('hd_acs_users', {}, acsCfg)) as { users: { employee_no: string }[]; has_more: boolean; next_offset: number };
+    expect(r.users[0]).toMatchObject({ employee_no: '7' });
+    expect(r.has_more).toBe(true);
+    expect(r.next_offset).toBe(1);
   });
 
   it('hd_acs_user_add needs confirmed:true and sends nothing without it', async () => {

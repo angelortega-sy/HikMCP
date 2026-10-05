@@ -278,6 +278,28 @@ accionable, pero el diagnóstico del lado de Hikvision sería mejor.
 | ISAPI `Accept: application/json` | ignorado; el firmware responde XML (punto 3.5) |
 | ISAPI `online` por canal | no está en `/channels`, sólo en `/channels/status` |
 
+### 5.4 Terminales ACS: lo medido en un DS-K1T342MFWX-E1 (2026-10-05)
+
+Todo lo siguiente se midió contra hardware real (terminal facial, fw V4.48.0),
+no contra manuales:
+
+- **La biometría local sí deja historial.** Las autenticaciones por cara
+  aparecen en `POST /AccessControl/AcsEvent` con `FaceRect`, `verifyMode` y
+  `mask` (serials 8043-8052: "Angel Ortega" #3, puerta 1). Si una pasada no
+  aparece, es que el match nunca se completó: un terminal atorado en
+  *"adjust face position"* no genera evento.
+- **El liveness (anti-spoofing) no tiene ruta ISAPI en el corpus.** Cuando el
+  terminal muestra el nombre pero responde *"Face Anti-Spoofing Detection
+  Failed"*, el ajuste está en la web del equipo, no en la API.
+- **`responseStatusStrg: MORE` es paginación, no rechazo.** Igual que en
+  personas (`UserInfo/Search`): sólo algo fuera de `OK/MORE/NO MATCH` es un
+  rechazo real. El paginado funciona con `offset` →
+  `searchResultPosition` (verificado: `offset: 8045` devolvió serials 8046+).
+- **El reloj del terminal puede ir muy mal sin NTP** (medido −12 h): los
+  `dateTime` se comparan entre sí, nunca contra la hora de pared.
+- **Los seriales no vienen ordenados** (medido `8050` antes que `8049`):
+  ordenar por serial para "el último evento" puede fallar por uno.
+
 ---
 
 ## 6. Lo que está en nuestro lado

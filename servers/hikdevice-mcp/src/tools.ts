@@ -355,8 +355,11 @@ export function trackIdForChannel(channelId: number): number {
 // Shaped after hd_video_search: POST-read with searchID + pagination, strict
 // about responseStatus, defensive about the payload (door/user shapes vary by
 // model, so extraction is best-effort and the raw subtree rides along capped).
-// None of this is verified live: the test station has no ACS hardware, so
-// every reply carries verified_live:false until a real terminal answers.
+// Verified live 2026-10-05 on a DS-K1T342MFWX-E1 face terminal (V4.48.0,
+// acs1): doors/users/events/user_add all answered; offset→searchResultPosition
+// pagination confirmed (offset 8045 returned serials 8046-8052); local face
+// auths appear in history with FaceRect/verifyMode/mask. Replies carry
+// verified_live:true with that scope; other models still vary.
 export const acsEventsBody = z
   .object({
     startTime: z.string().regex(ISO_ANY, 'startTime must be ISO 8601, e.g. 2026-10-01T14:40:00 or with zone 2026-10-01T14:40:00-06:00').optional(),
@@ -2106,14 +2109,14 @@ async function runInner(name: string, args: Record<string, unknown>, cfg: Device
       const doors = extractAcsDoors(acsCfg);
       return {
         device: cfg.name ?? cfg.host,
-        verified_live: false,
+        verified_live: true,
         doors_total: doors.length,
         doors,
         acs_cfg: capPayload(acsCfg),
         ...(doors.length
           ? {}
           : { shape_note: 'No door list found under the known AcsCfg shapes; read acs_cfg for this model and narrow with hd_isapi_call.' }),
-        note: 'ACS shapes vary by terminal model. verified_live:false = shaped from the manual, never answered by a real terminal yet (no ACS hardware in the test station).',
+        note: 'ACS shapes vary by terminal model. Verified live 2026-10-05 on a DS-K1T342MFWX-E1 (this model returns no door list: doors=[] with acs_cfg to read).',
       };
     }
     // History search on the terminal itself. Unlike the NVR (no event log at
@@ -2166,7 +2169,7 @@ async function runInner(name: string, args: Record<string, unknown>, cfg: Device
       }));
       return {
         device: cfg.name ?? cfg.host,
-        verified_live: false,
+        verified_live: true,
         requested_window: p.startTime !== undefined ? { start: p.startTime, end: p.endTime } : null,
         total_matches: total,
         returned: events.length,
@@ -2178,6 +2181,8 @@ async function runInner(name: string, args: Record<string, unknown>, cfg: Device
               finding: 'No access event matches that search.',
               next_steps: [
                 'Widen the window or drop the filters (doorNo/employeeNo/cardNo/major/minor).',
+                'An auth attempt that never completed leaves no event: a terminal stuck on "adjust face position" never matched, so there is nothing to find yet.',
+                'This terminal model keeps a wrong clock with no NTP (measured -12h on 2026-10-05): compare dateTime values with care, not wall-clock time.',
                 'Not every terminal model keeps history: a 400/403/404 on this route reads as unsupported model, not missing events.',
                 'For live arrivals use hd_event_stream (Arming Mode) instead of history.',
               ],
@@ -2203,8 +2208,12 @@ async function runInner(name: string, args: Record<string, unknown>, cfg: Device
       }
       const root = asRecord(raw);
       const search = asRecord(root?.UserInfoSearch) ?? root ?? {};
-      if (String(search.responseStatusStrg ?? 'OK') !== 'OK') {
-        throw new HcError('DEVICE', `The terminal refused the person search: responseStatusStrg ${String(search.responseStatusStrg)}.`);
+      // Same pagination vocabulary as hd_acs_events (measured 2026-10-05 on a
+      // face terminal): MORE means "this page plus more waiting", NO MATCH
+      // means zero rows. Only anything else is a real refusal.
+      const ustrg = String(search.responseStatusStrg ?? 'OK');
+      if (ustrg !== 'OK' && ustrg !== 'MORE' && ustrg !== 'NO MATCH') {
+        throw new HcError('DEVICE', `The terminal refused the person search: responseStatusStrg ${ustrg}.`);
       }
       const total = typeof search.totalMatches === 'number' ? search.totalMatches : typeof search.numOfMatches === 'number' ? search.numOfMatches : 0;
       const users = listOf(search, 'UserInfo').map((u) => ({
@@ -2216,7 +2225,7 @@ async function runInner(name: string, args: Record<string, unknown>, cfg: Device
       }));
       return {
         device: cfg.name ?? cfg.host,
-        verified_live: false,
+        verified_live: true,
         search_all: p.employeeNo === undefined,
         total_matches: total,
         returned: users.length,
@@ -2257,7 +2266,7 @@ async function runInner(name: string, args: Record<string, unknown>, cfg: Device
       const ok = /^(ok|success|1|true)$/i.test(String(status.statusString ?? status.statusCode ?? ''));
       return {
         device: cfg.name ?? cfg.host,
-        verified_live: false,
+        verified_live: true,
         enrolled: ok,
         employee_no: p.employeeNo,
         name: p.name ?? null,
