@@ -27,7 +27,7 @@ export function describeProtocol(protocol: string): ProtocolInfo {
         browser: true,
         opens_with: ['Safari (nativo)', 'Chrome/Edge/Firefox (hls.js)', 'VLC'],
         advice:
-          'Abre esto en el navegador con hc_view_camera, que genera la pagina del reproductor. La playlist caduca en segundos: pide la URL justo antes de reproducir y no la guardes.',
+          'Abre esto en el navegador con hc_view_camera, que genera la pagina del reproductor. La playlist caduca en segundos: pide la URL justo antes de reproducir y no la guardes. OJO codec (medido 2026-10-02): si la camara emite en H.265, Chrome/Edge/Firefox cargan la playlist (los segundos avanzan) pero no pintan frames — solo Safari o VLC lo decodifican. En un sitio Windows la solucion es el substream en H.264, no otro player.',
       };
     case 'rtsp':
       return {

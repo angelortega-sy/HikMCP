@@ -1,7 +1,7 @@
 # hikdevice-mcp
 
 Servidor MCP para hablar con el **grabador** por su API nativa (ISAPI), no con
-la plataforma de gestión. 27 tools (incluida `hd_isapi_call`, la passthrough ISAPI validada): inventario real por cámara, espacio en disco
+la plataforma de gestión. 30 tools (incluida `hd_isapi_call`, la passthrough ISAPI validada, más `hd_lan_scan` / `hd_onboard_status` para el barrido de red estilo hiktools): inventario real por cámara, espacio en disco
 local, estado de cada canal, búsqueda de video grabado, eventos (push y poll) y
 autodiagnóstico.
 Verificado en vivo contra un
@@ -12,7 +12,7 @@ Verificado en vivo contra un
 `HIKDEVICE_USER` / `HIKDEVICE_PASS` son **cuenta admin del grabador**, no de
 HikCentral. No son equivalentes y no se pueden intercambiar. Quien conecte este
 server entrega **control total del equipo**: puede leer el video, ver las
-cámaras que tienen, y reiniciar el NVR. `HIKDEVICE_READONLY=1` desregistra las 6
+cámaras que tienen, y reiniciar el NVR. `HIKDEVICE_READONLY=1` desregistra las 8
 tools de escritura, pero el resto de la cuenta admin sigue dando mucho poder.
 
 No lo pongas en un cliente MCP compartido o accesible desde internet.
@@ -28,7 +28,12 @@ gestor esté vivo.
 
 ## Tools
 
-### Lectura (19)
+### Lectura (22)
+
+| Tool | Qué responde |
+| --- | --- |
+| `hd_lan_scan` | **¿qué ves?** Barre una subred privada (/24 max) por TCP en 80/8000/554 y dice qué hosts responden, con guess (`hikvision_candidate` = 80+8000 abiertos, pista no prueba). Sin credenciales. Solo rangos privados |
+| `hd_onboard_status` | **¿qué falta por agregar?** Cruza el barrido con tus perfiles: `seen` / `already_added` / `new_candidates` / `configured_not_seen`. La vista estilo hiktools para decidir altas con `pnpm add-device` |
 
 | Tool | Qué responde |
 | --- | --- |
@@ -47,12 +52,12 @@ gestor esté vivo.
 | `hd_knowledge_search` | **sin equipo ni credenciales.** Búsqueda léxica offline en el corpus de manuales ISAPI local (`.knowledge/raw`): códigos de error, endpoints, enums. Si no hay corpus, dice cómo generarlo |
 | `hd_doctor` | **sin equipo ni credenciales.** Por qué no conecta este server, según la config que el proceso resolvió de verdad (no la del `.env` en disco): perfiles, `HIKDEVICE_PROFILES`, forma del host y si `HIKDEVICE_READONLY=1` está ocultando escrituras. `probe:true` añade un TCP al 80 y un `deviceInfo` autenticado, que separa "config mal" de "red caída" y distingue 403 (faltan permisos) de 401 (credenciales). Cada hallazgo trae su `fix`. Nunca imprime un valor de secreto |
 | `hd_event_capabilities` | qué tipos de evento soporta el equipo (el del laboratorio reporta 53) |
-| `hd_event_stream` | ventana de eventos en vivo (Arming Mode). `truncated: true` es el resultado **normal** |
+| `hd_event_stream` | ventana de eventos en vivo (Arming Mode). Default `budgetMs: 12000` (cubre el heartbeat de ~10 s; con menos suele dar 0 eventos). `truncated: true` es el resultado **normal** |
 | `hd_event_http_hosts` | listening servers configurados para eventos push (Listening Mode). Traduce cada slot a `state` (`configured`/`empty`) + `target` + `advice` |
 | `hd_event_watch` | **Escucha acotada**: bindea el `portNo` del slot httpHosts en `0.0.0.0` durante `budgetMs` (1–30 s, por defecto 15) y devuelve los eventos que lleguen, deduplicados, con `target_is_this_machine` para detectar el fallo silencioso nº1 (el grabador apuntan a otra IP). No reescribe la config del equipo ni devuelve los bytes de las fotos |
 | `hd_event_http_test` | `POST /Event/notification/httpHosts/<ID>/test`: comprueba que el equipo alcanza el listening server ya configurado |
 
-### Escritura (7) — doble gate
+### Escritura (8) — doble gate
 
 Exigen `confirmed: true` y soportan `dry_run` (que por defecto **no envía nada**).
 `HIKDEVICE_READONLY=1` las desregistra y `runTool` las rechaza igual.

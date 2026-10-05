@@ -299,4 +299,29 @@ describe('hppTransparent', () => {
     await expect(c.hppTransparent('ISAPI/System/time', { deviceSerial: 'GR7399999', body: '<x/>' })).rejects.toMatchObject({ code: 'BAD_ARG' });
     expect(fetchFn).not.toHaveBeenCalled();
   });
+
+  it('caps a giant raw device answer instead of flooding the model context', async () => {
+    // hpp_isapi_passthrough is the only HPP read without a size cap: a raw
+    // ISAPI dump goes straight to the model. Past 60k chars the caller gets
+    // the truncated envelope (same shape as hpp_api_call), not the raw XML.
+    const big = `<root>${'x'.repeat(70_000)}</root>`;
+    const fetchFn = vi.fn()
+      .mockResolvedValueOnce(tok())
+      .mockResolvedValueOnce(new Response(big, { status: 200 }));
+    const c = createHppClient(cfg, fetchFn, () => BASE);
+    const out = await c.hppTransparent('ISAPI/System/deviceInfo', { deviceSerial: 'GR7399999' });
+    expect(out.raw).toBe(true);
+    expect(out.data).toMatchObject({ truncated: true, total_chars: big.length });
+  });
+
+  it('passes a small raw device answer through untouched', async () => {
+    const small = '<DeviceInfo><ok/></DeviceInfo>';
+    const fetchFn = vi.fn()
+      .mockResolvedValueOnce(tok())
+      .mockResolvedValueOnce(new Response(small, { status: 200 }));
+    const c = createHppClient(cfg, fetchFn, () => BASE);
+    const out = await c.hppTransparent('ISAPI/System/deviceInfo', { deviceSerial: 'GR7399999' });
+    expect(out.raw).toBe(true);
+    expect(out.data).toBe(small);
+  });
 });

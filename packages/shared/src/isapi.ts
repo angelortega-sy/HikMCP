@@ -481,7 +481,32 @@ export const isapiPost = (cfg: DeviceConfig, path: string, body: unknown, fetchF
 export const isapiDelete = (cfg: DeviceConfig, path: string, fetchFn?: FetchFn): Promise<unknown> =>
   isapiRequest(cfg, 'DELETE', path, undefined, fetchFn);
 
-export interface DeviceProfile extends DeviceConfig { name: string; }
+export interface DeviceProfile extends DeviceConfig { name: string; /** Tipo de equipo: nvr|camera|acs|intercom|switch|other. Solo metadata para onboarding/diagnostico, no cambia auth. */ kind?: string; }
+
+/** Tipos de equipo soportados en el alta. 'nvr' es el default historico (compat hacia atras). */
+export const DEVICE_KINDS = ['nvr', 'camera', 'acs', 'intercom', 'switch', 'other'] as const;
+export type DeviceKind = (typeof DEVICE_KINDS)[number];
+
+const KIND_SYNONYMS: Record<string, string> = {
+  camara: 'camera',
+  cam: 'camera',
+  acceso: 'acs',
+  access: 'acs',
+  videoportero: 'intercom',
+  portero: 'intercom',
+  otro: 'other',
+  desconocido: 'other',
+  unknown: 'other',
+};
+
+/** Normaliza el tipo sin reventar: vacio -> 'nvr', sinonimo -> canonico, resto en minusculas. */
+export function normalizeDeviceKind(raw: unknown): string {
+  const t = String(raw ?? '').trim().toLowerCase();
+  if (!t) return 'nvr';
+  if ((KIND_SYNONYMS as Record<string, string>)[t]) return KIND_SYNONYMS[t];
+  if ((DEVICE_KINDS as readonly string[]).includes(t)) return t;
+  return 'other';
+}
 
 /**
  * Multi-device discovery, mirroring the HikCentral profile convention so an
@@ -495,6 +520,7 @@ export function readDeviceProfiles(env: NodeJS.ProcessEnv): DeviceProfile[] {
     out.push({
       ...readDeviceConfig(env),
       name: 'default',
+      kind: normalizeDeviceKind(env.HIKDEVICE_TYPE),
     });
   }
   const aliases = (env.HIKDEVICE_PROFILES ?? '')
@@ -517,6 +543,7 @@ export function readDeviceProfiles(env: NodeJS.ProcessEnv): DeviceProfile[] {
       user,
       pass,
       name: alias,
+      kind: normalizeDeviceKind(env[`HIKDEVICE_PROFILE_${key}_TYPE`]),
       readOnly: env.HIKDEVICE_READONLY === '1',
       timeoutMs: Number(env.HIKDEVICE_TIMEOUT_MS ?? 10_000) || 10_000,
     });
@@ -585,6 +612,8 @@ export interface DeviceSecretEntry {
   pass: string;
   /** Host from the file itself, when the file carries one. */
   host?: string;
+  /** Raw device kind from the file (HIKDEVICE_TYPE), if present. Normalized on load. */
+  kind?: string;
   mtimeMs: number;
 }
 
@@ -626,7 +655,7 @@ export function readDeviceSecretDir(dir: string): DeviceSecretDir {
     if (!user || !pass) {
       throw new HcError('CONFIG', `Secret file ${full} must define HIKDEVICE_USER and HIKDEVICE_PASS (values hidden).`);
     }
-    entries.push({ alias, file: full, user, pass, host: parsed.HIKDEVICE_HOST ?? parsed.HOST, mtimeMs });
+    entries.push({ alias, file: full, user, pass, host: parsed.HIKDEVICE_HOST ?? parsed.HOST, kind: parsed.HIKDEVICE_TYPE ?? parsed.TYPE, mtimeMs });
   }
   return { dir, entries, stampMs };
 }
@@ -692,6 +721,7 @@ export function createDeviceProfileLoader(env: NodeJS.ProcessEnv, cwd: string = 
         host: normalizeHost(host),
         user: e.user,
         pass: e.pass,
+        kind: normalizeDeviceKind(e.kind ?? env[`HIKDEVICE_PROFILE_${key}_TYPE`]),
         readOnly,
         timeoutMs,
       });
@@ -713,7 +743,7 @@ export function createDeviceProfileLoader(env: NodeJS.ProcessEnv, cwd: string = 
       const s = cache?.snapshot;
       if (!s) return `secret dir ${hasDirOverride ? dir : `${dir} (default)`}: not read yet`;
       return s.entries.length
-        ? `secret dir ${dir}: ${s.entries.length} device file(s) [${s.entries.map((e) => e.alias).join(', ')}] (values hidden)`
+        ? `secret dir ${dir}: ${s.entries.length} device file(s) [${s.entries.map((e) => `${e.alias} (${normalizeDeviceKind(e.kind)})`).join(', ')}] (values hidden)`
         : `secret dir ${dir}: empty${hasDirOverride ? '' : ' (set HIKDEVICE_SECRET_DIR to point elsewhere)'}`;
     },
   };

@@ -12,7 +12,7 @@ teoría: cada punto tiene la petición y la respuesta real del gateway.
 ## 1. Resumen
 
 Hicimos un servidor MCP que expone la API de HikCentral a cualquier cliente
-(Claude, OpenCode, Cursor). Funciona: 34 herramientas, 248 tests, y **probadas
+(Claude, OpenCode, Cursor). Funciona: 76 herramientas, 682 tests, y **probadas
 contra el equipo real** — incluyendo PTZ ejecutado de verdad y una descarga de
 video real.
 
@@ -283,7 +283,7 @@ accionable, pero el diagnóstico del lado de Hikvision sería mejor.
 ## 6. Lo que está en nuestro lado
 
 - **3 servidores MCP independientes** (`hc_*` gateway, `hd_*` equipo, `hpp_*` cloud),
-  **34 herramientas**, **248 tests automatizados**, modo sólo-lectura y auditoría
+  **76 herramientas** (28 hc_* + 30 hd_* + 18 hpp_*), **682 tests automatizados**, modo sólo-lectura y auditoría
   por archivo (requisito de sistemas de videovigilancia).
 - Descarga de video y PTZ probadas contra hardware real, no en `dry_run`.
 - Multi-gateway y multi-equipo: perfiles nombrados, selector por llamada, un

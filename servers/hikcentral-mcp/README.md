@@ -7,7 +7,7 @@ Verificado en vivo contra **HikCentral Professional V3.1.0.0**.
 
 ## Tools
 
-### Lectura (21)
+### Lectura (22)
 
 | Tool | Qué responde |
 | --- | --- |

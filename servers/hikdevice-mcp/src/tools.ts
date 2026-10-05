@@ -1,7 +1,8 @@
 import { z } from 'zod';
 import { createServer } from 'node:http';
 import { networkInterfaces } from 'node:os';
-import { auditLog, bridgeAssetFor, bridgeExeName, capPayload, checkIsapiRoute, findBridge, HcError, Findings, isapiDelete, isapiGet, isapiPost, isapiPut, isapiRequest, isapiStream, hostProblem, parseAlarmBody, readonlyFinding, resolveDeviceProfile, searchManuals, summarizeAlarm, tcpProbe, type AlarmBrief, type DeviceConfig, type DeviceProfile, type DeviceProfileLoader } from '@hikmcp/shared';
+import { auditLog, bridgeAssetFor, bridgeExeName, capPayload, checkIsapiRoute, findBridge, HcError, Findings, isapiDelete, isapiGet, isapiPost, isapiPut, isapiRequest, isapiStream, hostProblem, normalizeDeviceKind, parseAlarmBody, readonlyFinding, resolveDeviceProfile, searchManuals, summarizeAlarm, tcpProbe, type AlarmBrief, type DeviceConfig, type DeviceProfile, type DeviceProfileLoader } from '@hikmcp/shared';
+import { correlateOnboard, lanScan, type OnboardProfile } from './lanScan.js';
 
 // ISAPI (Hikvision's native REST API on the device itself) is a different API
 // from the HikCentral artemis gateway, and it is deliberately a different MCP
@@ -32,13 +33,15 @@ export const TOOL_DEFS = [
   { name: 'hd_channel_search', write: false, description: 'hd_channel_search (Hikvision device / ISAPI) — busca camaras en la red local para conectarlas. Tarda 6-7 s; sube HIKDEVICE_TIMEOUT_MS si caduca.' },
   { name: 'hd_network_interfaces', write: false, description: 'hd_network_interfaces (Hikvision device / ISAPI) — interfaces de red del grabador con su IP, la que handoff te da para conectar por ISAPI.' },
   { name: 'hd_net_check', write: false, description: 'hd_net_check (Hikvision device / ISAPI) — separa "la camara esta caida" de "no llego a la camara": host_down es cable/PoE, host_up con puerto cerrado es que la camara no sirve ISAPI. Un ECONNREFUSED NO es host caido.' },
+  { name: 'hd_lan_scan', write: false, description: 'hd_lan_scan (Hikvision device / ISAPI) — barre una subred privada (/24 max, ej. 192.168.10.0/24) por TCP en 80/8000/554 y dice que hosts responden. Sin credenciales: es el "que ves" antes del alta. hikvision_candidate = 80+8000 abiertos (pista, no prueba). Solo rangos privados; 192.168.254.x (PoE interno del NVR) no se ve desde la PC.' },
+  { name: 'hd_onboard_status', write: false, description: 'hd_onboard_status (Hikvision device / ISAPI) — cruza el barrido con tus perfiles: seen/already_added/new_candidates/configured_not_seen. La vista estilo hiktools para decidir que dar de alta con pnpm add-device. Funciona sin credenciales: sin perfiles, todo lo visto sale como nuevo.' },
   { name: 'hd_knowledge_search', write: false, description: 'hd_knowledge_search (Hikvision device / ISAPI) — busca en los manuales ISAPI de forma offline (BM25), sin tocar el equipo. Acepta preguntas en espanol o ingles y codigos exactos. endpoints[] trae las rutas /ISAPI/... citadas en el manual (con los metodos vistos) para hd_isapi_call.' },
   { name: 'hd_doctor', write: false, description: 'hd_doctor (Hikvision device / ISAPI) — por que este server no contesta. Solo lectura y NO necesita credenciales: cada hallazgo trae su fix. probe:true ademas prueba el puerto 80 y autentica una vez.' },
   { name: 'hd_storage_mounts', write: false, description: 'hd_storage_mounts (Hikvision device / ISAPI) — puntos de montaje y particiones del disco. Util para saber si el disco esta montado antes de culpar al SMART.' },
   { name: 'hd_record_tracks', write: false, description: 'hd_record_tracks (Hikvision device / ISAPI) — pistas de grabacion. OJO: en este firmware reporta Enable="false" y Size=1 aunque SI haya video grabado, asi que no sirve para probar que no se grabo.' },
   { name: 'hd_video_search', write: false, description: 'hd_video_search (Hikvision device / ISAPI) — busca video grabado en una ventana de tiempo. Es la unica forma de investigar una alarma pasada: ISAPI no guarda historial de eventos. El track de un canal es canal x 100 + 1. Devuelve RTSP.' },
   { name: 'hd_event_capabilities', write: false, description: 'hd_event_capabilities (Hikvision device / ISAPI) — que tipos de evento soporta este equipo y con que formato. Da 403 con operator y con admin en este firmware: es limitacion del equipo, no de tus credenciales.' },
-  { name: 'hd_event_stream', write: false, description: 'hd_event_stream (Hikvision device / ISAPI) — eventos en vivo del grabador (Arming Mode): tu pides y te los dan. Ventana acotada (budgetMs, max 30 s) y despues se cierra.' },
+  { name: 'hd_event_stream', write: false, description: 'hd_event_stream (Hikvision device / ISAPI) — eventos en vivo del grabador (Arming Mode): tu pides y te los dan. Ventana acotada (budgetMs default 12 s — cubre el heartbeat de ~10 s; con menos suele dar 0 eventos — max 30 s) y despues se cierra.' },
   { name: 'hd_event_http_hosts', write: false, description: 'hd_event_http_hosts (Hikvision device / ISAPI) — a que direccion manda el grabador sus alarmas push (Listening Mode). El destino esta en el equipo, por eso 127.0.0.1 no vale.' },
   { name: 'hd_event_watch', write: false, description: 'hd_event_watch (Hikvision device / ISAPI) — escucha las alarmas push durante unos segundos sin script ni terminal. Acepta el puerto configurado en el equipo y devuelve lo que llega. No reescribe la configuracion.' },
   { name: 'hd_event_http_test', write: false, description: 'hd_event_http_test (Hikvision device / ISAPI) — pide al grabador que pruebe si alcanza tu direccion. Da 403 con operator Y con admin en este firmware: la prueba real es una alarma de verdad con hd_event_watch.' },
@@ -48,6 +51,7 @@ export const TOOL_DEFS = [
   { name: 'hd_event_http_set', write: true, description: 'hd_event_http_set (Hikvision device / ISAPI) — WRITE: apunta el push de alarmas a tu direccion IP. Exige confirmed:true y dry_run por defecto. Manda tu IP de LAN, nunca localhost.' },
   { name: 'hd_event_trigger_set', write: true, description: 'hd_event_trigger_set (Hikvision device / ISAPI) — WRITE: enlaza un evento (por ejemplo VMD) con el centro de(center-8) que lo publica. Exige confirmed:true. Hace merge: conserva lo que ya habia.' },
   { name: 'hd_channel_add', write: true, description: 'hd_channel_add (Hikvision device / ISAPI) — WRITE: conecta una camara a un canal del grabador. Exige confirmed:true y dry_run por defecto. Es un PUT por canal: los canales son slots fijos y no se puede tocar la lista entera.' },
+  { name: 'hd_channel_move', write: true, description: 'hd_channel_move (Hikvision device / ISAPI) — WRITE: mueve una camara de un canal a otro en 3 PUTs (destino a manual, origen liberado, destino a la IP). Exige confirmed:true y dry_run por defecto. Hace la danza sola: dos canales no comparten IP y el PUT directo da 403. La password de la camara NUNCA va en el chat: useRecorderPassword (misma del grabador, no sale del server).' },
   { name: 'hd_channel_remove', write: true, description: 'hd_channel_remove (Hikvision device / ISAPI) — WRITE: borra un canal. Exige confirmed:true y dry_run por defecto. OJO: DELETE da 403 con operator Y con admin en este firmware (limitacion del equipo).' },
   { name: 'hd_smart_test', write: true, description: 'hd_smart_test (Hikvision device / ISAPI) — WRITE: lanza un test S.M.A.R.T. en el disco. Exige confirmed:true. Es la accion con mas capacidad de danio de todo el server.' },
   { name: 'hd_reboot', write: true, description: 'hd_reboot (Hikvision device / ISAPI) — WRITE: reinicia el grabador. Exige confirmed:true y dry_run por defecto. Corta la grabacion de todo el sitio.' },
@@ -62,7 +66,7 @@ export const WRITE_TOOL_NAMES = TOOL_DEFS.filter((t) => t.write).map((t) => t.na
 // prompts.test.ts, so deleting a `server.prompt` line passed every gate and the
 // client simply lost the flow. `pnpm verify-registration` now diffs
 // prompts/list against this list.
-export const PROMPT_NAMES = ['salud-equipo', 'diagnostico-canales', 'inspeccionar-almacenamiento'] as const;
+export const PROMPT_NAMES = ['salud-equipo', 'diagnostico-canales', 'inspeccionar-almacenamiento', 'descubrir-red', 'agregar-dispositivo'] as const;
 
 export function visibleTools(cfg: DeviceConfig): ToolName[] {
   const names = TOOL_DEFS.map((t) => t.name);
@@ -105,8 +109,10 @@ export const isapiCallBody = z.object({
 // Chapter 12 Arming Mode. The stream is long-lived, so the caller always sets a
 // budget: the tool aborts and returns whatever arrived inside that window.
 // Bounds are ceilings on purpose — an MCP call must not hang the client.
+// Default 12000 (not 5000): the device heartbeat is ~10 s, so a shorter window
+// usually returns zero events and reads as "nothing is happening".
 export const eventStreamBody = z.object({
-  budgetMs: z.number().int().min(500).max(30_000).default(5000),
+  budgetMs: z.number().int().min(500).max(30_000).default(12000),
   maxParts: z.number().int().min(1).max(100).default(20),
 });
 
@@ -190,6 +196,17 @@ export const netCheckBody = z.object({
   ports: z.array(z.number().int().min(1).max(65535)).min(1).max(10).default([80, 8000, 554]),
   timeoutMs: z.number().int().min(250).max(5000).default(2000),
   discover: z.boolean().default(true),
+});
+
+// hd_lan_scan / hd_onboard_status: onboarding sweep, hiktools-style. Plain TCP
+// from the MCP host: no credentials, no handshake, read-only by nature, so no
+// READONLY gating needed. /24 max and private ranges only — the limits live in
+// lanScan.ts so the unit tests pin them without touching the network.
+export const lanScanBody = z.object({
+  subnet: z.string().min(7).max(19),
+  ports: z.array(z.number().int().min(1).max(65535)).min(1).max(10).default([80, 8000, 554]),
+  timeoutMs: z.number().int().min(250).max(3000).default(1000),
+  concurrency: z.number().int().min(8).max(128).default(64),
 });
 
 // hd_knowledge_search: offline lexical search over the local ISAPI manual
@@ -415,6 +432,60 @@ export const channelAddBody = z
       });
     }
   });
+
+// hd_channel_move runs the verified 3-PUT dance that relocates one camera
+// from channel `from` to channel `to` (measured live 2026-10-02, ch2→ch12 on
+// V4.90.310 with an Administrator profile). A single PUT of the camera IP on
+// `to` answers 403 while `from` still holds it — two channels never share an
+// IP — so the tool frees the address first instead of sending the model into
+// a 30-prompt discovery of that rule:
+//   A) `to` to manual keeping its own IP (only if it is not manual already;
+//      the filler credentials are overwritten by step C, so they never stick).
+//   B) `from` back to plug&play with a free 192.168.254.x placeholder the tool
+//      picks by scanning the channel list (never .1, never an IP in use); the
+//      recorder substitutes its own PoE address on adoption.
+//   C) `to` to manual with the camera address and credentials.
+// Refusals happen BEFORE anything is sent: a camera IP sitting on a third
+// channel, or `from` holding a different camera, is an explicit error naming
+// the channel, not a 403 to decode. Recordings stay bound to the channel
+// number, so history up to the move remains reachable under `from`.
+export const channelMoveBody = z
+  .object({
+    from: z.coerce.number().int().min(1).max(512),
+    to: z.coerce.number().int().min(1).max(512),
+    ipAddress: z.string().min(7).max(64),
+    user: z.string().min(1).max(64),
+    // Camera password, optional on purpose: a password typed into the chat is
+    // a password leaked to the model provider (see the note at the top of
+    // this file). The no-chat source is useRecorderPassword (server reuses
+    // cfg.pass); `password` stays as a programmatic escape hatch and is
+    // always masked in dry_run output.
+    password: z.string().min(8).max(64).optional(),
+    useRecorderPassword: z.boolean().default(false),
+    protocol: z.enum(['HIKVISION', 'SONY', 'ISAPI', 'ONVIF']).default('HIKVISION'),
+    managePortNo: z.coerce.number().int().min(1).max(65535).default(8000),
+    srcInputPort: z.coerce.number().int().min(1).max(64).optional(),
+    name: z.string().min(1).max(64).optional(),
+    confirmed: z.boolean().default(false),
+    dry_run: z.boolean().default(true),
+  })
+  .superRefine((v, ctx) => {
+    if (v.from === v.to) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['to'], message: 'from and to are the same channel: there is nothing to move.' });
+    }
+  });
+
+/** First 192.168.254.x address (never .1, the recorder itself) that no
+ *  channel row claims. The plug&play revert needs a concrete address and the
+ *  recorder replaces it on adoption, so any free one is a correct placeholder. */
+function freePoePlaceholder(rows: { ip?: string }[]): string {
+  const used = new Set(rows.map((r) => r.ip).filter((ip): ip is string => typeof ip === 'string'));
+  for (let last = 2; last <= 254; last++) {
+    const candidate = `192.168.254.${last}`;
+    if (!used.has(candidate)) return candidate;
+  }
+  throw new HcError('BAD_CONFIG', 'No free 192.168.254.x address for the plug&play placeholder: every address in the range is claimed by a channel.');
+}
 
 // hd_channel_remove takes a camera off a channel. Destructive: the channel
 // disappears from the recorder's UI and its recordings become unreachable, so
@@ -812,6 +883,8 @@ async function deviceDoctor(
   }
   if (profiles.length) {
     f.ok('HD_PROFILES', `${profiles.length} device profile(s) resolved: ${profiles.map((p) => p.name).join(', ')}.`);
+    const kinds = profiles.map((p) => `${p.name} (${normalizeDeviceKind((p as DeviceProfile).kind)})`).join(', ');
+    f.info('HD_DEVICE_KINDS', `Device kinds: ${kinds}.`, 'Kind is metadata for onboarding (nvr/camera/acs/intercom/switch/other); it never changes auth. Set HIKDEVICE_TYPE=<kind> in secrets/<alias>.env or HIKDEVICE_PROFILE_<ALIAS>_TYPE in the root .env.');
     const declared = env.HIKDEVICE_PROFILES?.split(',').map((s) => s.trim()).filter(Boolean);
     if (declared) {
       const have = new Set(profiles.map((p) => p.name.toLowerCase()));
@@ -918,6 +991,49 @@ export async function runTool(name: string, args: Record<string, unknown>, sourc
       auditLog({ tool: name, ok: true, ms: Date.now() - start, args });
       return data;
     }
+    // Onboarding sweep: works with zero credentials by design (the question
+    // "what is on this LAN?" comes before any device is configured), so it
+    // never resolves a device profile — same reasoning as hd_doctor above.
+    if (name === 'hd_lan_scan') {
+      const p = lanScanBody.parse(args);
+      const data = await lanScan(p.subnet, p.ports, p.timeoutMs, p.concurrency);
+      auditLog({ tool: name, ok: true, ms: Date.now() - start, args });
+      return {
+        ...data,
+        note_254: '192.168.254.x (the NVR internal PoE network) never appears here: it is isolated inside the recorder. Cameras there only show via hd_channel_status.',
+      };
+    }
+    // Same sweep, correlated with the configured profiles: the hiktools view
+    // (seen / already added / new / configured-but-silent). Tolerates zero
+    // profiles: on a fresh install everything seen is new, not an error.
+    if (name === 'hd_onboard_status') {
+      const p = lanScanBody.parse(args);
+      let profiles: OnboardProfile[] = [];
+      try {
+        const loaded = 'load' in source ? source.load() : source;
+        const list = (Array.isArray(loaded) ? loaded : [loaded]) as (DeviceProfile & { name?: string })[];
+        profiles = list.map((x) => ({ name: x.name ?? 'default', host: x.host, kind: x.kind }));
+      } catch {
+        profiles = [];
+      }
+      const scan = await lanScan(p.subnet, p.ports, p.timeoutMs, p.concurrency);
+      const corr = correlateOnboard(scan, profiles);
+      auditLog({ tool: name, ok: true, ms: Date.now() - start, args });
+      return {
+        subnet: scan.subnet,
+        scanned: scan.scanned,
+        up: scan.up,
+        seen_count: corr.seen.length,
+        new_count: corr.new_candidates.length,
+        already_added: corr.already_added,
+        new_candidates: corr.new_candidates,
+        configured_not_seen: corr.configured_not_seen,
+        hint: corr.new_candidates.length
+          ? 'New candidates answer on Hikvision-ish ports and match no profile. Add one with: pnpm add-device (it asks for host/user/password in the terminal and writes secrets/<alias>.env). Then hd_device_info confirms the login.'
+          : 'Nothing new to add: every Hikvision-ish host seen is already a profile, or the subnet is silent on 80/8000/554.',
+        note_254: '192.168.254.x (the NVR internal PoE network) never appears here: it is isolated inside the recorder. Cameras there only show via hd_channel_status.',
+      };
+    }
     const profiles = 'load' in source ? source.load() : source;
     const target = Array.isArray(profiles) ? resolveDeviceProfile(profiles, args.device as string | undefined) : { ...profiles, name: 'default' };
     if (target.readOnly && (WRITE_TOOL_NAMES as readonly string[]).includes(name)) {
@@ -994,8 +1110,21 @@ async function runInner(name: string, args: Record<string, unknown>, cfg: Device
       const disks = (await isapiGet(cfg, '/ContentMgmt/Storage/hdd')) as
         { hdd?: Record<string, unknown> | Record<string, unknown>[] } | null;
       const list = disks?.hdd == null ? [] : Array.isArray(disks.hdd) ? disks.hdd : [disks.hdd];
+      // No disks is a fact about the unit, not a failure: a diskless/RAID-only
+      // recorder, undetected disks, or a non-recorder kind (camera/acs/switch
+      // onboarded with a type) all answer the same way. Return a NO_DISKS
+      // finding (same code as hd_site_health) instead of throwing, so callers
+      // do not read "no disk" as "the tool broke".
       if (!list.length) {
-        throw new HcError('BAD_BODY', 'Device reported no HDD entries. Confirm the unit actually has a disk installed and is not diskless/RAID-only.');
+        return {
+          disks: [], total: 0,
+          finding: {
+            severity: 'warn',
+            code: 'NO_DISKS',
+            message: 'Device reported no HDD entries: diskless/RAID-only unit, undetected disks, or a non-recorder device kind with nothing to report. Nothing is being recorded locally.',
+            drill_into: 'hd_site_health',
+          },
+        };
       }
       return { disks: list.map(deriveDisks), total: list.length };
     }
@@ -1831,11 +1960,111 @@ async function runInner(name: string, args: Record<string, unknown>, cfg: Device
         if (e instanceof HcError && e.code === 'FORBIDDEN') {
           throw new HcError(
             'FORBIDDEN',
-            `This recorder refused the channel write (HTTP 403) on ${path}. Measured on 2026-10-01 on a DS-7616NXI-K2/16P/VPro V4.90.310: channel DELETE is refused even as Administrator (wrong password answers 401, not 403), so a 403 here reads as a firmware limitation rather than a broken tool.`,
+            `This recorder refused the channel write (HTTP 403) on ${path}. Three different 403s hide behind this code, in order of likelihood (measured 2026-10-02 on a DS-7616NXI-K2/16P/VPro V4.90.310): (1) ACCOUNT — an Operator/read-only profile writes nothing; retry with the Administrator profile (a wrong password answers 401, not 403). (2) DUPLICATE IP — another channel still holds this address and two channels never share one; free it first (hd_channel_move runs the whole dance). (3) FIRMWARE — only channel DELETE and /capabilities are refused even as Administrator.`,
           );
         }
         throw e;
       }
+    }
+    case 'hd_channel_move': {
+      const p = channelMoveBody.parse(args);
+      if (!p.confirmed) {
+        throw new Error(
+          'Refused: retry with confirmed:true after explicit user approval. This moves a network camera from one recorder channel to another in up to 3 writes, and recording follows the channel number: history up to the move stays under the old channel.',
+        );
+      }
+      // Read first, decide, then write: every refusal below happens before the
+      // first PUT, so a refused move never leaves the recorder half-moved.
+      const rows = listOf(asRecord(await isapiGet(cfg, '/ContentMgmt/InputProxy/channels')), 'InputProxyChannel')
+        .map((c) => describeChannel(c));
+      const byId = new Map(rows.map((r) => [Number(r.id), r]));
+      const from = byId.get(p.from);
+      const to = byId.get(p.to);
+      if (!from) throw new HcError('BAD_CONFIG', `Channel ${p.from} is not reported by the recorder (hd_input_channels lists the real slots).`);
+      if (!to) throw new HcError('BAD_CONFIG', `Channel ${p.to} is not reported by the recorder (hd_input_channels lists the real slots).`);
+      if (to.ip === p.ipAddress) {
+        return { moved: false, from: p.from, to: p.to, ip: p.ipAddress, finding: `The camera is already on channel ${p.to}.`, to_state: to.state };
+      }
+      const squatter = rows.find((r) => r.ip === p.ipAddress && Number(r.id) !== p.from && Number(r.id) !== p.to);
+      if (squatter) {
+        throw new HcError('BAD_CONFIG', `Refusing: ${p.ipAddress} is already on channel ${String(squatter.id)}, not on ${p.from}. Free it there first (or move from ${String(squatter.id)}), otherwise the recorder would answer 403 for a duplicate IP.`);
+      }
+      if (from.ip !== undefined && from.ip !== p.ipAddress) {
+        throw new HcError('BAD_CONFIG', `Refusing: channel ${p.from} holds ${String(from.ip)}, not ${p.ipAddress}. This tool moves one camera, it never steals another channel's camera.`);
+      }
+      const srcInputPort = p.srcInputPort ?? p.to;
+      // Password resolution, in order: value already in hand (programmatic
+      // use only — never type it in the chat), recorder profile reuse
+      // (never leaves this server). dry_run only ever shows ***.
+      let secret: string | undefined = p.password;
+      if (secret === undefined && p.useRecorderPassword) secret = cfg.pass;
+      if (secret === undefined && !p.dry_run) {
+        throw new Error(
+          'No camera password: retry with useRecorderPassword:true (same password as the recorder — it never leaves this server). Never paste the camera password in the chat.',
+        );
+      }
+      if (!p.dry_run && secret === undefined) throw new Error('unreachable: camera password resolved above');
+      const mask = (xml: string) => xml.replace(/<password>.*?<\/password>/, '<password>***</password>');
+      // Step B's placeholder: only needed when the camera address is still on
+      // `from`. A `from` that is already plug&play without it needs no freeing.
+      const needsFree = from.ip === p.ipAddress;
+      const placeholder = needsFree ? freePoePlaceholder(rows) : null;
+      const steps: { step: string; path: string; method: string; body: string }[] = [];
+      // Step A first (only when `to` is not manual): flipping the destination
+      // never conflicts because it keeps its own address.
+      if (to.connMode !== 'manual' && to.ip !== undefined) {
+        const path = `/ContentMgmt/InputProxy/channels/${p.to}`;
+        steps.push({
+          step: 'A: destination to manual (keeps its own address; filler credentials overwritten by step C)',
+          path, method: 'PUT',
+          body: mask(channelXml({ id: p.to, protocol: p.protocol, connMode: 'manual', ipAddress: to.ip, managePortNo: to.managePort ?? 8000, srcInputPort, user: p.user, password: secret })),
+        });
+      }
+      if (needsFree && placeholder) {
+        const path = `/ContentMgmt/InputProxy/channels/${p.from}`;
+        steps.push({
+          step: `B: source back to plug&play with free placeholder ${placeholder} (recorder substitutes its PoE address on adoption)`,
+          path, method: 'PUT',
+          body: mask(channelXml({ id: p.from, protocol: p.protocol, connMode: 'plugplay', ipAddress: placeholder, managePortNo: from.managePort ?? 8000, srcInputPort: p.from, user: p.user, password: secret })),
+        });
+      }
+      {
+        const path = `/ContentMgmt/InputProxy/channels/${p.to}`;
+        steps.push({
+          step: 'C: destination to manual with the camera address',
+          path, method: 'PUT',
+          body: mask(channelXml({ id: p.to, protocol: p.protocol, connMode: 'manual', name: p.name, ipAddress: p.ipAddress, managePortNo: p.managePortNo, srcInputPort, user: p.user, password: secret })),
+        });
+      }
+      if (p.dry_run) {
+        return {
+          dry_run: true, from: p.from, to: p.to, ip: p.ipAddress,
+          steps,
+          password_source: secret !== undefined ? 'in hand (masked above)' : 'pending: useRecorderPassword on the confirmed run',
+          note: 'Nothing was sent. Passwords are masked. Steps run in order; B frees the address so C never hits the duplicate-IP 403. Recording follows the channel number: history stays under the old channel.',
+        };
+      }
+      const applied: { step: string; path: string }[] = [];
+      try {
+        for (const s of steps) {
+          const raw = s.body.replace('<password>***</password>', `<password>${xmlEscape(secret as string)}</password>`);
+          await isapiPut(cfg, s.path, raw);
+          applied.push({ step: s.step, path: s.path });
+        }
+      } catch (e) {
+        if (e instanceof HcError && e.code === 'FORBIDDEN') {
+          throw new HcError(
+            'FORBIDDEN',
+            `Move stopped at step ${applied.length + 1} of ${steps.length} (HTTP 403): ${applied.length ? `applied: ${applied.map((a) => a.path).join(', ')}.` : 'nothing was applied.'} Same three 403s as a plain channel write, in order: (1) ACCOUNT — retry with the Administrator profile (wrong password is 401, not 403). (2) DUPLICATE IP — the pre-check passed, but another client may have bound the address between the read and the write. (3) FIRMWARE — only DELETE/capabilities are refused as Administrator.`,
+          );
+        }
+        throw e;
+      }
+      // Close the loop the way the manual flow does: both channels re-read.
+      const verify = listOf(asRecord(await isapiGet(cfg, '/ContentMgmt/InputProxy/channels/status')), 'InputProxyChannelStatus')
+        .map((c) => describeChannel(c))
+        .filter((c) => Number(c.id) === p.from || Number(c.id) === p.to);
+      return { moved: true, from: p.from, to: p.to, ip: p.ipAddress, applied, verify };
     }
     case 'hd_channel_remove': {
       const p = channelRemoveBody.parse(args);

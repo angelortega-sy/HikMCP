@@ -9,6 +9,7 @@ import {
   HcError,
   isapiGet,
   isapiPost,
+  normalizeDeviceKind,
   parseDigestChallenge,
   parseIsapiBody,
   readDeviceProfiles,
@@ -333,6 +334,26 @@ describe('readDeviceSecretDir (one credential file per device)', () => {
     expect(err.message).toContain('roto.env');
     expect(err.message).not.toContain('admin');
   });
+
+  it('parses HIKDEVICE_TYPE and defaults to nvr for backward compat', () => {
+    seed({
+      'nvr.env': 'HIKDEVICE_USER=u\nHIKDEVICE_PASS=p\nHIKDEVICE_HOST=10.0.0.1',
+      'cam.env': 'HIKDEVICE_USER=u\nHIKDEVICE_PASS=p\nHIKDEVICE_HOST=10.0.0.2\nHIKDEVICE_TYPE=camera',
+    });
+    const { entries } = readDeviceSecretDir(dir);
+    expect(entries.find((e) => e.alias === 'nvr')?.kind).toBeUndefined();
+    expect(entries.find((e) => e.alias === 'cam')?.kind).toBe('camera');
+    const profiles = createDeviceProfileLoader({ HIKDEVICE_SECRET_DIR: dir }, dir).load();
+    expect(profiles.find((p) => p.name === 'nvr')?.kind).toBe('nvr');
+    expect(profiles.find((p) => p.name === 'cam')?.kind).toBe('camera');
+  });
+
+  it('normalizes kind synonyms (camara -> camera) without throwing', () => {
+    expect(normalizeDeviceKind('camara')).toBe('camera');
+    expect(normalizeDeviceKind('')).toBe('nvr');
+    expect(normalizeDeviceKind(undefined)).toBe('nvr');
+    expect(normalizeDeviceKind('ACS')).toBe('acs');
+  });
 });
 
 describe('createDeviceProfileLoader (per-device blast radius + hot reload)', () => {
@@ -479,13 +500,22 @@ describe('createDeviceProfileLoader (per-device blast radius + hot reload)', () 
 
   it('describe() lists aliases and never leaks a password', () => {
     mkdirSync(dir, { recursive: true });
-    writeFileSync(join(dir, 'lab.env'), 'HIKDEVICE_HOST=10.0.0.1\nHIKDEVICE_USER=u\nHIKDEVICE_PASS=supersecret', 'utf8');
+    writeFileSync(join(dir, 'lab.env'), 'HIKDEVICE_HOST=10.0.0.1\nHIKDEVICE_USER=u\nHIKDEVICE_PASS=supersecret\nHIKDEVICE_TYPE=camera', 'utf8');
     const loader = createDeviceProfileLoader({ HIKDEVICE_SECRET_DIR: dir }, dir);
     loader.load();
     const text = loader.describe();
     expect(text).toContain('lab');
+    expect(text).toContain('camera');
     expect(text).toContain('values hidden');
     expect(text).not.toContain('supersecret');
+  });
+
+  it('loader propagates kind with env TYPE override as fallback', () => {
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'lab.env'), 'HIKDEVICE_USER=u\nHIKDEVICE_PASS=p', 'utf8');
+    const env = { HIKDEVICE_SECRET_DIR: dir, HIKDEVICE_PROFILE_LAB_HOST: '172.16.0.5', HIKDEVICE_PROFILE_LAB_TYPE: 'acs' };
+    const p = createDeviceProfileLoader(env, dir).load()[0];
+    expect(p.kind).toBe('acs');
   });
 
   it('still surfaces the env-only CONFIG error when there are no device files', async () => {

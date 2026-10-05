@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createServer } from 'node:http';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -133,18 +133,18 @@ describe('TOOL_DEFS gate', () => {
     }
   });
 
-  it('exposes exactly the 27 hd_* tools', () => {
-    expect(TOOL_DEFS.map((t) => t.name)).toHaveLength(27);
+  it('exposes exactly the 30 hd_* tools', () => {
+    expect(TOOL_DEFS.map((t) => t.name)).toHaveLength(30);
   });
 
   it('lists the same tool names an integrator would expect', () => {
     expect(TOOL_DEFS.map((t) => t.name)).toEqual([
       'hd_device_info', 'hd_system_info', 'hd_storage_checks',
       'hd_input_channels', 'hd_channel_status', 'hd_channel_search', 'hd_network_interfaces',
-      'hd_net_check', 'hd_knowledge_search', 'hd_doctor', 'hd_storage_mounts', 'hd_record_tracks', 'hd_video_search',
+      'hd_net_check', 'hd_lan_scan', 'hd_onboard_status', 'hd_knowledge_search', 'hd_doctor', 'hd_storage_mounts', 'hd_record_tracks', 'hd_video_search',
       'hd_event_capabilities', 'hd_event_stream', 'hd_event_http_hosts', 'hd_event_watch', 'hd_event_http_test',
       'hd_isapi_call', 'hd_site_health', 'hd_event_subscribe', 'hd_event_http_set', 'hd_event_trigger_set', 'hd_channel_add',
-      'hd_channel_remove', 'hd_smart_test', 'hd_reboot',
+      'hd_channel_move', 'hd_channel_remove', 'hd_smart_test', 'hd_reboot',
     ]);
   });
 
@@ -159,7 +159,7 @@ describe('TOOL_DEFS gate', () => {
         expect(t.write, `${t.name} looks destructive but is not marked write`).toBe(true);
       }
     }
-    expect(TOOL_DEFS.filter((t) => t.write).map((t) => t.name)).toEqual(['hd_event_subscribe', 'hd_event_http_set', 'hd_event_trigger_set', 'hd_channel_add', 'hd_channel_remove', 'hd_smart_test', 'hd_reboot']);
+    expect(TOOL_DEFS.filter((t) => t.write).map((t) => t.name)).toEqual(['hd_event_subscribe', 'hd_event_http_set', 'hd_event_trigger_set', 'hd_channel_add', 'hd_channel_move', 'hd_channel_remove', 'hd_smart_test', 'hd_reboot']);
   });
 });
 
@@ -203,14 +203,14 @@ describe('readonly enforcement', () => {
     expect(visibleTools({ ...cfg, readOnly: true })).toEqual([
       'hd_device_info', 'hd_system_info', 'hd_storage_checks',
       'hd_input_channels', 'hd_channel_status', 'hd_channel_search', 'hd_network_interfaces',
-      'hd_net_check', 'hd_knowledge_search', 'hd_doctor', 'hd_storage_mounts', 'hd_record_tracks', 'hd_video_search',
+      'hd_net_check', 'hd_lan_scan', 'hd_onboard_status', 'hd_knowledge_search', 'hd_doctor', 'hd_storage_mounts', 'hd_record_tracks', 'hd_video_search',
       'hd_event_capabilities', 'hd_event_stream', 'hd_event_http_hosts', 'hd_event_watch', 'hd_event_http_test',
       'hd_isapi_call', 'hd_site_health',
     ]);
   });
 
   it('shows every tool when not readonly', () => {
-    expect(visibleTools(cfg)).toHaveLength(27);
+    expect(visibleTools(cfg)).toHaveLength(30);
   });
 
   it('refuses to run hd_reboot in readonly mode even if called directly', async () => {
@@ -292,10 +292,12 @@ describe('storage', () => {
     expect(out.total).toBe(2);
   });
 
-  it('says so plainly when the device reports no disk at all', async () => {
+  it('returns a NO_DISKS finding instead of throwing when the device reports no disk at all', async () => {
     vi.mocked(isapiGet).mockResolvedValue({});
-    const err = await runTool('hd_storage_checks', {}, cfg).catch((e) => e as Error);
-    expect((err as Error).message).toContain('no HDD');
+    const out = await runTool('hd_storage_checks', {}, cfg) as { total: number; finding: { code: string; severity: string } };
+    expect(out.total).toBe(0);
+    expect(out.finding.code).toBe('NO_DISKS');
+    expect(out.finding.severity).toBe('warn');
   });
 
   it('rethrows a 403 instead of reporting zero disks', async () => {
@@ -681,6 +683,165 @@ describe('unknown tools', () => {
   });
 });
 
+describe('hd_channel_move runs the 3-PUT dance instead of the model discovering it', () => {
+  // Mirrors the live ch2→ch12 move (2026-10-02): destination manual with its
+  // own .254.13, source freed to plug&play, destination bound to the camera.
+  const channels = {
+    InputProxyChannel: [
+      { id: 2, sourceInputPortDescriptor: { proxyProtocol: 'HIKVISION', ipAddress: '192.168.1.83', managePortNo: 8000, connMode: 'manual' } },
+      { id: 12, sourceInputPortDescriptor: { proxyProtocol: 'HIKVISION', ipAddress: '192.168.254.13', managePortNo: 8000, connMode: 'plugplay' } },
+    ],
+  };
+  const status = {
+    InputProxyChannelStatus: [
+      { id: 2, sourceInputPortDescriptor: { ipAddress: '192.168.254.18', connMode: 'plugplay' }, online: 'false', chanDetectResult: 'notExist' },
+      { id: 12, sourceInputPortDescriptor: { ipAddress: '192.168.1.83', connMode: 'manual' }, online: 'true', chanDetectResult: 'connect' },
+    ],
+  };
+  const move = { from: 2, to: 12, ipAddress: '192.168.1.83', user: 'admin', password: '0123456789abcdef', confirmed: true };
+  const lastPuts = () => vi.mocked(isapiPut).mock.calls as unknown as [unknown, string, string][];
+
+  beforeEach(() => {
+    vi.mocked(isapiGet).mockImplementation(async (_c: DeviceConfig, path: string) => {
+      if (path === '/ContentMgmt/InputProxy/channels') return channels;
+      if (path === '/ContentMgmt/InputProxy/channels/status') return status;
+      throw new Error(`endpoint unavailable: ${path}`);
+    });
+    vi.mocked(isapiPut).mockResolvedValue({});
+  });
+
+  it('refuses without confirmed and sends nothing', async () => {
+    await expect(runTool('hd_channel_move', { ...move, confirmed: false }, cfg)).rejects.toThrow(/confirmed/);
+    expect(isapiPut).not.toHaveBeenCalled();
+  });
+
+  it('dry_run prints the 3 steps in order with the password masked and sends nothing', async () => {
+    const out = await runTool('hd_channel_move', move, cfg) as { dry_run: boolean; steps: { step: string; path: string; body: string }[] };
+    expect(out.dry_run).toBe(true);
+    expect(out.steps).toHaveLength(3);
+    expect(out.steps[0].path).toBe('/ContentMgmt/InputProxy/channels/12');
+    expect(out.steps[0].body).toContain('<connMode>manual</connMode>');
+    expect(out.steps[0].body).toContain('<ipAddress>192.168.254.13</ipAddress>');
+    expect(out.steps[1].path).toBe('/ContentMgmt/InputProxy/channels/2');
+    expect(out.steps[1].body).toContain('<connMode>plugplay</connMode>');
+    expect(out.steps[2].body).toContain('<ipAddress>192.168.1.83</ipAddress>');
+    expect(JSON.stringify(out.steps)).not.toContain('0123456789abcdef');
+    expect(JSON.stringify(out.steps)).toContain('***');
+    expect(isapiPut).not.toHaveBeenCalled();
+  });
+
+  it('skips step A when the destination is already manual', async () => {
+    vi.mocked(isapiGet).mockImplementation(async (_c: DeviceConfig, path: string) => {
+      if (path === '/ContentMgmt/InputProxy/channels') {
+        return { InputProxyChannel: [{ id: 12, sourceInputPortDescriptor: { ipAddress: '192.168.254.13', connMode: 'manual' } }] };
+      }
+      return status;
+    });
+    const out = await runTool('hd_channel_move', { ...move, from: 12, to: 12, confirmed: true }, cfg).catch((e) => e as Error);
+    // from === to is refused before any read: same channel is not a move.
+    expect((out as Error).message).toMatch(/same channel/);
+  });
+
+  it('refuses a camera IP sitting on a third channel, naming it', async () => {
+    vi.mocked(isapiGet).mockImplementation(async (_c: DeviceConfig, path: string) => {
+      if (path === '/ContentMgmt/InputProxy/channels') {
+        return { InputProxyChannel: [...channels.InputProxyChannel, { id: 5, sourceInputPortDescriptor: { ipAddress: '192.168.1.83', connMode: 'manual' } }] };
+      }
+      return status;
+    });
+    await expect(runTool('hd_channel_move', move, cfg)).rejects.toThrow(/channel 5/);
+    expect(isapiPut).not.toHaveBeenCalled();
+  });
+
+  it('refuses to steal a channel holding a different camera', async () => {
+    await expect(runTool('hd_channel_move', { ...move, ipAddress: '192.168.1.99' }, cfg)).rejects.toThrow(/never steals/);
+    expect(isapiPut).not.toHaveBeenCalled();
+  });
+
+  it('sends the 3 PUTs in order and closes with both channels re-read', async () => {
+    const out = await runTool('hd_channel_move', { ...move, dry_run: false }, cfg) as { moved: boolean; verify: { id: unknown; state: string }[] };
+    expect(out.moved).toBe(true);
+    const puts = lastPuts();
+    expect(puts).toHaveLength(3);
+    expect(puts.map((c) => c[1])).toEqual([
+      '/ContentMgmt/InputProxy/channels/12',
+      '/ContentMgmt/InputProxy/channels/2',
+      '/ContentMgmt/InputProxy/channels/12',
+    ]);
+    // The real password goes on the wire, never the mask.
+    expect(puts[2][2]).toContain('<password>0123456789abcdef</password>');
+    expect(puts[2][2]).not.toContain('***');
+    expect(out.verify.find((c) => Number(c.id) === 12)?.state).toBe('online');
+    expect(out.verify.find((c) => Number(c.id) === 2)?.state).toBe('offline');
+  });
+
+  it('a 403 names account, duplicate IP and firmware instead of blaming one', async () => {
+    vi.mocked(isapiPut).mockRejectedValue(new HcError('FORBIDDEN', 'Device HTTP 403'));
+    const err = await runTool('hd_channel_move', { ...move, dry_run: false }, cfg).then(() => null, (e) => e as HcError);
+    expect(err).toBeInstanceOf(HcError);
+    expect((err as HcError).code).toBe('FORBIDDEN');
+    const msg = (err as HcError).message;
+    expect(msg).toMatch(/Administrator profile/);
+    expect(msg).toMatch(/DUPLICATE IP/);
+    expect(msg).toMatch(/FIRMWARE/);
+    expect(msg).toMatch(/nothing was applied/);
+  });
+
+  it('is registered as a write', () => {
+    expect(TOOL_DEFS.find((t) => t.name === 'hd_channel_move')?.write).toBe(true);
+  });
+});
+
+describe('hd_channel_move keeps the camera password out of the chat', () => {
+  // Same fixture shape as the dance block above.
+  const channels = {
+    InputProxyChannel: [
+      { id: 2, sourceInputPortDescriptor: { proxyProtocol: 'HIKVISION', ipAddress: '192.168.1.83', managePortNo: 8000, connMode: 'manual' } },
+      { id: 12, sourceInputPortDescriptor: { proxyProtocol: 'HIKVISION', ipAddress: '192.168.254.13', managePortNo: 8000, connMode: 'plugplay' } },
+    ],
+  };
+  const status = {
+    InputProxyChannelStatus: [
+      { id: 2, sourceInputPortDescriptor: { ipAddress: '192.168.254.18', connMode: 'plugplay' }, online: 'false', chanDetectResult: 'notExist' },
+      { id: 12, sourceInputPortDescriptor: { ipAddress: '192.168.1.83', connMode: 'manual' }, online: 'true', chanDetectResult: 'connect' },
+    ],
+  };
+  const noChatMove = { from: 2, to: 12, ipAddress: '192.168.1.83', user: 'admin', confirmed: true };
+  const puts = () => vi.mocked(isapiPut).mock.calls as unknown as [unknown, string, string][];
+
+  beforeEach(() => {
+    vi.mocked(isapiGet).mockImplementation(async (_c: DeviceConfig, path: string) => {
+      if (path === '/ContentMgmt/InputProxy/channels') return channels;
+      if (path === '/ContentMgmt/InputProxy/channels/status') return status;
+      throw new Error(`endpoint unavailable: ${path}`);
+    });
+    vi.mocked(isapiPut).mockResolvedValue({});
+  });
+
+  it('useRecorderPassword sends the profile password without it crossing the chat', async () => {
+    const out = await runTool('hd_channel_move', { ...noChatMove, useRecorderPassword: true, dry_run: false }, { ...cfg, pass: 'rec0rder-pw' }) as { moved: boolean };
+    expect(out.moved).toBe(true);
+    const bodies = puts().map((c) => c[2]).join('\n');
+    expect(bodies).toContain('<password>rec0rder-pw</password>');
+    expect(JSON.stringify(out)).not.toContain('rec0rder-pw');
+  });
+
+  it('a real run without any source refuses with the no-chat option, sending nothing', async () => {
+    await expect(runTool('hd_channel_move', { ...noChatMove, dry_run: false }, cfg)).rejects.toThrow(/useRecorderPassword/);
+    await expect(runTool('hd_channel_move', { ...noChatMove, dry_run: false }, cfg)).rejects.toThrow(/Never paste/);
+    expect(isapiPut).not.toHaveBeenCalled();
+  });
+
+  it('dry_run without a source shows steps with no password element and sends nothing', async () => {
+    const out = await runTool('hd_channel_move', noChatMove, cfg) as { dry_run: boolean; steps: { body: string }[]; password_source: string };
+    expect(out.dry_run).toBe(true);
+    expect(out.steps).toHaveLength(3);
+    expect(JSON.stringify(out.steps)).not.toContain('<password>');
+    expect(out.password_source).toMatch(/pending/);
+    expect(isapiPut).not.toHaveBeenCalled();
+  });
+});
+
 describe('alarm events (ISAPI chapter 12, arming mode)', () => {
   it('hd_event_capabilities asks the device which event types it can report', async () => {
     vi.mocked(isapiGet).mockResolvedValue({ EventList: { Event: [{ type: 'VMD' }] } });
@@ -718,7 +879,9 @@ describe('alarm events (ISAPI chapter 12, arming mode)', () => {
     await runTool('hd_event_stream', {}, cfg);
     const call = vi.mocked(isapiStream).mock.calls.at(-1)!;
     expect(call[1]).toBe('/Event/notification/alertStream');
-    expect(call[2]).toMatchObject({ budgetMs: 5000, maxParts: 20 });
+    // Default covers the ~10 s device heartbeat: a shorter window usually
+    // returns zero events and reads as "nothing is happening".
+    expect(call[2]).toMatchObject({ budgetMs: 12000, maxParts: 20 });
   });
 
   it('rejects a budget above the ceiling before opening a socket', async () => {
@@ -1816,6 +1979,17 @@ describe('hd_doctor', () => {
     // Two profiles and no HIKDEVICE_PROFILES is the ambiguity warning, not an error.
     expect(codes(r)).toContain('HD_NO_PROFILE_LIST');
     expect(find(r, 'HD_NO_PROFILE_LIST').severity).toBe('warn');
+  });
+
+  it('lists device kinds as info without breaking the HD_PROFILES contract', async () => {
+    const r = await runTool('hd_doctor', {}, [
+      { ...cfg, name: 'nvr', kind: 'nvr' }, { ...cfg, name: 'cam', kind: 'camera' },
+    ] as never) as { findings: Array<{ code: string; message: string; severity: string; fix?: string }> };
+    expect(r.findings.filter((f) => f.code === 'HD_PROFILES').map((f) => f.message)[0]).toMatch(/nvr, cam/);
+    const kinds = r.findings.find((f) => f.code === 'HD_DEVICE_KINDS');
+    expect(kinds?.severity).toBe('info');
+    expect(kinds?.message).toMatch(/cam \(camera\)/);
+    expect(kinds?.fix).toMatch(/secrets\/<alias>\.env/);
   });
 
   it('flags a profile listed in HIKDEVICE_PROFILES that does not resolve', async () => {

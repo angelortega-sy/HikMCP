@@ -1,4 +1,5 @@
 import { describeError } from './know/errors.js';
+import { capPayload } from './catalog/index.js';
 
 export const HPP_GATEWAY_PREFIX = '/api/hpcgw';
 export const HPP_TOKEN_HOST = 'https://api.hik-partner.com';
@@ -226,8 +227,9 @@ export function createHppClient(cfg: HppConfig, fetchFn: FetchFn = fetch, now: (
       }
     }
     // Respuesta cruda del equipo (XML/JSON ISAPI, incluso ResponseStatus con
-    // HTTP no-2xx): es el diagnostico, se devuelve tal cual, no se tira.
-    return shape(res, text, text, true);
+    // HTTP no-2xx): es el diagnostico, se devuelve tal cual, no se tira...
+    // ...pero acotada: un GET gigante no puede inundar el contexto del modelo.
+    return shape(res, text, capPayload(text), true);
   }
 
   return {

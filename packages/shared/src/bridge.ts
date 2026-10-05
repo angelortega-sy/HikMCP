@@ -82,7 +82,7 @@ function whichOnPath(exe: string, platform: string): string | null {
   try {
     const cmd = platform === 'win32' ? 'where' : 'sh';
     const args = platform === 'win32' ? [exe] : ['-c', `command -v ${exe}`];
-    const out = execFileSync(cmd, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+    const out = execFileSync(cmd, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 10_000 });
     const first = out.split(/\r?\n/).map((s) => s.trim()).filter(Boolean)[0];
     return first || null;
   } catch {

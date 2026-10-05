@@ -53,7 +53,7 @@ const entry = () => new URL('../dist/index.js', import.meta.url).pathname.replac
 const textOf = (res: any) => res.messages[0].content.text as string;
 
 describe('prompts gate', () => {
-  it('serves exactly the 3 guided flows', async () => {
+  it('serves exactly the 5 guided flows', async () => {
     const { dir, env } = await unconfiguredEnv();
     const { rm } = await import('node:fs/promises');
     try {
@@ -109,6 +109,34 @@ describe('prompts gate', () => {
       const t = textOf(out[2].result);
       expect(t).toContain('hd_storage_checks');
       expect(t).toContain('hd_smart_test');
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('descubrir-red points at hd_onboard_status with the guess order spelled out', async () => {
+    const { dir, env } = await unconfiguredEnv();
+    const { rm } = await import('node:fs/promises');
+    try {
+      const out = await spawnRpc(entry(), env, [{ id: 2, method: 'prompts/get', params: { name: 'descubrir-red', arguments: {} } }]);
+      const t = textOf(out[2].result);
+      expect(t).toContain('hd_onboard_status');
+      expect(t).toContain('hikvision_candidate');
+      expect(t).toContain('pnpm add-device');
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('agregar-dispositivo keeps the password out of the chat', async () => {
+    const { dir, env } = await unconfiguredEnv();
+    const { rm } = await import('node:fs/promises');
+    try {
+      const out = await spawnRpc(entry(), env, [{ id: 2, method: 'prompts/get', params: { name: 'agregar-dispositivo', arguments: {} } }]);
+      const t = textOf(out[2].result);
+      expect(t).toContain('pnpm add-device');
+      expect(t).toContain('hd_device_info');
+      expect(t).toMatch(/NUNCA/i);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

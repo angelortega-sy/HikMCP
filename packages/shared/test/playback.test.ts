@@ -20,6 +20,17 @@ describe('describeProtocol', () => {
     expect(describeProtocol('websocket').advice).toMatch(/no lo abre un navegador/);
   });
 
+  it('hls warns about the H.265 trap instead of promising playback', () => {
+    // Measured 2026-10-02: with H.265 the playlist loads (seconds tick) but
+    // Chrome/Edge/Firefox paint no frames. An advice that only says "open in
+    // the browser" replays that afternoon; the codec caveat must be pinned here
+    // so it cannot be edited out silently.
+    const info = describeProtocol('hls');
+    expect(info.advice).toMatch(/H\.265/);
+    expect(info.advice).toMatch(/Safari|VLC/);
+    expect(info.advice).toMatch(/H\.264/);
+  });
+
   it('an unknown protocol is admitted, not guessed', () => {
     const info = describeProtocol('ws');
     expect(info.browser).toBe(false);

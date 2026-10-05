@@ -2,12 +2,27 @@
 // shared by the setup-player script and hd_doctor. These tests pin the
 // resolution rules that the manual measurement established, so a future
 // platform does not silently pick the wrong asset.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { bridgeAssetFor, bridgeExeName, BRIDGE_CACHE_DIR, findBridge } from '../src/bridge.js';
 import { BRIDGE_LOCK, BRIDGE_VERSION, bridgeFileHash, bridgeSha256, bridgeTargetLabel, verifyBridgeFile } from '../src/bridgeLock.js';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+
+const execCalls: unknown[] = [];
+vi.mock('node:child_process', async (importOriginal) => {
+  const orig = await importOriginal<typeof import('node:child_process')>();
+  return {
+    ...orig,
+    execFileSync: (cmd: string, args: string[], opts: unknown) => {
+      execCalls.push({ cmd, opts });
+      // PATH lookup succeeds on Windows, misses everywhere else: the
+      // pre-existing 'returns null' test depends on the miss path.
+      if (cmd === 'where') return 'C:\\tools\\go2rtc.exe\n';
+      throw new Error('not found');
+    },
+  };
+});
 
 describe('bridgeExeName', () => {
   it('appends .exe only on Windows', () => {
@@ -111,5 +126,19 @@ describe('bridge integrity lock', () => {
   it('pins a version, and the lock is not silently empty', () => {
     expect(BRIDGE_VERSION).toMatch(/^\d+\.\d+\.\d+$/);
     expect(Object.keys(BRIDGE_LOCK).length).toBeGreaterThan(0);
+  });
+});
+
+describe('whichOnPath timeout', () => {
+  it('bounds the PATH lookup so a hung resolver cannot stall the server', () => {
+    // findBridge runs inside hd_doctor: an execFileSync without timeout would
+    // block the whole MCP server if `where`/`sh` ever hung (network share,
+    // antivirus). The timeout is the only thing standing between that and a
+    // dead server, so it is pinned here.
+    execCalls.length = 0;
+    const root = mkdtempSync(join(tmpdir(), 'hikmcp-bridge-timeout-'));
+    expect(findBridge(root, 'win32')).toEqual({ path: 'C:\\tools\\go2rtc.exe', source: 'path' });
+    expect(execCalls).toHaveLength(1);
+    expect(execCalls[0]).toMatchObject({ cmd: 'where', opts: { timeout: 10_000 } });
   });
 });

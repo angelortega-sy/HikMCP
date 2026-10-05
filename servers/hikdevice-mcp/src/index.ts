@@ -3,7 +3,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
 import { createDeviceProfileLoader, loadEnvFile, redact, VERSION, type DeviceProfile } from '@hikmcp/shared';
-import { TOOL_DEFS, channelAddBody, channelRemoveBody, channelSearchBody, doctorBody, eventStreamBody, eventSubscribeBody, eventTriggerSetBody, eventWatchBody, healthBody, httpHostSetBody, httpHostTestBody, httpHostsBody, isapiCallBody, knowledgeBody, netCheckBody, rebootBody, runTool, smartBody, videoSearchBody, visibleTools } from './tools.js';
+import { TOOL_DEFS, channelAddBody, channelMoveBody, channelRemoveBody, channelSearchBody, doctorBody, eventStreamBody, eventSubscribeBody, eventTriggerSetBody, eventWatchBody, healthBody, httpHostSetBody, httpHostTestBody, httpHostsBody, isapiCallBody, knowledgeBody, lanScanBody, netCheckBody, rebootBody, runTool, smartBody, videoSearchBody, visibleTools } from './tools.js';
 
 // MCP clients spawn us with their own environment, which usually lacks operator
 // secrets. Fall back to a .env file; real process env always wins.
@@ -73,6 +73,8 @@ if (visible.has('hd_channel_status')) wrap('hd_channel_status', { ...dev });
 if (visible.has('hd_channel_search')) wrap('hd_channel_search', { ...channelSearchBody.shape, ...dev });
 if (visible.has('hd_network_interfaces')) wrap('hd_network_interfaces', { ...dev });
 if (visible.has('hd_net_check')) wrap('hd_net_check', { ...netCheckBody.shape, ...dev });
+if (visible.has('hd_lan_scan')) wrapLocal('hd_lan_scan', lanScanBody.shape);
+if (visible.has('hd_onboard_status')) wrapLocal('hd_onboard_status', lanScanBody.shape);
 if (visible.has('hd_knowledge_search')) wrapLocal('hd_knowledge_search', knowledgeBody.shape);
 if (visible.has('hd_storage_mounts')) wrap('hd_storage_mounts', { ...dev });
 if (visible.has('hd_record_tracks')) wrap('hd_record_tracks', { ...dev });
@@ -90,6 +92,7 @@ if (visible.has('hd_event_subscribe')) wrap('hd_event_subscribe', { ...eventSubs
 if (visible.has('hd_event_http_set')) wrap('hd_event_http_set', { ...httpHostSetBody.shape, ...dev });
 if (visible.has('hd_event_trigger_set')) wrap('hd_event_trigger_set', { ...eventTriggerSetBody.shape, ...dev });
 if (visible.has('hd_channel_add')) wrap('hd_channel_add', { ...channelAddBody.shape, ...dev });
+if (visible.has('hd_channel_move')) wrap('hd_channel_move', { ...channelMoveBody.shape, ...dev });
 if (visible.has('hd_channel_remove')) wrap('hd_channel_remove', { ...channelRemoveBody.shape, ...dev });
 if (visible.has('hd_smart_test')) wrap('hd_smart_test', { ...smartBody.shape, ...dev });
 if (visible.has('hd_reboot')) wrap('hd_reboot', { ...rebootBody.shape, ...dev });
@@ -102,6 +105,12 @@ server.prompt('diagnostico-canales', 'Diagnostica camaras offline: separa cable/
 }));
 server.prompt('inspeccionar-almacenamiento', 'Inspecciona discos y donde se esta grabando.', { device: z.string().optional() }, async ({ device }) => ({
   messages: [{ role: 'user', content: { type: 'text', text: `Inspecciona almacenamiento${device ? ` de ${device}` : ''}.\n\n1) hd_storage_checks${device ? ' device:\"' + device + '\"' : ''} — capacidad/freeSpace en MB (tambien GB/usedPercent derivados). /ContentMgmt/Storage/hdd es el unico path valido (/Storage/checks da 403).\n2) hd_storage_mounts + hd_record_tracks — confirman donde se escribe realmente; un disco healthy sin mount no graba.\n3) Si un disco reporta status != ok usa hd_smart_test hddId + action:\"status\" (read) y solo con confirmed:true + dry_run:false para action:\"start\".` } }],
+}));
+server.prompt('descubrir-red', 'Barre la subred buscando equipos Hikvision para dar de alta (vista estilo hiktools).', { subnet: z.string().optional().describe('subred CIDR a barrer, default 192.168.10.0/24; solo rangos privados, /24 max') }, async ({ subnet }) => ({
+  messages: [{ role: 'user', content: { type: 'text', text: `Descubre equipos en la red para dar de alta.\n\n1) hd_onboard_status con subnet:"${subnet ?? '192.168.10.0/24'}" — ya correlaciona vistos/agregados/nuevos/configurados-silenciosos. Sin credenciales funciona: todo lo visto sale como nuevo.\n2) Lee new_candidates por guess: hikvision_candidate primero (80+8000 = firma tipica), mgmt_port_only despues (8000 sin 80 = puerto de gestion), http_device/rtsp_device al final (puede ser impresora, router o camara generica: verifica que es antes de darlo de alta).\n3) configured_not_seen = apagado, otra subred/VLAN o timeout corto: no lo declares muerto, propone re-barrer con mas timeoutMs.\n4) 192.168.254.x nunca aparece aqui (PoE interno del NVR, aislado): esas camaras solo salen por hd_channel_status.\n5) Alta: ejecuta este comando en la raiz del repo (o pidele al humano que lo corra si no tienes shell local): pnpm add-device --type <kind> (kind segun guess: camera/acs/nvr/switch) o pnpm add-device --web para el formulario. Si tienes shell local, lanza tu el --web y pasa la URL al humano. Verifica cada alta con hd_device_info device:"alias".` } }],
+}));
+server.prompt('agregar-dispositivo', 'Da de alta un equipo visto en descubrir-red (o una IP dada) sin que el password pase por el chat.', { ip: z.string().optional().describe('IP del equipo a dar de alta'), kind: z.string().optional().describe('tipo sugerido: nvr/camera/acs/intercom/switch/other') }, async ({ ip, kind }) => ({
+  messages: [{ role: 'user', content: { type: 'text', text: `Da de alta el equipo${ip ? ` ${ip}` : ''}${kind ? ` (tipo sugerido: ${kind})` : ''}.\n\n1) Sugiere kind por guess/puertos si no viene dado: hikvision_candidate = camera o nvr (pregunta cual es), mgmt_port_only = nvr probable, solo http = verifica que equipo es antes de darlo de alta.\n2) Alta: ejecuta este comando en la raiz del repo (o pidele al humano que lo corra si no tienes shell local): pnpm add-device [--type <kind>] o pnpm add-device --web (trae selector de tipo; si tienes shell, lanza tu el --web y pasa la URL al humano): el password se escribe en la terminal/formulario y se guarda en secrets/<alias>.env (600, git-ignored, hot-reload sin reinicio). NUNCA pidas ni repitas el password en el chat.\n3) Verifica: hd_doctor (HD_DEVICE_KINDS lista el alias con su tipo) + hd_device_info device:"alias" (401 = credencial mal, 403 = cuenta sin permiso, timeout = red).\n4) Si es camara para el NVR: hd_channel_search (adoptables) y hd_channel_add con dry_run primero.` } }],
 }));
 
 if (profiles.length && profiles[0].readOnly) console.error(`hikdevice-mcp in READONLY mode: ${TOOL_DEFS.filter((t) => t.write).map((t) => t.name).join(', ')} disabled.`);

@@ -22,6 +22,10 @@ HIKDEVICE_PASS=cambiala-en-el-equipo
 
 # Opcional. Si lo omites, el host sale del HIKDEVICE_HOST del .env raíz.
 HIKDEVICE_HOST=192.168.10.164
+
+# Opcional. Tipo de equipo: nvr|camera|acs|intercom|switch|other.
+# Solo metadata para onboarding y diagnostico (el doctor lo lista); no cambia auth.
+HIKDEVICE_TYPE=nvr
 ```
 
 También se aceptan los nombres cortos `USER=` / `PASS=` / `HOST=`.
@@ -83,6 +87,7 @@ comando ejecutar; el secreto nunca pasa por ella.
 | `HIKDEVICE_TIMEOUT_MS` | timeout por request al equipo |
 | `HIKDEVICE_SECRET_DIR` | dónde buscar los archivos (por defecto `./secrets`) |
 | `HIKDEVICE_ENV_FILE` | otro `.env` en vez del de la raíz |
+| `HIKDEVICE_PROFILE_<ALIAS>_TYPE` | tipo del equipo para perfiles via env (mismo vocabulario que `HIKDEVICE_TYPE`) |
 
 ## Endurecimiento opcional
 

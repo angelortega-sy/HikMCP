@@ -46,6 +46,8 @@ Equipo ISAPI -> secrets/<alias>.env
   --alias <nombre>   alias del equipo (nombre del archivo secrets/<alias>.env)
   --host <host>      IP o host del equipo (acepta host:puerto)
   --user <usuario>   cuenta ISAPI (por defecto: la del archivo existente, o 'admin')
+  --type <tipo>      nvr|camera|acs|intercom|switch|other (por defecto: 'nvr';
+                     se pregunta en modo interactivo)
 
 HikCentral -> .env del repo
   --central          credenciales del gateway (appKey/appSecret, firma HMAC)
@@ -75,6 +77,18 @@ se registran. Nunca se envian al modelo ni a ningun servicio remoto.`);
 }
 
 const ALIAS_RE = /^[a-z0-9][a-z0-9._-]*$/;
+
+// Tipos de equipo (misma lista que normalizeDeviceKind en shared/isapi.ts).
+// Es solo metadata para onboarding/diagnostico: no cambia auth ni blast-radius.
+const DEVICE_KINDS = ['nvr', 'camera', 'acs', 'intercom', 'switch', 'other'];
+const KIND_SYNONYMS = { camara: 'camera', cam: 'camera', acceso: 'acs', access: 'acs', videoportero: 'intercom', portero: 'intercom', otro: 'other', desconocido: 'other', unknown: 'other' };
+function normalizeKind(raw) {
+  const t = String(raw ?? '').trim().toLowerCase();
+  if (!t) return 'nvr';
+  if (KIND_SYNONYMS[t]) return KIND_SYNONYMS[t];
+  if (DEVICE_KINDS.includes(t)) return t;
+  return 'other';
+}
 
 // --- helpers de E/S ---------------------------------------------------------
 
@@ -114,6 +128,7 @@ function readAlias(dir, alias) {
     file,
     host: parsed.HIKDEVICE_HOST ?? parsed.HOST ?? '',
     user: parsed.HIKDEVICE_USER ?? parsed.USER ?? '',
+    kind: normalizeKind(parsed.HIKDEVICE_TYPE ?? parsed.TYPE),
     // La contrasena se lee solo para el probe; nunca se imprime.
     pass: parsed.HIKDEVICE_PASS ?? parsed.PASS ?? '',
   };
@@ -133,7 +148,7 @@ function listDevices(dir) {
   for (const f of files) {
     const alias = f.replace(/\.env$/i, '');
     const d = readAlias(dir, alias);
-    console.log(`  ${alias.padEnd(20)} host=${d?.host || '(del .env raiz)'}  user=${d?.user || '(sin definir)'}`);
+    console.log(`  ${alias.padEnd(20)} [${d?.kind || 'nvr'}]  host=${d?.host || '(del .env raiz)'}  user=${d?.user || '(sin definir)'}`);
   }
 }
 
@@ -266,14 +281,16 @@ async function verify(host, user, pass) {
 /** Escribe secrets/<alias>.env con permisos 600. Misma cabecera en los dos
  *  modos: un secreto guardado por formulario y uno guardado por terminal son
  *  indistinguibles despues. Devuelve la ruta. */
-function saveSecret(dir, alias, host, user, pass) {
+function saveSecret(dir, alias, host, user, pass, kind = 'nvr') {
   mkdirSync(dir, { recursive: true });
   const file = join(dir, `${alias}.env`);
   const content = `# Credenciales del equipo '${alias}'. Generado por scripts/add-device.mjs
 # Este archivo esta git-ignored. No lo pegues en un chat ni en un issue.
+# HIKDEVICE_TYPE: nvr|camera|acs|intercom|switch|other (metadata para onboarding, no cambia auth)
 HIKDEVICE_USER=${user}
 HIKDEVICE_PASS=${pass}
 HIKDEVICE_HOST=${host}
+HIKDEVICE_TYPE=${normalizeKind(kind)}
 `;
   writeFileSync(file, content, { mode: 0o600 });
   return file;
@@ -566,11 +583,12 @@ function webPage(preset) {
   return `<!doctype html>
 <html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>HikMCP — alta de equipo</title>
-<style>body{font:15px/1.5 system-ui,sans-serif;max-width:34rem;margin:2.5rem auto;padding:0 1rem}label{display:block;margin:.9rem 0 .25rem}input[type=text],input[type=password]{width:100%;padding:.5rem;font:inherit;box-sizing:border-box}button{margin-top:1.2rem;padding:.6rem 1.3rem;font:inherit;cursor:pointer}.m{margin-top:1rem;padding:.75rem;border-radius:.4rem;white-space:pre-wrap}.err{background:#fee;color:#900}.ok{background:#efe;color:#060}.warn{background:#ffd;color:#640}small{color:#555}h1{font-size:1.3rem}</style>
+<style>body{font:15px/1.5 system-ui,sans-serif;max-width:34rem;margin:2.5rem auto;padding:0 1rem}label{display:block;margin:.9rem 0 .25rem}input[type=text],input[type=password],select{width:100%;padding:.5rem;font:inherit;box-sizing:border-box}button{margin-top:1.2rem;padding:.6rem 1.3rem;font:inherit;cursor:pointer}.m{margin-top:1rem;padding:.75rem;border-radius:.4rem;white-space:pre-wrap}.err{background:#fee;color:#900}.ok{background:#efe;color:#060}.warn{background:#ffd;color:#640}small{color:#555}h1{font-size:1.3rem}</style>
 <h1>Alta de equipo</h1>
 <p><small>La contrasena va solo a este proceso local (127.0.0.1). No pasa por el chat, ni por el modelo, ni por ningun servicio remoto.</small></p>
 <form id="f">
 <label>Alias <small>(nombre del archivo de credenciales)</small></label><input type="text" name="alias" required pattern="[a-z0-9][a-z0-9._-]*" value="${preset.alias ?? ''}">
+<label>Tipo de equipo</label><select name="kind">${['nvr', 'camera', 'acs', 'intercom', 'switch', 'other'].map((k) => `<option value="${k}"${(preset.kind ?? 'nvr') === k ? ' selected' : ''}>${k}</option>`).join('')}</select>
 <label>IP o host del equipo</label><input type="text" name="host" required value="${preset.host ?? ''}">
 <label>Usuario ISAPI</label><input type="text" name="user" value="${preset.user ?? 'admin'}">
 <label>Contrasena</label><input type="password" name="pass" required>
@@ -598,7 +616,7 @@ async function runWeb(dir) {
   const token = randomBytes(24).toString('hex');
   const tokenBuf = Buffer.from(token);
   const timeoutMs = Math.max(30, Number(opt('timeout') ?? 300)) * 1000;
-  const preset = { alias: (opt('alias') ?? '').toLowerCase(), host: opt('host') ?? '', user: opt('user') ?? 'admin' };
+  const preset = { alias: (opt('alias') ?? '').toLowerCase(), host: opt('host') ?? '', user: opt('user') ?? 'admin', kind: normalizeKind(opt('type')) };
 
   let done = false;
   let timer;
@@ -645,6 +663,7 @@ async function runWeb(dir) {
       try { p = JSON.parse(body || '{}'); } catch { /* validacion abajo */ }
       const alias = String(p.alias ?? '').trim().toLowerCase();
       const user = String(p.user ?? '').trim() || 'admin';
+      const kind = normalizeKind(p.kind);
       const pass = String(p.pass ?? '');
       const pass2 = String(p.pass2 ?? '');
       const hostRaw = String(p.host ?? '').trim();
@@ -669,8 +688,8 @@ async function runWeb(dir) {
         return json(res, 200, { ok: false, needsConfirm: true, error: `No se pudo conectar con el equipo: ${verifyError}` });
       }
 
-      const file = saveSecret(dir, alias, host, user, pass);
-      json(res, 200, { ok: true, path: file, alias, host, user, verified, warned: warned || undefined });
+      const file = saveSecret(dir, alias, host, user, pass, kind);
+      json(res, 200, { ok: true, path: file, alias, host, user, kind, verified, warned: warned || undefined });
       finish(0);
     });
   });
@@ -749,6 +768,7 @@ async function main() {
   if (existing && !flag('yes')) {
     console.log(`\nYa existe '${alias}':`);
     console.log(`  archivo: ${existing.file}`);
+    console.log(`  tipo:    ${existing.kind || 'nvr'}`);
     console.log(`  host:    ${existing.host || '(del .env raiz)'}`);
     console.log(`  usuario: ${existing.user || '(sin definir)'}`);
     const go = (await ask('Sobrescribir ese archivo? (s/N)', { defaultValue: 'n' })).toLowerCase();
@@ -776,7 +796,15 @@ async function main() {
     process.exit(2);
   }
 
-  console.log(`\nGuardando '${alias}' -> http://${host}  como '${user}'`);
+  let kind = normalizeKind(opt('type') ?? existing?.kind ?? '');
+  const kindAnswer = await ask(`Tipo de equipo (${DEVICE_KINDS.join('/')})`, { defaultValue: kind });
+  kind = normalizeKind(kindAnswer || kind);
+  if (!DEVICE_KINDS.includes(kind)) {
+    console.error(`Tipo invalido: '${kindAnswer}'. Usa: ${DEVICE_KINDS.join(', ')}.`);
+    process.exit(2);
+  }
+
+  console.log(`\nGuardando '${alias}' [${kind}] -> http://${host}  como '${user}'`);
   console.log('Escribe la contrasena (no se muestra; no se envia a ningun modelo).');
 
   let pass = '';
@@ -827,7 +855,7 @@ async function main() {
     }
   }
 
-  const file = saveSecret(dir, alias, host, user, pass);
+  const file = saveSecret(dir, alias, host, user, pass, kind);
 
   console.log(`\nGuardado: ${file}`);
   if (process.platform !== 'win32') console.log('Permisos: 600 (solo el propietario).');
