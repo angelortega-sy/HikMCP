@@ -2125,8 +2125,12 @@ async function runInner(name: string, args: Record<string, unknown>, cfg: Device
       const root = asRecord(raw);
       const ev = asRecord(root?.AcsEvent);
       if (!ev) throw new HcError('PARSE', 'The terminal answered AcsEvent with something that is not a JSON_AcsEvent document.');
-      if (String(ev.responseStatusStrg ?? 'OK') !== 'OK') {
-        throw new HcError('DEVICE', `The terminal refused the event search: responseStatusStrg ${String(ev.responseStatusStrg)}.`);
+      // Measured live 2026-10-05 on a face terminal (acs1): responseStatusStrg
+      // MORE is not a refusal, it is pagination ("this page plus more
+      // waiting"). Only anything outside OK/MORE/NO MATCH is a real refusal.
+      const strg = String(ev.responseStatusStrg ?? 'OK');
+      if (strg !== 'OK' && strg !== 'MORE' && strg !== 'NO MATCH') {
+        throw new HcError('DEVICE', `The terminal refused the event search: responseStatusStrg ${strg}.`);
       }
       const total = typeof ev.totalMatches === 'number' ? ev.totalMatches : typeof ev.numOfMatches === 'number' ? ev.numOfMatches : 0;
       const items = listOf(ev, 'InfoList');

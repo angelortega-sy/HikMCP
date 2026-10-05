@@ -2061,6 +2061,21 @@ describe('hd_acs_*: access-control reads on an ACS terminal', () => {
     expect(isapiPost).not.toHaveBeenCalled();
   });
 
+  it('hd_acs_events treats MORE as pagination, not a refusal (live 2026-10-05)', async () => {
+    vi.mocked(isapiPost).mockResolvedValue({
+      AcsEvent: {
+        searchID: 's', responseStatusStrg: 'MORE', numOfMatches: 10, totalMatches: 42,
+        InfoList: [{ major: 5, minor: 1, time: '2026-10-05T10:00:00-06:00', doorNo: 1 }],
+      },
+    });
+    const r = (await runTool('hd_acs_events', {}, acsCfg)) as {
+      total_matches: number; returned: number; has_more: boolean; next_offset: number;
+    };
+    expect(r.total_matches).toBe(42);
+    expect(r.has_more).toBe(true);
+    expect(r.next_offset).toBe(1);
+  });
+
   it('hd_acs_users lists everybody without employeeNo and maps UserInfo', async () => {
     vi.mocked(isapiPost).mockResolvedValue({
       UserInfoSearch: {
