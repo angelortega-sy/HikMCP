@@ -56,11 +56,19 @@ describe('parseMultipart', () => {
     expect(parseMultipart('', 'boundary')).toEqual([]);
   });
 
-  it('leaves xml undefined for a non-XML part (the guide allows JSON parts)', () => {
-    const json = '--b\r\nContent-Type: application/json\r\n\r\n{"eventType":"VMD"}\r\n--b--';
+  it('parses a JSON part instead of dropping it (ACS terminals emit JSON on alertStream)', () => {
+    // Shape measured live 2026-10-05 on a DS-K1T342MFWX-E1 (V4.48.0): the
+    // terminal answers alertStream with application/json parts, so a tool
+    // that only kept XML parts reported zero events on a working stream.
+    const json = '--b\r\nContent-Type: application/json; charset="UTF-8"\r\n\r\n{"eventType":"AccessControllerEvent"}\r\n--b--';
     const parts = parseMultipart(json, 'b');
     expect(parts).toHaveLength(1);
     expect(parts[0]!.xml).toBeUndefined();
-    expect(parts[0]!.body).toBe('{"eventType":"VMD"}');
+    expect(parts[0]!.json).toEqual({ eventType: 'AccessControllerEvent' });
+  });
+
+  it('leaves json undefined for malformed JSON instead of throwing', () => {
+    const bad = '--b\r\nContent-Type: application/json\r\n\r\n{nope\r\n--b--';
+    expect(parseMultipart(bad, 'b')[0]!.json).toBeUndefined();
   });
 });

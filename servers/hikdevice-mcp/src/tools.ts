@@ -1606,7 +1606,7 @@ async function runInner(name: string, args: Record<string, unknown>, cfg: Device
         budgetMs: p.budgetMs,
         maxParts: p.maxParts,
       });
-      const events = res.parts.filter((x) => x.xml !== undefined).map((x) => x.xml);
+      const events = res.parts.filter((x) => x.xml !== undefined || x.json !== undefined).map((x) => x.xml ?? x.json);
       return {
         events,
         returned: events.length,
@@ -1615,7 +1615,7 @@ async function runInner(name: string, args: Record<string, unknown>, cfg: Device
         // The stream has no natural end, so "truncated" is the expected result
         // and must not be read as an error.
         truncated: res.truncated,
-        hint: 'Arming Mode is a poll: this tool reads a short window. For continuous monitoring run it on an interval.',
+        hint: 'Arming Mode is a poll: this tool reads a short window. For continuous monitoring run it on an interval. Note: some terminals flush buffered events on connect, so check each event dateTime — old dates are backlog, not live arrivals.',
       };
     }
     // Listening Mode configuration (chapter 12.2): read-only view. Cheap, and

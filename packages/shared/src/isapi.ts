@@ -210,6 +210,8 @@ export interface StreamPart {
   headers: string;
   body: string;
   xml?: unknown;
+  /** ACS terminals (e.g. DS-K1T342MFWX-E1, measured 2026-10-05) emit JSON parts on alertStream, not XML. */
+  json?: unknown;
 }
 
 export interface StreamResult {
@@ -233,6 +235,8 @@ export function parseMultipart(buffer: string, boundary: string): StreamPart[] {
     const part: StreamPart = { headers, body };
     if (body.startsWith('<')) {
       try { part.xml = xmlToObject(body); } catch { part.xml = undefined; }
+    } else if (body.startsWith('{')) {
+      try { part.json = JSON.parse(body); } catch { part.json = undefined; }
     }
     out.push(part);
   }

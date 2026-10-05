@@ -864,6 +864,24 @@ describe('alarm events (ISAPI chapter 12, arming mode)', () => {
     expect(out.events[0]).toEqual({ eventType: 'videoloss' });
   });
 
+  it('hd_event_stream returns JSON parts too (ACS terminals emit JSON, not XML)', async () => {
+    // Measured live 2026-10-05 on a DS-K1T342MFWX-E1: alertStream parts are
+    // application/json, so filtering on xml alone returned zero events.
+    vi.mocked(isapiStream).mockResolvedValue({
+      parts: [
+        { headers: 'Content-Type: application/json', body: '{}', json: { eventType: 'AccessControllerEvent', eventState: 'active' } },
+        { headers: 'Content-Type: application/xml', body: '<a/>', xml: { eventType: 'videoloss' } },
+        { headers: 'Content-Type: text/plain', body: 'heartbeat' },
+      ],
+      truncated: true,
+      elapsedMs: 5000,
+    });
+    const out = (await runTool('hd_event_stream', {}, cfg)) as { events: unknown[]; returned: number; parts: number };
+    expect(out.returned).toBe(2);
+    expect(out.parts).toBe(3);
+    expect(out.events[0]).toEqual({ eventType: 'AccessControllerEvent', eventState: 'active' });
+  });
+
   it('reports a truncated stream as expected, not as a failure', async () => {
     // The device never closes this connection, so `truncated: true` is the
     // normal outcome and the tool must not throw.
