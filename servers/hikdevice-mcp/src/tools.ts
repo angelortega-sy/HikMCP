@@ -51,6 +51,7 @@ export const TOOL_DEFS = [
   { name: 'hd_acs_doors', write: false, description: 'hd_acs_doors (Hikvision device / ISAPI) — puertas del terminal de acceso (que hay y como estan). Solo responde un terminal ACS/intercom: un NVR contesta 400/404 y eso es equipo equivocado, no credencial mal.' },
   { name: 'hd_acs_events', write: false, description: 'hd_acs_events (Hikvision device / ISAPI) — historial de accesos del terminal (quien, que puerta, cuando). Los terminales ACS si guardan historial (el NVR no). maxResults default 10 (lo que pide el manual); pagina con offset. No todos los modelos lo soportan.' },
   { name: 'hd_acs_users', write: false, description: 'hd_acs_users (Hikvision device / ISAPI) — personas dadas de alta en el terminal (employeeNo/nombre). Sin employeeNo lista todas, paginado. Huella/cara van por FDLib, no salen aqui.' },
+  { name: 'hd_acs_user_add', write: true, description: 'hd_acs_user_add (Hikvision device / ISAPI) — da de alta una persona en el terminal (ficha: nombre/employeeNo/puerta). La cara/huella se capturan en el equipo, la ficha viaja por API.' },
   { name: 'hd_event_subscribe', write: true, description: 'hd_event_subscribe (Hikvision device / ISAPI) — WRITE: subscribe el listening server de HikCentral para recibir alarmas. Exige confirmed:true y viene en dry_run por defecto. Da 403 con admin en este firmware.' },
   { name: 'hd_event_http_set', write: true, description: 'hd_event_http_set (Hikvision device / ISAPI) — WRITE: apunta el push de alarmas a tu direccion IP. Exige confirmed:true y dry_run por defecto. Manda tu IP de LAN, nunca localhost.' },
   { name: 'hd_event_trigger_set', write: true, description: 'hd_event_trigger_set (Hikvision device / ISAPI) — WRITE: enlaza un evento (por ejemplo VMD) con el centro de(center-8) que lo publica. Exige confirmed:true. Hace merge: conserva lo que ya habia.' },
@@ -385,6 +386,23 @@ export const acsUsersBody = z.object({
   employeeNo: z.string().min(1).max(64).optional(),
   maxResults: z.number().int().min(1).max(100).default(20),
   offset: z.number().int().min(0).default(0),
+});
+
+// PUT /AccessControl/UserInfo/SetUp (corpus: Person-Based Access Control
+// guide "How to add person", HPP guide A.6.10 UserInfo schema). Field names
+// follow the guide: employeeNo required, userType normal|visitor,
+// Valid.enable=false means permanent (no begin/end needed) — use it by
+// default because a terminal with a wrong clock (measured 2026-10-05: face
+// unit at ~7:21am, no NTP) would silently expire a dated validity.
+export const acsUserAddBody = z.object({
+  employeeNo: z.string().min(1).max(64),
+  name: z.string().min(1).max(64).optional(),
+  userType: z.enum(['normal', 'visitor']).default('normal'),
+  validEnable: z.boolean().default(false),
+  doorRight: z.string().min(1).max(64).default('1'),
+  planTemplateNo: z.string().min(1).max(64).optional(),
+  confirmed: z.boolean().default(false),
+  dry_run: z.boolean().default(true),
 });
 
 /** A 401 is credentials; anything else on an ACS-only route usually means the
@@ -2209,9 +2227,46 @@ async function runInner(name: string, args: Record<string, unknown>, cfg: Device
         ...(total === 0
           ? {
               finding: p.employeeNo === undefined ? 'The terminal reports no enrolled persons.' : `No person with employeeNo ${p.employeeNo} on this terminal.`,
-              next_steps: ['Check the alias: this may be the wrong terminal.', 'Enroll via PUT /AccessControl/UserInfo/SetUp?format=json (hd_isapi_call, write path with confirmed:true).'],
+              next_steps: ['Check the alias: this may be the wrong terminal.', 'Enroll via hd_acs_user_add (confirmed:true) or PUT /AccessControl/UserInfo/SetUp?format=json via hd_isapi_call.'],
             }
           : {}),
+      };
+    }
+    case 'hd_acs_user_add': {
+      const p = acsUserAddBody.parse(args);
+      if (!p.confirmed) throw new Error('Refused: retry with confirmed:true after explicit user approval. Enrolling a person changes who can open the door.');
+      const userInfo: Record<string, unknown> = {
+        employeeNo: p.employeeNo,
+        userType: p.userType,
+        Valid: { enable: p.validEnable },
+        doorRight: p.doorRight,
+      };
+      if (p.name !== undefined) userInfo.name = p.name;
+      if (p.planTemplateNo !== undefined) userInfo.RightPlan = [{ doorNo: 1, planTemplateNo: p.planTemplateNo }];
+      const path = '/AccessControl/UserInfo/SetUp?format=json';
+      const body = { UserInfo: userInfo };
+      if (p.dry_run) return { dry_run: true, path, method: 'PUT', body, note: 'Face/fingerprint capture stays on the terminal (FDLib): this only creates the person record.' };
+      let raw: unknown;
+      try {
+        raw = await isapiPut(cfg, path, body);
+      } catch (e) {
+        throw acsWrongDevice(e, `PUT ${path}`);
+      }
+      const root = asRecord(raw);
+      const status = asRecord(root?.ResponseStatus) ?? asRecord(root?.UserInfo) ?? root ?? {};
+      const ok = /^(ok|success|1|true)$/i.test(String(status.statusString ?? status.statusCode ?? ''));
+      return {
+        device: cfg.name ?? cfg.host,
+        verified_live: false,
+        enrolled: ok,
+        employee_no: p.employeeNo,
+        name: p.name ?? null,
+        permanent: !p.validEnable,
+        status: { statusCode: status.statusCode ?? null, statusString: status.statusString ?? null },
+        raw: capPayload(raw),
+        next_steps: ok
+          ? [`Verify with hd_acs_users employeeNo:"${p.employeeNo}".`, 'Capture face/fingerprint on the terminal itself (FDLib): the record alone cannot authenticate.']
+          : ['The terminal did not confirm enrollment: read status/raw before retrying.'],
       };
     }
     // Configuring which event types the device pushes/serves changes device

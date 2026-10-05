@@ -133,8 +133,8 @@ describe('TOOL_DEFS gate', () => {
     }
   });
 
-  it('exposes exactly the 34 hd_* tools', () => {
-    expect(TOOL_DEFS.map((t) => t.name)).toHaveLength(34);
+  it('exposes exactly the 35 hd_* tools', () => {
+    expect(TOOL_DEFS.map((t) => t.name)).toHaveLength(35);
   });
 
   it('lists the same tool names an integrator would expect', () => {
@@ -143,7 +143,7 @@ describe('TOOL_DEFS gate', () => {
       'hd_input_channels', 'hd_channel_status', 'hd_channel_search', 'hd_network_interfaces',
       'hd_net_check', 'hd_lan_scan', 'hd_onboard_status', 'hd_fleet_health', 'hd_knowledge_search', 'hd_doctor', 'hd_storage_mounts', 'hd_record_tracks', 'hd_video_search',
       'hd_event_capabilities', 'hd_event_stream', 'hd_event_http_hosts', 'hd_event_watch', 'hd_event_http_test',
-      'hd_isapi_call', 'hd_site_health', 'hd_acs_doors', 'hd_acs_events', 'hd_acs_users', 'hd_event_subscribe', 'hd_event_http_set', 'hd_event_trigger_set', 'hd_channel_add',
+      'hd_isapi_call', 'hd_site_health', 'hd_acs_doors', 'hd_acs_events', 'hd_acs_users', 'hd_acs_user_add', 'hd_event_subscribe', 'hd_event_http_set', 'hd_event_trigger_set', 'hd_channel_add',
       'hd_channel_move', 'hd_channel_remove', 'hd_smart_test', 'hd_reboot',
     ]);
   });
@@ -159,7 +159,7 @@ describe('TOOL_DEFS gate', () => {
         expect(t.write, `${t.name} looks destructive but is not marked write`).toBe(true);
       }
     }
-    expect(TOOL_DEFS.filter((t) => t.write).map((t) => t.name)).toEqual(['hd_event_subscribe', 'hd_event_http_set', 'hd_event_trigger_set', 'hd_channel_add', 'hd_channel_move', 'hd_channel_remove', 'hd_smart_test', 'hd_reboot']);
+    expect(TOOL_DEFS.filter((t) => t.write).map((t) => t.name)).toEqual(['hd_acs_user_add', 'hd_event_subscribe', 'hd_event_http_set', 'hd_event_trigger_set', 'hd_channel_add', 'hd_channel_move', 'hd_channel_remove', 'hd_smart_test', 'hd_reboot']);
   });
 });
 
@@ -210,7 +210,7 @@ describe('readonly enforcement', () => {
   });
 
   it('shows every tool when not readonly', () => {
-    expect(visibleTools(cfg)).toHaveLength(34);
+    expect(visibleTools(cfg)).toHaveLength(35);
   });
 
   it('refuses to run hd_reboot in readonly mode even if called directly', async () => {
@@ -2097,6 +2097,40 @@ describe('hd_acs_*: access-control reads on an ACS terminal', () => {
     const [, , body] = vi.mocked(isapiPost).mock.calls[0] as unknown as [DeviceConfig, string, { UserInfoSearchCond: Record<string, unknown> }];
     expect(body.UserInfoSearchCond).toMatchObject({ EmployeeNoList: [{ employeeNo: '999' }] });
     expect(r.finding).toMatch(/999/);
+  });
+
+  it('hd_acs_user_add needs confirmed:true and sends nothing without it', async () => {
+    await expect(runTool('hd_acs_user_add', { employeeNo: '3' }, acsCfg)).rejects.toThrow(/confirmed/);
+    expect(isapiPut).not.toHaveBeenCalled();
+  });
+
+  it('hd_acs_user_add dry_run shows the exact SetUp body with zero traffic', async () => {
+    const r = (await runTool('hd_acs_user_add', { employeeNo: '3', name: 'Angel', confirmed: true }, acsCfg)) as {
+      dry_run: boolean; path: string; method: string; body: { UserInfo: Record<string, unknown> };
+    };
+    expect(r.dry_run).toBe(true);
+    expect(r.path).toBe('/AccessControl/UserInfo/SetUp?format=json');
+    expect(r.method).toBe('PUT');
+    expect(r.body.UserInfo).toMatchObject({ employeeNo: '3', name: 'Angel', userType: 'normal', doorRight: '1', Valid: { enable: false } });
+    expect(isapiPut).not.toHaveBeenCalled();
+  });
+
+  it('hd_acs_user_add real PUT reports enrollment and the verify step', async () => {
+    vi.mocked(isapiPut).mockResolvedValue({ ResponseStatus: { statusCode: '1', statusString: 'OK' } });
+    const r = (await runTool('hd_acs_user_add', { employeeNo: '3', name: 'Angel', confirmed: true, dry_run: false }, acsCfg)) as {
+      enrolled: boolean; next_steps: string[];
+    };
+    const [, path, body] = vi.mocked(isapiPut).mock.calls[0] as unknown as [DeviceConfig, string, { UserInfo: Record<string, unknown> }];
+    expect(path).toBe('/AccessControl/UserInfo/SetUp?format=json');
+    expect(body.UserInfo).toMatchObject({ employeeNo: '3' });
+    expect(r.enrolled).toBe(true);
+    expect(r.next_steps.join(' ')).toMatch(/hd_acs_users/);
+  });
+
+  it('hd_acs_user_add refuses in readonly mode even if called directly', async () => {
+    await expect(runTool('hd_acs_user_add', { employeeNo: '3', confirmed: true }, { ...acsCfg, readOnly: true }))
+      .rejects.toThrow(/READONLY/);
+    expect(isapiPut).not.toHaveBeenCalled();
   });
 
   it('acs reads stay registered in readonly (they change nothing)', async () => {
