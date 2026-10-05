@@ -71,7 +71,7 @@ Fuente completa: `servers/hikcentral-mcp/LIMITACIONES.md`, `docs/LIMITACIONES-HI
 - ISAPI devuelve **XML aunque pidas JSON** (`xmlToObject`/`parseIsapiBody` en `packages/shared/src/isapi.ts`). String `<...` se envía como `application/xml`. Contenedor vacío = `{}`.
 - `online` ISAPI es **string** `"true"/"false"` (truthy); `status:2` en gateway = **offline** (y en móviles `0-online/1-offline`, semántica invertida). Usa `gatewayState()` / `channelState()` / `describeChannel()`.
 - **Permisos ISAPI: la UI miente.** Guest (5/23 permisos) responde igual que Operator (10/12 lecturas OK); solo Administrator desbloquea. Controles reales: nivel de cuenta + `READONLY=1`. Sonda: `node servers/hikdevice-mcp/scripts/probe-privileges.mjs <alias>`.
-- HTTP firmware: **403** = permiso denegado, **503** = no implementado o id inexistente (descubre el id real, no lo inventes), 404 casi nunca.
+- HTTP firmware: **403** = permiso denegado, **503** = no implementado o id inexistente (descubre el id real, no lo inventes), 404 casi nunca. Medido 2026-10-05 en V4.90.310: una ruta inventada (`/ISAPI/NoExiste/XYZ`) también da **403**, así que 403 no distingue "sin permiso" de "no existe" — las tools ACS reportan esa ambigüedad en vez de afirmar "no es ACS".
 - Fechas gateway: `yyyy-MM-ddTHH:mm:ss±HH:MM` sin ms, sin `Z` (`normalizeGatewayTime`). Download ventana max 60s.
 - Disco local solo en `/ContentMgmt/Storage/hdd` (MB); `/ISAPI/Storage/checks` da 403. Gateway no expone disco (`NO_DISK_TELEMETRY` en `hc_site_health` con IPs para handoff a `hd_*`).
 - `unknown` si falta campo, nunca `offline`. Fallo parcial = `*_UNREPORTED` + `degraded[]`, nunca lista vacía.

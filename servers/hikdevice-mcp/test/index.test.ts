@@ -2028,6 +2028,16 @@ describe('hd_acs_*: access-control reads on an ACS terminal', () => {
     expect(err?.message).toMatch(/not an ACS terminal/);
   });
 
+  it('hd_acs_doors on a 403 reads as ambiguous, never as a wrong-device fact', async () => {
+    // Measured 2026-10-05 on V4.90.310: a nonexistent route also answers 403,
+    // so 403 alone cannot tell "not ACS" from "no permission".
+    vi.mocked(isapiGet).mockRejectedValue(new HcError('FORBIDDEN', 'Device refused this operation (HTTP 403) on GET /ISAPI/AccessControl/AcsCfg?format=json.'));
+    const err = await runTool('hd_acs_doors', {}, cfg).then(() => null, (e) => e as Error);
+    expect(err?.message).toMatch(/ambiguous/);
+    expect(err?.message).toMatch(/Administrator/);
+    expect(err?.message).not.toMatch(/usually means the profile is not an ACS terminal/);
+  });
+
   it('hd_acs_events posts AcsEventCond and maps InfoList with pagination', async () => {
     vi.mocked(isapiPost).mockResolvedValue({
       AcsEvent: {

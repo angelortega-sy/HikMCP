@@ -389,14 +389,25 @@ export const acsUsersBody = z.object({
 
 /** A 401 is credentials; anything else on an ACS-only route usually means the
  *  profile points at a non-ACS unit (NVR/camera/switch). Say so explicitly so
- *  a 404 is never read as "no doors" or "nobody enrolled". */
+ *  a 404 is never read as "no doors" or "nobody enrolled".
+ *  Measured 2026-10-05 on DS-7616NXI-K2/16P/VPro V4.90.310: a definitively
+ *  nonexistent route (/ISAPI/NoExiste/XYZ) also answers 403, so a 403 on an
+ *  ACS route cannot tell "not an ACS terminal" from "account without
+ *  permission" — report the ambiguity instead of guessing. */
 function acsWrongDevice(e: unknown, route: string): HcError {
   if (e instanceof HcError && (e.code === 'AUTH' || e.code === 'NETWORK')) return e;
   const msg = e instanceof Error ? e.message : String(e);
   const m404 = /404|not found|statusCode 4\b/i.test(msg);
+  if (m404) {
+    return new HcError(
+      e instanceof HcError ? e.code : 'DEVICE',
+      `${route} failed: ${msg} This usually means the profile is not an ACS terminal (NVR/camera/switch answer 404 here); check hd_device_info deviceType and the profile kind.`,
+    );
+  }
+  const m403 = /403|forbidden|denied/i.test(msg);
   return new HcError(
     e instanceof HcError ? e.code : 'DEVICE',
-    `${route} failed: ${msg}${m404 ? ' This usually means the profile is not an ACS terminal (NVR/camera/switch answer 404 here); check hd_device_info deviceType and the profile kind.' : ' Not every terminal model supports this route.'}`,
+    `${route} failed: ${msg}${m403 ? ' A 403 here is ambiguous: on this firmware a nonexistent route also answers 403 (measured on DS-7616NXI-K2/16P/VPro V4.90.310), so this alone cannot tell "not an ACS terminal" from "account without permission". Retry with an Administrator-level account; if an admin still gets 403 here, the unit does not expose ACS.' : ' Not every terminal model supports this route.'}`,
   );
 }
 
