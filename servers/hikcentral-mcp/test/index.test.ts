@@ -4,7 +4,7 @@ import { TOOL_DEFS, WRITE_TOOL_NAMES, runTool, visibleTools } from '../src/tools
 // Gate: TOOL_DEFS is the single source of truth. Adding a tool without
 // listing it here (with its write flag) fails CI.
 describe('tool gate', () => {
-  it('exposes exactly the 28 tools (Fase A+B, the generic api call and the doctor)', () => {
+  it('exposes exactly the 29 tools (Fase A+B, the generic api call and the doctor)', () => {
     expect(TOOL_DEFS.map((t) => t.name)).toEqual([
       'hc_version',
       'hc_device_list',
@@ -24,6 +24,7 @@ describe('tool gate', () => {
       'hc_video_playback_urls',
       'hc_video_download_status',
       'hc_video_download',
+      'hc_video_download_stitch',
       'hc_region_list',
       'hc_region_cameras',
       'hc_site_list',
@@ -161,7 +162,7 @@ describe('tool gate', () => {
       'hc_api_call',
       'hc_doctor',
     ]);
-    expect(visibleTools({ host: 'h', appKey: 'k', appSecret: 's' })).toHaveLength(28);
+    expect(visibleTools({ host: 'h', appKey: 'k', appSecret: 's' })).toHaveLength(29);
   });
   it('runTool refuses writes in readonly without touching the network', async () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch');
@@ -169,6 +170,7 @@ describe('tool gate', () => {
     await expect(runTool('hc_door_control', { doorIndexCodes: ['d1'], controlType: 2, confirmed: true }, { host: 'h', appKey: 'k', appSecret: 's', readOnly: true })).rejects.toThrow(/READONLY/);
     await expect(runTool('hc_alarm_trigger', { ruleIndexCodes: '1', description: 'x', alarmPriority: 1, triggerPopupWindows: 0, confirmed: true }, { host: 'h', appKey: 'k', appSecret: 's', readOnly: true })).rejects.toThrow(/READONLY/);
     await expect(runTool('hc_video_download', { url: 'u', authentication: 'a', beginTime: 'b', endTime: 'e', confirmed: true }, { host: 'h', appKey: 'k', appSecret: 's', readOnly: true })).rejects.toThrow(/READONLY/);
+    await expect(runTool('hc_video_download_stitch', { url: 'u', authentication: 'a', beginTime: 'b', endTime: 'e', confirmed: true }, { host: 'h', appKey: 'k', appSecret: 's', readOnly: true })).rejects.toThrow(/READONLY/);
     await expect(runTool('hc_event_subscribe', { eventTypes: [131331], eventDest: 'https://h/e', token: 't', confirmed: true }, { host: 'h', appKey: 'k', appSecret: 's', readOnly: true })).rejects.toThrow(/READONLY/);
     await expect(runTool('hc_event_unsubscribe', { eventTypes: [131331], confirmed: true }, { host: 'h', appKey: 'k', appSecret: 's', readOnly: true })).rejects.toThrow(/READONLY/);
     await expect(runTool('hc_api_call', { path: '/api/resource/v1/person/single/delete', body: { personId: '1' }, confirmed: true, dry_run: false }, { host: 'h', appKey: 'k', appSecret: 's', readOnly: true })).rejects.toThrow(/READONLY/);

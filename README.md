@@ -7,7 +7,7 @@ cliente de red.
 
 | Servidor | Plataforma | API | Tools | Verificado en vivo |
 | --- | --- | --- | --- | --- |
-| `servers/hikcentral-mcp` | HikCentral Professional (on-prem) | Artemis OpenAPI, HMAC | 28 `hc_*` (21 read + 6 write + `hc_api_call`) | V3.1.0.0 |
+| `servers/hikcentral-mcp` | HikCentral Professional (on-prem) | Artemis OpenAPI, HMAC | 29 `hc_*` (21 read + 7 write + `hc_api_call`) | V3.1.0.0 |
 | `servers/hikpartnerpro-mcp` | Hik-Partner Pro (cloud) | OpenAPI V2.15.500, Bearer | 18 `hpp_*` (13 read + 4 write + `hpp_api_call`) | gateway real |
 | `servers/hikdevice-mcp` | ISAPI nativa del grabador | Digest MD5, HTTP puerto 80 | 27 `hd_*` (19 read + 7 write + `hd_isapi_call`) | V4.90.310 |
 | `packages/shared` | - | - | - | 648 tests en total |
@@ -202,7 +202,7 @@ valor de secreto**, así que es pegable en un ticket tal cual.
 
 ```
 [WARN ] HC_READWRITE
-  HikCentral is read/write: 6 write tools (PTZ, doors, alarm, download) are registered.
+  HikCentral is read/write: 7 write tools (PTZ, doors, alarm, download, download-stitch) are registered.
   -> Set HIKCENTRAL_READONLY=1 if nobody needs to move hardware.
 ...
 14 checks · 0 error(s) · 2 warning(s)
@@ -361,7 +361,7 @@ Códigos de error: `servers/hikcentral-mcp/APENDICE-A.md`.
 ```
 packages/shared/            auth (HMAC, Digest), paging, audit, redacción, XML de ISAPI
 packages/shared/src/catalog/ catálogo de endpoints hc/hpp (generado, versionado)
-servers/hikcentral-mcp/     28 tools  · README + LIMITACIONES + APENDICE-A
+servers/hikcentral-mcp/     29 tools  · README + LIMITACIONES + APENDICE-A
 servers/hikpartnerpro-mcp/  18 tools  · alta de equipo, armado, webhook, ISAPI remoto
 servers/hikdevice-mcp/      27 tools  · canales, eventos push, video grabado y SMART test/reboot
 secrets/                    credenciales por equipo (git-ignored)

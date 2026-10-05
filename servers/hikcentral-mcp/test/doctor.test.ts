@@ -109,7 +109,7 @@ describe('hc_doctor', () => {
     const f = finding(r, 'HIKCENTRAL_READWRITE');
     expect(f.severity).toBe('warn');
     expect(f.fix).toMatch(/HIKCENTRAL_READONLY=1/);
-    expect(f.message).toMatch(/6 write tools/);
+    expect(f.message).toMatch(/7 write tools/);
   });
 
   it('reports a healthy gateway as ok instead of inventing a problem', async () => {

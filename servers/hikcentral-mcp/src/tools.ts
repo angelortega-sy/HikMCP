@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { z } from 'zod';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
-import { auditLog, blankDeclaredValues, capPayload, describeProtocol, findHcEndpoint, Findings, HC_ENDPOINTS, nearestPaths, hostProblem, hcPost, hcPostPaged, isOrderedWindow, normalizeGatewayTime, readonlyFinding, renderPlayerHtml, readConfig, readProfiles, resolveProfile, searchManuals, servePlayerHtml, tcpProbe, type HcConfig, type HcProfile, type ServedPlayer } from '@hikmcp/shared';
+import { auditLog, blankDeclaredValues, capPayload, describeProtocol, findHcEndpoint, Findings, HC_ENDPOINTS, nearestPaths, hostProblem, hcPost, hcPostPaged, isOrderedWindow, normalizeGatewayTime, readonlyFinding, renderPlayerHtml, readConfig, readProfiles, resolveProfile, searchManuals, servePlayerHtml, tcpProbe, toGatewayTime, type HcConfig, type HcProfile, type ServedPlayer } from '@hikmcp/shared';
 import { runSiteHealth, siteHealthBody, gatewayState } from './siteHealth.js';
 
 export { siteHealthBody };
@@ -36,7 +36,8 @@ export const TOOL_DEFS = [
   { name: 'hc_vehicle_search', write: false, description: 'hc_vehicle_search (HikCentral) — busca vehiculos por matricula y ventana temporal en el historico del sitio.' },
   { name: 'hc_video_playback_urls', write: false, description: 'hc_video_playback_urls (HikCentral) — TRAMO YA GRABADO (a diferencia de hc_view_camera, que es EN VIVO). MEDIDO 2026-10-02 CON curl: el m3u8 de lo GRABADO da 404 en esta instalacion del gateway (misma URL cacheada para ventanas distintas); el HLS EN VIVO del mismo media server da 200 con CORS *. Es un defecto del gateway, no de esta tool. SIEMPRE entrega el campo list con los tramos reales (horas y tamano, y coincide con el grabador) y NUNCA entregues la url muerta como si funcionara. cameraIndexCode es el id del GATEWAY (sale de hc_camera_list), los tiempos van sin Z ni ms, y el default protocol es rtsp.' },
   { name: 'hc_video_download_status', write: false, description: 'hc_video_download_status (HikCentral) — estado de una descarga de video en curso (percent, url). Con save:true y percent 100 baja el clip del propio gateway a .cache/hikmcp/videos (o HIKCENTRAL_VIDEO_DIR) y devuelve file y bytes; tope 200 MB y 120 s. La ventana de descarga del gateway es de 60 s como maximo.' },
-  { name: 'hc_video_download', write: true, description: 'hc_video_download (HikCentral) — WRITE: pide al gateway descargar un tramo a disco/storage. Exige confirmed:true y dry_run por defecto. La descarga es asincrona: luego se consulta con hc_video_download_status.' },
+  { name: 'hc_video_download', write: true, description: 'hc_video_download (HikCentral) — WRITE: pide al gateway descargar un tramo a disco/storage. Exige confirmed:true y dry_run por defecto. La descarga es asincrona: luego se consulta con hc_video_download_status. Solo acepta ventanas de <=60 s; para tramos mas largos usa hc_video_download_stitch.' },
+  { name: 'hc_video_download_stitch', write: true, description: 'hc_video_download_stitch (HikCentral) — WRITE: lo mismo que hc_video_download pero para tramos de MAS de 60 s: parte la ventana en trozos consecutivos de <=60 s y lanza una descarga por trozo. Exige confirmed:true y dry_run por defecto (dry_run devuelve el plan de trozos sin trafico). Cada trozo se consulta con hc_video_download_status; los segmentos quedan sueltos, sin unir.' },
   { name: 'hc_region_list', write: false, description: 'hc_region_list (HikCentral) — regiones/areas del sitio. Las claves vienen en MINUSCULAS, no como en el ejemplo del YAML del fabricante.' },
   { name: 'hc_region_cameras', write: false, description: 'hc_region_cameras (HikCentral) — cameras que pertenecen a una region. Sirve para acotar la busqueda cuando el sitio es grande.' },
   { name: 'hc_site_list', write: false, description: 'hc_site_list (HikCentral) — sitios accesibles con la credencial actual, con su siteID. Sirve para saber en que sitio estas antes de tocar nada.' },
@@ -46,7 +47,7 @@ export const TOOL_DEFS = [
   { name: 'hc_event_unsubscribe', write: true, description: 'hc_event_unsubscribe (HikCentral) — WRITE: corta la suscripcion de eventos abierta con hc_event_subscribe. Exige confirmed:true y dry_run por defecto.' },
   { name: 'hc_knowledge_search', write: false, description: 'hc_knowledge_search (HikCentral) — busqueda offline (BM25, sin conexion ni credenciales) en los manuales de HikCentral y en el catalogo de 234 rutas OpenAPI. Acepta preguntas en espanol o ingles (sinonimos de dominio: grabacion, puerta, matricula...) y codigos exactos. endpoints[] trae la ruta lista para hc_api_call (read:false = escritura).' },
   { name: 'hc_api_call', write: false, hybrid: true, description: 'hc_api_call (HikCentral) — llama CUALQUIER endpoint documentado del gateway (234 del openapi-api.yaml: visitantes, personas, niveles de acceso, parking, FRS, alarmas I/O...) que no tenga tool propia. Descubre la ruta y el body de ejemplo con hc_knowledge_search (resultados kind:"endpoint"). Solo acepta rutas del catalogo. Las de LECTURA corren directo; las de ESCRITURA exigen confirmed:true, corren en dry_run por defecto y HIKCENTRAL_READONLY=1 las rechaza. Si existe una tool curada (hc_camera_list, hc_door_control...), usa esa.' },
-  { name: 'hc_doctor', write: false, description: 'hc_doctor (HikCentral) — por que este server no contesta. Solo lectura y NO necesita credenciales: cada check devuelve un hallazgo con su fix. Cubre variables declaradas pero vacias, perfiles, HIKCENTRAL_CA_FILE sin NODE_EXTRA_CA_CERTS (la CA nunca se usa), NODE_TLS_REJECT_UNAUTHORIZED, audit que se va a stderr porque no hay HIKCENTRAL_AUDIT_FILE, el timeout de 10 s por defecto y si HIKCENTRAL_READONLY=1 esta ocultando las 6 escrituras. probe:true firma una peticion real y detecta el reloj desfasado (la firma HMAC lleva timestamp). Nunca imprime secretos.' },
+  { name: 'hc_doctor', write: false, description: 'hc_doctor (HikCentral) — por que este server no contesta. Solo lectura y NO necesita credenciales: cada check devuelve un hallazgo con su fix. Cubre variables declaradas pero vacias, perfiles, HIKCENTRAL_CA_FILE sin NODE_EXTRA_CA_CERTS (la CA nunca se usa), NODE_TLS_REJECT_UNAUTHORIZED, audit que se va a stderr porque no hay HIKCENTRAL_AUDIT_FILE, el timeout de 10 s por defecto y si HIKCENTRAL_READONLY=1 esta ocultando las 7 escrituras. probe:true firma una peticion real y detecta el reloj desfasado (la firma HMAC lleva timestamp). Nunca imprime secretos.' },
 ] as const;
 
 export type ToolName = (typeof TOOL_DEFS)[number]['name'];
@@ -314,6 +315,48 @@ export const downloadBody = z.object({
   confirmed: z.boolean(),
   dry_run: z.boolean().default(true),
 });
+
+// hc_video_download_stitch: mismo inicio de descarga, pero la ventana puede
+// pasar de 60 s porque se parte en trozos consecutivos de <=60 s (el gateway
+// rechaza ventanas mas largas con el mismo code 2 que usa para fechas mal
+// formadas, medido en vivo 2026-09-29). chunkSeconds acota el tamano de cada
+// trozo; maxChunks acota el total para no encolarle al gateway media hora de
+// tareas de un golpe (cada downloadID vive 10 min y cada trozo se consulta
+// aparte, asi que ventanas enormes se vuelven ingobernables).
+export const downloadStitchBody = z.object({
+  url: z.string(),
+  authentication: z.string(),
+  beginTime: z.string(),
+  endTime: z.string(),
+  videoType: z.number().int().min(0).max(1).default(1),
+  chunkSeconds: z.number().int().min(10).max(60).default(60),
+  maxChunks: z.number().int().min(1).max(30).default(10),
+  confirmed: z.boolean(),
+  dry_run: z.boolean().default(true),
+});
+
+/** Parte [beginMs, endMs) en trozos consecutivos de como maximo chunkMs. Puro: sin red, sin formato. */
+export function splitDownloadWindow(beginMs: number, endMs: number, chunkMs: number): Array<{ beginMs: number; endMs: number }> {
+  const out: Array<{ beginMs: number; endMs: number }> = [];
+  for (let s = beginMs; s < endMs; s += chunkMs) out.push({ beginMs: s, endMs: Math.min(s + chunkMs, endMs) });
+  return out;
+}
+
+/** El downloadID viaja donde el gateway quiera (plano o bajo data): best-effort, null si no aparece. El raw queda visible igual. */
+export function extractDownloadId(res: unknown): string | number | null {
+  if (typeof res === 'string' || typeof res === 'number') return res;
+  if (res && typeof res === 'object') {
+    const r = res as Record<string, unknown>;
+    const direct = r.downloadID ?? r.downloadId ?? r.id;
+    if (typeof direct === 'string' || typeof direct === 'number') return direct;
+    const data = r.data;
+    if (data && typeof data === 'object') {
+      const inner = (data as Record<string, unknown>).downloadID ?? (data as Record<string, unknown>).downloadId;
+      if (typeof inner === 'string' || typeof inner === 'number') return inner;
+    }
+  }
+  return null;
+}
 
 // YAML /api/eventService/v1/eventSubscriptionByEventTypes. The gateway pushes
 // to eventDest (REST callback): the host running this server must expose that
@@ -734,12 +777,63 @@ async function runInner(name: string, args: Record<string, unknown>, cfg: HcConf
       if (span > DOWNLOAD_MAX_WINDOW_MS) {
         throw new Error(
           `Window too long: /api/video/v1/download accepts at most ${DOWNLOAD_MAX_WINDOW_MS / 60_000} minute `
-          + `per call (requested ${Math.round(span / 1000)}s). Split the range into consecutive <=60s `
-          + `downloads, or use hc_video_playback_urls (no such limit) for streaming.`,
+          + `per call (requested ${Math.round(span / 1000)}s). Use hc_video_download_stitch for windows over 60s, `
+          + `or split the range into consecutive <=60s downloads, or use hc_video_playback_urls (no such limit) for streaming.`,
         );
       }
       if (p.dry_run) return { dry_run: true, path: '/api/video/v1/download', body };
       return hcPost(cfg, '/api/video/v1/download', body);
+    }
+    case 'hc_video_download_stitch': {
+      const p = downloadStitchBody.parse(args);
+      if (!p.confirmed) throw new Error('Refused: retry with confirmed:true after explicit user approval.');
+      const normBegin = normalizeGatewayTime(p.beginTime);
+      const normEnd = normalizeGatewayTime(p.endTime);
+      if (!isOrderedWindow(normBegin, normEnd)) {
+        throw new Error(`Invalid window: beginTime (${normBegin}) is after endTime (${normEnd}).`);
+      }
+      const beginMs = new Date(normBegin).getTime();
+      const endMs = new Date(normEnd).getTime();
+      if (!(endMs > beginMs)) throw new Error('Invalid window: beginTime and endTime are the same instant.');
+      const chunkMs = p.chunkSeconds * 1000;
+      const parts = splitDownloadWindow(beginMs, endMs, chunkMs);
+      if (parts.length > p.maxChunks) {
+        throw new Error(
+          `Too many chunks: this window needs ${parts.length} x ${p.chunkSeconds}s downloads but maxChunks is ${p.maxChunks}. `
+          + `Shrink the window, or raise maxChunks (max 30). Note each downloadID is valid 10 min and each chunk is polled separately.`,
+        );
+      }
+      // toGatewayTime sigue la misma convencion que el resto del server (zona
+      // local del proceso, ver normalizeGatewayTime): los bordes intermedios
+      // son el mismo instante con otro formato, no otra hora.
+      const chunks = parts.map(({ beginMs: s, endMs: e }, i) => ({
+        index: i,
+        beginTime: toGatewayTime(new Date(s)),
+        endTime: toGatewayTime(new Date(e)),
+      }));
+      if (p.dry_run) {
+        return {
+          dry_run: true, path: '/api/video/v1/download', chunk_count: chunks.length,
+          total_seconds: Math.round((endMs - beginMs) / 1000), chunks,
+          next: 'Retry with dry_run:false + confirmed:true to start one download per chunk, then poll each downloadID with hc_video_download_status (save:true at percent 100).',
+        };
+      }
+      // Secuencial a proposito: N POSTs baratos que encolan tareas en el
+      // gateway; en paralelo solo conseguiriamos picos de carga a cambio de nada.
+      const started = [];
+      for (const c of chunks) {
+        const res = await hcPost(cfg, '/api/video/v1/download', {
+          url: p.url, authentication: p.authentication,
+          beginTime: c.beginTime, endTime: c.endTime, videoType: p.videoType,
+        });
+        started.push({ ...c, downloadID: extractDownloadId(res), gateway: res });
+      }
+      return {
+        chunk_count: started.length,
+        total_seconds: Math.round((endMs - beginMs) / 1000),
+        chunks: started,
+        poll: 'One downloadID per chunk (each valid 10 min): poll each with hc_video_download_status, save:true when percent reaches 100. Segments are consecutive but separate files; join them locally (e.g. ffmpeg concat) if one clip is needed.',
+      };
     }
     case 'hc_video_download_status': {
       const { downloadID, save } = downloadStatusBody.parse(args);

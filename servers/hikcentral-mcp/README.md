@@ -1,7 +1,7 @@
 # hikcentral-mcp
 
 Servidor MCP para la plataforma **HikCentral Professional** on-prem (Artemis
-OpenAPI, autenticación HMAC-SHA256). 28 tools (incluida `hc_api_call`, la passthrough a las 234 rutas del OpenAPI): inventario del sitio, búsqueda
+OpenAPI, autenticación HMAC-SHA256). 29 tools (incluida `hc_api_call`, la passthrough a las 234 rutas del OpenAPI): inventario del sitio, búsqueda
 de personas y vehículos, zonas, PTZ, puertas, eventos y descarga de video.
 Verificado en vivo contra **HikCentral Professional V3.1.0.0**.
 
@@ -31,9 +31,9 @@ Verificado en vivo contra **HikCentral Professional V3.1.0.0**.
 | `hc_video_download_status` | estado de una descarga en curso |
 | `hc_event_search` | búsqueda de eventos (**exige `eventTypes` explícitos; no hay query de "todos"**) |
 | `hc_knowledge_search` | busca en el corpus local de manuales de HikCentral (`.knowledge/raw`). **No toca el gateway ni pide credenciales**, así que responde aunque no haya gateway a mano |
-| `hc_doctor` | **sin gateway ni credenciales.** Por qué no conecta este server, según la config que el proceso resolvió de verdad: variables declaradas pero vacías, perfiles, `HIKCENTRAL_CA_FILE` sin `NODE_EXTRA_CA_CERTS` (la CA nunca se usa), `NODE_TLS_REJECT_UNAUTHORIZED`, audit que se va a `stderr` porque no hay `HIKCENTRAL_AUDIT_FILE`, el timeout de 10 s por defecto, y si `HIKCENTRAL_READONLY=1` está ocultando las 6 escrituras. `probe:true` añade un TCP al 443 y una petición firmada de verdad, que separa "config mal" de "red caída" y delata el reloj desfasado (la firma HMAC lleva timestamp). Cada hallazgo trae su `fix`. Nunca imprime un valor de secreto |
+| `hc_doctor` | **sin gateway ni credenciales.** Por qué no conecta este server, según la config que el proceso resolvió de verdad: variables declaradas pero vacías, perfiles, `HIKCENTRAL_CA_FILE` sin `NODE_EXTRA_CA_CERTS` (la CA nunca se usa), `NODE_TLS_REJECT_UNAUTHORIZED`, audit que se va a `stderr` porque no hay `HIKCENTRAL_AUDIT_FILE`, el timeout de 10 s por defecto, y si `HIKCENTRAL_READONLY=1` está ocultando las 7 escrituras. `probe:true` añade un TCP al 443 y una petición firmada de verdad, que separa "config mal" de "red caída" y delata el reloj desfasado (la firma HMAC lleva timestamp). Cada hallazgo trae su `fix`. Nunca imprime un valor de secreto |
 
-### Escritura (6) — doble gate
+### Escritura (7) — doble gate
 
 Exigen `confirmed: true` y soportan `dry_run` (que por defecto **no mueve
 nada**). `HIKCENTRAL_READONLY=1` las desregistra **y** `runTool` las rechaza
@@ -46,7 +46,8 @@ aunque se invoquen directo.
 | `hc_alarm_trigger` | dispara una alarma |
 | `hc_event_subscribe` | registra un callback de eventos |
 | `hc_event_unsubscribe` | lo da de baja |
-| `hc_video_download` | inicia una descarga en el servidor |
+| `hc_video_download` | inicia una descarga en el servidor (ventana máxima 60 s por llamada del gateway) |
+| `hc_video_download_stitch` | parte una ventana larga en trozos de ≤60 s y lanza una descarga por trozo (`dry_run` devuelve el plan sin tráfico) |
 
 ## Configuración
 

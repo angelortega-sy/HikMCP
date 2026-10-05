@@ -4,7 +4,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
 import { loadEnvFile, readProfiles, redact, VERSION, type HcProfile } from '@hikmcp/shared';
-import { TOOL_DEFS, apiCallBody, doctorBody, downloadStatusBody, formatSnapshot, knowledgeBody, runTool, siteHealthBody, visibleTools } from './tools.js';
+import { TOOL_DEFS, apiCallBody, doctorBody, downloadStatusBody, downloadStitchBody, formatSnapshot, knowledgeBody, runTool, siteHealthBody, visibleTools } from './tools.js';
 
 // MCP clients spawn us with their own environment, which usually lacks operator
 // secrets. Fall back to a .env file; real process env always wins.
@@ -112,6 +112,7 @@ if (visible.has('hc_vehicle_search')) wrap('hc_vehicle_search', { pageNo: z.numb
 if (visible.has('hc_vehicle_group_list')) wrap('hc_vehicle_group_list', { pageNo: z.number().int().min(1).default(1), pageSize: z.number().int().min(1).max(500).default(100), ...gw });
 if (visible.has('hc_video_playback_urls')) wrap('hc_video_playback_urls', { cameraIndexCode: z.string(), beginTime: z.string(), endTime: z.string(), recordType: z.enum(['0', '1']).default('0'), protocol: z.enum(['rtsp', 'websocket', 'hls', 'rtmp']).default('rtsp'), transmode: z.enum(['0', '1']).default('1'), uuid: z.string().optional(), ...gw });
 if (visible.has('hc_video_download')) wrap('hc_video_download', { url: z.string(), authentication: z.string(), beginTime: z.string(), endTime: z.string(), videoType: z.number().int().min(0).max(1).default(1), confirmed: z.boolean(), dry_run: z.boolean().default(true), ...gw });
+if (visible.has('hc_video_download_stitch')) wrap('hc_video_download_stitch', { ...downloadStitchBody.shape, ...gw });
 if (visible.has('hc_video_download_status')) wrap('hc_video_download_status', { ...downloadStatusBody.shape, ...gw });
 if (visible.has('hc_region_list')) wrap('hc_region_list', { pageNo: z.number().int().min(1).default(1), pageSize: z.number().int().min(1).max(500).default(100), siteIndexCode: z.string().optional(), ...gw });
 if (visible.has('hc_region_cameras')) wrap('hc_region_cameras', { regionId: z.string().min(1), pageNo: z.number().int().min(1).default(1), pageSize: z.number().int().min(1).max(500).default(100), siteIndexCode: z.string().optional(), deviceType: z.enum(['encodeDevice', 'camera', 'acsDevice', 'door']).optional(), ...gw });
