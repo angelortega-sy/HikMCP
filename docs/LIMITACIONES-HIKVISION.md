@@ -300,6 +300,40 @@ no contra manuales:
 - **Los seriales no vienen ordenados** (medido `8050` antes que `8049`):
   ordenar por serial para "el último evento" puede fallar por uno.
 
+**Fotos de eventos: no hay ninguna que sacar por historial** (mismo equipo,
+fw, perfil `acs1` `192.168.10.166`, solo lectura, sin tocar config):
+
+- **`AcsEvent` no trae foto.** Los items del historial llegan sin
+  `pictureURL` ni `filename`; sólo `picturesNumber: 1` y `FaceRect`
+  (`x`/`y`/`width`/`height`). El esquema del manual (`JSON_AcsEvent`, guía
+  OpenAPI A.6.1) **sí** admite `pictureURL`, `filename` y `picEnable`, pero
+  este firmware V4.48.0 no los emite: documentado ≠ implementado.
+- **`picEnable: true` se ignora.** Aun pidiéndolo en `AcsEventCond`, la
+  respuesta es siempre `application/json`, nunca `multipart/mixed` (probado
+  también con `Accept: */*` y `Accept: multipart/mixed`).
+- **Causa raíz (config del equipo, no API): no hay foto guardada.**
+  `GET /ISAPI/AccessControl/AcsCfg` devuelve
+  `saveVerificationPic: false` y `uploadVerificationPic: false`. Sin foto
+  almacenada, ningún endpoint tiene qué servir.
+- **El push tampoco está armado.** `GET /ISAPI/Event/notification/httpHosts`
+  da `0.0.0.0:0` (destino sin configurar) y `capabilities` declara
+  `pictureURLType: binary`: la única vía real de foto es **Arming Mode con
+  push en vivo**, no el historial (lo confirma el manual de terminal: los
+  eventos en vivo suben 2 JPEG —visible + térmica— en binario; el historial
+  no).
+- **El snapshot vivo sí responde, pero no es la foto del evento.**
+  `GET /ISAPI/Streaming/channels/101/picture` devuelve `image/jpeg`
+  (~61 KB): es una captura del canal en ese momento, no la cara que disparó
+  el acceso.
+- **Negativos medidos** (404 o *Invalid Operation*): `GET
+  /AccessControl/AcsEvent` (esa ruta es `POST`), `GET
+  /Intelligent/FDLib/FDSearch` (el manual la define `POST`), `GET
+  /Intelligent/FDLib/1/picture/1`, `GET /Streaming/channels/1/picture`.
+- **Nota de código:** `hd_acs_events` no manda `picEnable` ni mapea campos de
+  imagen, y `parseIsapiBody` (`packages/shared/src/isapi.ts`) responde
+  `BAD_BODY` ante `multipart/mixed`. Si algún día se habilita la foto por
+  Arming, el parseo hay que tocarlo antes de prometerlo desde la tool.
+
 ---
 
 ## 6. Lo que está en nuestro lado
