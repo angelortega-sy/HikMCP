@@ -133,8 +133,8 @@ describe('TOOL_DEFS gate', () => {
     }
   });
 
-  it('exposes exactly the 35 hd_* tools', () => {
-    expect(TOOL_DEFS.map((t) => t.name)).toHaveLength(35);
+  it('exposes exactly the 36 hd_* tools', () => {
+    expect(TOOL_DEFS.map((t) => t.name)).toHaveLength(36);
   });
 
   it('lists the same tool names an integrator would expect', () => {
@@ -143,7 +143,7 @@ describe('TOOL_DEFS gate', () => {
       'hd_input_channels', 'hd_channel_status', 'hd_channel_search', 'hd_network_interfaces',
       'hd_net_check', 'hd_lan_scan', 'hd_onboard_status', 'hd_fleet_health', 'hd_knowledge_search', 'hd_doctor', 'hd_storage_mounts', 'hd_record_tracks', 'hd_video_search',
       'hd_event_capabilities', 'hd_event_stream', 'hd_event_http_hosts', 'hd_event_watch', 'hd_event_http_test',
-      'hd_isapi_call', 'hd_site_health', 'hd_acs_doors', 'hd_acs_events', 'hd_acs_users', 'hd_acs_user_add', 'hd_event_subscribe', 'hd_event_http_set', 'hd_event_trigger_set', 'hd_channel_add',
+      'hd_isapi_call', 'hd_site_health', 'hd_acs_doors', 'hd_acs_events', 'hd_acs_users', 'hd_acs_user_add', 'hd_acs_door_open', 'hd_event_subscribe', 'hd_event_http_set', 'hd_event_trigger_set', 'hd_channel_add',
       'hd_channel_move', 'hd_channel_remove', 'hd_smart_test', 'hd_reboot',
     ]);
   });
@@ -159,7 +159,7 @@ describe('TOOL_DEFS gate', () => {
         expect(t.write, `${t.name} looks destructive but is not marked write`).toBe(true);
       }
     }
-    expect(TOOL_DEFS.filter((t) => t.write).map((t) => t.name)).toEqual(['hd_acs_user_add', 'hd_event_subscribe', 'hd_event_http_set', 'hd_event_trigger_set', 'hd_channel_add', 'hd_channel_move', 'hd_channel_remove', 'hd_smart_test', 'hd_reboot']);
+    expect(TOOL_DEFS.filter((t) => t.write).map((t) => t.name)).toEqual(['hd_acs_user_add', 'hd_acs_door_open', 'hd_event_subscribe', 'hd_event_http_set', 'hd_event_trigger_set', 'hd_channel_add', 'hd_channel_move', 'hd_channel_remove', 'hd_smart_test', 'hd_reboot']);
   });
 });
 
@@ -210,7 +210,7 @@ describe('readonly enforcement', () => {
   });
 
   it('shows every tool when not readonly', () => {
-    expect(visibleTools(cfg)).toHaveLength(35);
+    expect(visibleTools(cfg)).toHaveLength(36);
   });
 
   it('refuses to run hd_reboot in readonly mode even if called directly', async () => {
@@ -2177,6 +2177,65 @@ describe('hd_acs_*: access-control reads on an ACS terminal', () => {
 
   it('hd_acs_user_add refuses in readonly mode even if called directly', async () => {
     await expect(runTool('hd_acs_user_add', { employeeNo: '3', confirmed: true }, { ...acsCfg, readOnly: true }))
+      .rejects.toThrow(/READONLY/);
+    expect(isapiPut).not.toHaveBeenCalled();
+  });
+
+  it('hd_acs_door_open needs confirmed:true even for a dry_run, and sends nothing', async () => {
+    // The preview must not be a free pass: confirmed is required before the
+    // tool even computes the body, exactly like hd_acs_user_add.
+    await expect(runTool('hd_acs_door_open', {}, acsCfg)).rejects.toThrow(/confirmed/);
+    await expect(runTool('hd_acs_door_open', { dry_run: true }, acsCfg)).rejects.toThrow(/confirmed/);
+    await expect(runTool('hd_acs_door_open', { confirmed: false, dry_run: false }, acsCfg)).rejects.toThrow(/confirmed/);
+    expect(isapiPut).not.toHaveBeenCalled();
+  });
+
+  it('hd_acs_door_open dry_run returns the exact verified RemoteControlDoor body with zero traffic', async () => {
+    const r = (await runTool('hd_acs_door_open', { confirmed: true }, acsCfg)) as {
+      dry_run: boolean; path: string; method: string; body: string;
+    };
+    expect(r.dry_run).toBe(true);
+    expect(r.path).toBe('/AccessControl/RemoteControl/door/1');
+    expect(r.method).toBe('PUT');
+    // Byte-for-byte the body measured live 2026-10-05 on a DS-K1T342MFWX-E1:
+    // isapi.org/ver20 namespace (no /XMLSchema suffix), no XML declaration.
+    expect(r.body).toBe('<RemoteControlDoor version="2.0" xmlns="http://www.isapi.org/ver20"><cmd>open</cmd></RemoteControlDoor>');
+    expect(isapiPut).not.toHaveBeenCalled();
+  });
+
+  it('hd_acs_door_open honours doorNo in the path', async () => {
+    const r = (await runTool('hd_acs_door_open', { doorNo: 2, confirmed: true }, acsCfg)) as { path: string };
+    expect(r.path).toBe('/AccessControl/RemoteControl/door/2');
+    expect(isapiPut).not.toHaveBeenCalled();
+  });
+
+  it('hd_acs_door_open real PUT reports opened:true and the verify step', async () => {
+    // Response measured live 2026-10-05: statusCode 1 (numeric), statusString OK.
+    vi.mocked(isapiPut).mockResolvedValue({ ResponseStatus: { statusCode: 1, statusString: 'OK', subStatusCode: 'ok' } });
+    const r = (await runTool('hd_acs_door_open', { confirmed: true, dry_run: false }, acsCfg)) as {
+      opened: boolean; doorNo: number; verified_live: boolean; next_steps: string[];
+    };
+    const [, path, body] = vi.mocked(isapiPut).mock.calls[0] as unknown as [DeviceConfig, string, string];
+    expect(path).toBe('/AccessControl/RemoteControl/door/1');
+    expect(body).toBe('<RemoteControlDoor version="2.0" xmlns="http://www.isapi.org/ver20"><cmd>open</cmd></RemoteControlDoor>');
+    expect(r.opened).toBe(true);
+    expect(r.doorNo).toBe(1);
+    expect(r.verified_live).toBe(true);
+    expect(r.next_steps.join(' ')).toMatch(/Confirm.*physically|confirm the door physically/i);
+  });
+
+  it('hd_acs_door_open does not claim success on a non-OK ResponseStatus', async () => {
+    // A statusCode other than 1 with a non-OK statusString is a refusal: the
+    // tool must say so with the raw, never report opened:true.
+    vi.mocked(isapiPut).mockResolvedValue({ ResponseStatus: { statusCode: 4, statusString: 'Invalid Operation' } });
+    const err = await runTool('hd_acs_door_open', { confirmed: true, dry_run: false }, acsCfg)
+      .then(() => null, (e) => e as Error);
+    expect(err?.message).toMatch(/did not confirm/);
+    expect(err?.message).toMatch(/Invalid Operation/);
+  });
+
+  it('hd_acs_door_open refuses in readonly mode even if called directly', async () => {
+    await expect(runTool('hd_acs_door_open', { confirmed: true }, { ...acsCfg, readOnly: true }))
       .rejects.toThrow(/READONLY/);
     expect(isapiPut).not.toHaveBeenCalled();
   });

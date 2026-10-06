@@ -1,7 +1,7 @@
 # hikdevice-mcp
 
 Servidor MCP para hablar con el **grabador** por su API nativa (ISAPI), no con
-la plataforma de gestión. 31 tools (incluida `hd_isapi_call`, la passthrough ISAPI validada, más `hd_lan_scan` / `hd_onboard_status` para el barrido de red estilo hiktools y `hd_fleet_health` para la ronda multi-sitio): inventario real por cámara, espacio en disco
+la plataforma de gestión. 36 tools (incluida `hd_isapi_call`, la passthrough ISAPI validada, más `hd_lan_scan` / `hd_onboard_status` para el barrido de red estilo hiktools y `hd_fleet_health` para la ronda multi-sitio): inventario real por cámara, espacio en disco
 local, estado de cada canal, búsqueda de video grabado, eventos (push y poll) y
 autodiagnóstico.
 Verificado en vivo contra un
@@ -12,7 +12,7 @@ Verificado en vivo contra un
 `HIKDEVICE_USER` / `HIKDEVICE_PASS` son **cuenta admin del grabador**, no de
 HikCentral. No son equivalentes y no se pueden intercambiar. Quien conecte este
 server entrega **control total del equipo**: puede leer el video, ver las
-cámaras que tienen, y reiniciar el NVR. `HIKDEVICE_READONLY=1` desregistra las 8
+cámaras que tienen, y reiniciar el NVR. `HIKDEVICE_READONLY=1` desregistra las 10
 tools de escritura, pero el resto de la cuenta admin sigue dando mucho poder.
 
 No lo pongas en un cliente MCP compartido o accesible desde internet.
@@ -28,7 +28,7 @@ gestor esté vivo.
 
 ## Tools
 
-### Lectura (23)
+### Lectura (26)
 
 | Tool | Qué responde |
 | --- | --- |
@@ -58,17 +58,20 @@ gestor esté vivo.
 | `hd_event_watch` | **Escucha acotada**: bindea el `portNo` del slot httpHosts en `0.0.0.0` durante `budgetMs` (1–30 s, por defecto 15) y devuelve los eventos que lleguen, deduplicados, con `target_is_this_machine` para detectar el fallo silencioso nº1 (el grabador apuntan a otra IP). No reescribe la config del equipo ni devuelve los bytes de las fotos |
 | `hd_event_http_test` | `POST /Event/notification/httpHosts/<ID>/test`: comprueba que el equipo alcanza el listening server ya configurado |
 
-### Escritura (8) — doble gate
+### Escritura (10) — doble gate
 
 Exigen `confirmed: true` y soportan `dry_run` (que por defecto **no envía nada**).
 `HIKDEVICE_READONLY=1` las desregistra y `runTool` las rechaza igual.
 
 | Tool | Efecto |
 | --- | --- |
+| `hd_acs_user_add` | da de alta una persona en un terminal ACS (`PUT /AccessControl/UserInfo/SetUp`). La cara/huella se capturan en el equipo (FDLib): aquí solo viaja la ficha |
+| `hd_acs_door_open` | abre en remoto la puerta del terminal ACS (`PUT /AccessControl/RemoteControl/door/<doorNo>`). Cuerpo fijo `<RemoteControlDoor><cmd>open</cmd>` verificado en vivo 2026-10-05 (DS-K1T342MFWX-E1: `statusCode:1`, puerta abierta confirmada físicamente). `confirmed` se exige también en `dry_run`: el preview no es un pase libre |
 | `hd_event_subscribe` | activa tipos de evento en el equipo |
 | `hd_event_http_set` | configura el listening server al que el equipo sube los eventos (Listening Mode) |
 | `hd_event_trigger_set` | agrega acciones al linkage de un trigger (`PUT /Event/triggers/<id>`, p. ej. `VMD-8`) sin quitar las que ya tiene: lee el trigger, conserva sus notificaciones y solo suma las pedidas. Sirve para activar `center` (notificar al centro de vigilancia, que es lo que empuja la alarma al host HTTP) manteniendo `record` |
 | `hd_channel_add` | edita un canal del grabador (`PUT /channels/<id>` de un solo nodo XML_InputProxyChannel, no `POST` ni lista completa); la contraseña de la cámara nunca se devuelve. PUT por canal verificado en vivo 2026-10-01 con admin (ch15→192.168.1.83: OK, canal online). Con `connMode` se cambia el método: `manual` ata la dirección dada, `plugplay` devuelve el slot a la adopción del grabador (entonces reasigna IP PoE y renombre él solo). Reglas medidas en vivo: **un slot plug&play rechaza (403) cualquier edición de parámetros** — primero se flipea a manual con la forma de la web (`name`, `streamType`, tails; el usuario en claro vale, no hace falta el hash); **dos canales no pueden apuntar a la misma IP** (el segundo PUT da 403 hasta liberar la IP); el revert a plug&play sin dirección da 400 (hay que mandar dirección+credenciales y el NVR las sustituye al adoptar). Mudanza completa verificada 2026-10-01: ch15→plugplay (reasignado a 192.168.254.17) y ch2→192.168.1.83 manual, online. |
+| `hd_channel_move` | mueve una cámara de un canal a otro con la danza de 3 PUTs verificada (destino a manual, origen liberado, destino a la IP). Dos canales no comparten IP; la contraseña de la cámara nunca cruza el chat (`useRecorderPassword` reusa la del grabador) |
 | `hd_channel_remove` | quita un canal del grabador; sus grabaciones dejan de ser alcanzables. Medido con cuentas **operator y admin**: responde **403** en ambos casos (firmware — DELETE real del canal 16 rechazado el 2026-10-01, el canal quedó intacto) |
 | `hd_smart_test` | lanza un SMART test en un disco. **Puede afectar al disco.** |
 | `hd_reboot` | reinicia el grabador |

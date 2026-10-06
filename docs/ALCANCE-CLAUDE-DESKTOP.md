@@ -5,7 +5,7 @@ real de `docs/CONEXION-CLIENTES.md`; lo que no está verificado se dice como tal
 
 ## Sí puede
 
-- **Los 73 tools de los 3 servers.** 28 `hc_*` + 27 `hd_*` + 18 `hpp_*`, en la
+- **Los 83 tools de los 3 servers.** 29 `hc_*` + 36 `hd_*` + 18 `hpp_*`, en la
   cuenta gratuita. No hace falta plan de pago: son MCP locales por stdio.
 - **Consultar todo el parque en una llamada.** `hc_site_health` (gateway: versión,
   grabadores, cámaras en línea/caídas) + `hd_site_health` (ISAPI: disco real,

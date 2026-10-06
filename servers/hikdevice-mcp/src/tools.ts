@@ -52,6 +52,7 @@ export const TOOL_DEFS = [
   { name: 'hd_acs_events', write: false, description: 'hd_acs_events (Hikvision device / ISAPI) — historial de accesos del terminal (quien, que puerta, cuando). Los terminales ACS si guardan historial (el NVR no). maxResults default 10 (lo que pide el manual); pagina con offset. No todos los modelos lo soportan.' },
   { name: 'hd_acs_users', write: false, description: 'hd_acs_users (Hikvision device / ISAPI) — personas dadas de alta en el terminal (employeeNo/nombre). Sin employeeNo lista todas, paginado. Huella/cara van por FDLib, no salen aqui.' },
   { name: 'hd_acs_user_add', write: true, description: 'hd_acs_user_add (Hikvision device / ISAPI) — da de alta una persona en el terminal (ficha: nombre/employeeNo/puerta). La cara/huella se capturan en el equipo, la ficha viaja por API.' },
+  { name: 'hd_acs_door_open', write: true, description: 'hd_acs_door_open (Hikvision device / ISAPI) — abre la puerta del terminal de acceso en remoto (relais). Exige confirmed:true y viene en dry_run por defecto. Accion irreversible: deja pasar a quien este delante.' },
   { name: 'hd_event_subscribe', write: true, description: 'hd_event_subscribe (Hikvision device / ISAPI) — WRITE: subscribe el listening server de HikCentral para recibir alarmas. Exige confirmed:true y viene en dry_run por defecto. Da 403 con admin en este firmware.' },
   { name: 'hd_event_http_set', write: true, description: 'hd_event_http_set (Hikvision device / ISAPI) — WRITE: apunta el push de alarmas a tu direccion IP. Exige confirmed:true y dry_run por defecto. Manda tu IP de LAN, nunca localhost.' },
   { name: 'hd_event_trigger_set', write: true, description: 'hd_event_trigger_set (Hikvision device / ISAPI) — WRITE: enlaza un evento (por ejemplo VMD) con el centro de(center-8) que lo publica. Exige confirmed:true. Hace merge: conserva lo que ya habia.' },
@@ -404,6 +405,23 @@ export const acsUserAddBody = z.object({
   validEnable: z.boolean().default(false),
   doorRight: z.string().min(1).max(64).default('1'),
   planTemplateNo: z.string().min(1).max(64).optional(),
+  confirmed: z.boolean().default(false),
+  dry_run: z.boolean().default(true),
+});
+
+// PUT /ISAPI/AccessControl/RemoteControl/door/<doorNo> (corpus: Person-Based
+// Access Control guide, "RemoteControlDoor" schema). Opens the terminal's door
+// relay. Verified live 2026-10-05 against a DS-K1T342MFWX-E1 face terminal
+// (acs1, 192.168.10.166) with an Administrator account: the body below was
+// accepted, the device answered {statusCode:1, statusString:"OK",
+// subStatusCode:"ok"}, and the user confirmed physically that the door opened
+// (light + "door is open"). That model reports no door list
+// (hd_acs_doors -> []), so doorNo follows the convention door 1; the whole node
+// is fixed (`cmd=open`), only the path carries the door number. The body is
+// exactly the one measured: namespace http://www.isapi.org/ver20, no
+// /XMLSchema suffix, no XML declaration.
+export const acsDoorOpenBody = z.object({
+  doorNo: z.coerce.number().int().min(1).default(1),
   confirmed: z.boolean().default(false),
   dry_run: z.boolean().default(true),
 });
@@ -2276,6 +2294,48 @@ async function runInner(name: string, args: Record<string, unknown>, cfg: Device
         next_steps: ok
           ? [`Verify with hd_acs_users employeeNo:"${p.employeeNo}".`, 'Capture face/fingerprint on the terminal itself (FDLib): the record alone cannot authenticate.']
           : ['The terminal did not confirm enrollment: read status/raw before retrying.'],
+      };
+    }
+    // Remote door open, the actuator counterpart of hd_acs_user_add. Verified
+    // live 2026-10-05 on a DS-K1T342MFWX-E1 (acs1): the exact XML below was
+    // accepted, the response was {statusCode:1, statusString:"OK",
+    // subStatusCode:"ok"} and the door physically opened. The body is fixed
+    // (`cmd=open`); only the path carries the door number, so there is no user
+    // input to escape. Same double gate as every other write, and `confirmed`
+    // is required even for the dry_run (a preview must not be a free pass).
+    case 'hd_acs_door_open': {
+      const p = acsDoorOpenBody.parse(args);
+      if (!p.confirmed) throw new Error('Refused: retry with confirmed:true after explicit user approval. Opening a door lets someone through and cannot be undone.');
+      const path = `/AccessControl/RemoteControl/door/${p.doorNo}`;
+      const body = '<RemoteControlDoor version="2.0" xmlns="http://www.isapi.org/ver20"><cmd>open</cmd></RemoteControlDoor>';
+      if (p.dry_run) return { dry_run: true, path, method: 'PUT', body, note: 'Nothing was sent. Really sending this fires the door relay once.' };
+      let raw: unknown;
+      try {
+        raw = await isapiPut(cfg, path, body);
+      } catch (e) {
+        throw acsWrongDevice(e, `PUT ${path}`);
+      }
+      const root = asRecord(raw);
+      const status = asRecord(root?.ResponseStatus) ?? root ?? {};
+      const code = status.statusCode;
+      const statusString = String(status.statusString ?? '');
+      // Measured success is statusCode 1 (numeric here) with statusString OK.
+      // Accept the string form too: user_add saw statusCode as the string '1'.
+      const ok = (String(code) === '1') && /^(ok|success)$/i.test(statusString);
+      if (!ok) {
+        throw new HcError('DEVICE', `The terminal did not confirm the remote door open on PUT ${path}: statusCode ${code ?? 'absent'}, statusString ${statusString || 'absent'}, subStatusCode ${String(status.subStatusCode ?? 'absent')}. Raw: ${JSON.stringify(capPayload(raw))}`);
+      }
+      return {
+        device: cfg.name ?? cfg.host,
+        verified_live: true,
+        opened: true,
+        doorNo: p.doorNo,
+        status: { statusCode: code ?? null, statusString: status.statusString ?? null, subStatusCode: status.subStatusCode ?? null },
+        raw: capPayload(raw),
+        next_steps: [
+          'The relay fired: confirm the door physically. The terminal does not report door state back, so this cannot be verified over ISAPI.',
+          'If it did not open, check the wiring and that this model exposes /AccessControl/RemoteControl (hd_acs_doors reports the configured doors).',
+        ],
       };
     }
     // Configuring which event types the device pushes/serves changes device
