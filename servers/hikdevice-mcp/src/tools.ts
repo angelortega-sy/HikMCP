@@ -49,6 +49,7 @@ export const TOOL_DEFS = [
   { name: 'hd_isapi_call', write: false, hybrid: true, description: 'hd_isapi_call (Hikvision device / ISAPI) — llama CUALQUIER ruta ISAPI del grabador o camara que no tenga tool propia (ANPR, control de acceso, imagen, streaming, eventos...). Busca la ruta en hd_knowledge_search. uri empieza por ISAPI/. GET (y unos pocos POST de busqueda) corren directo; PUT/POST/DELETE exigen confirmed:true, corren en dry_run por defecto y HIKDEVICE_READONLY=1 los rechaza. Bloqueado siempre: formateo de disco, factory reset, firmware, reboot (usa hd_reboot), usuarios y export de configuracion. OJO: ISAPI responde XML aunque pidas JSON.' },
   { name: 'hd_site_health', write: false, description: 'hd_site_health (Hikvision device / ISAPI) — salud del grabador por ISAPI: disco real, SMART, causa de cada camara caida. Complementa a hc_site_health: el gateway no ve el disco y ISAPI no sabe la IP.' },
   { name: 'hd_acs_doors', write: false, description: 'hd_acs_doors (Hikvision device / ISAPI) — puertas del terminal de acceso (que hay y como estan). Solo responde un terminal ACS/intercom: un NVR contesta 400/404 y eso es equipo equivocado, no credencial mal.' },
+  { name: 'hd_acs_workstatus', write: false, description: 'hd_acs_workstatus (Hikvision device / ISAPI) — estado vivo de puerta y lector del terminal (lock/magnetic/online). En el DS-K1T342MFWX-E1 hd_acs_doors da []: el estado real sale de AcsWorkStatus, no de AcsCfg.' },
   { name: 'hd_acs_events', write: false, description: 'hd_acs_events (Hikvision device / ISAPI) — historial de accesos del terminal (quien, que puerta, cuando). Los terminales ACS si guardan historial (el NVR no). maxResults default 10 (lo que pide el manual); pagina con offset. No todos los modelos lo soportan.' },
   { name: 'hd_acs_users', write: false, description: 'hd_acs_users (Hikvision device / ISAPI) — personas dadas de alta en el terminal (employeeNo/nombre). Sin employeeNo lista todas, paginado. Huella/cara van por FDLib, no salen aqui.' },
   { name: 'hd_acs_user_add', write: true, description: 'hd_acs_user_add (Hikvision device / ISAPI) — da de alta una persona en el terminal (ficha: nombre/employeeNo/puerta). La cara/huella se capturan en el equipo, la ficha viaja por API.' },
@@ -2137,6 +2138,38 @@ async function runInner(name: string, args: Record<string, unknown>, cfg: Device
         note: 'ACS shapes vary by terminal model. Verified live 2026-10-05 on a DS-K1T342MFWX-E1 (this model returns no door list: doors=[] with acs_cfg to read).',
       };
     }
+    // Live door/reader state. On the DS-K1T342MFWX-E1 (acs1, measured
+    // 2026-10-06) hd_acs_doors returns doors=[] because AcsCfg carries no door
+    // list on this model — the state that matters (lock, magnetic, online)
+    // lives here instead. Best-effort flatten: unknown shapes ride in
+    // work_status capped, never invented.
+    case 'hd_acs_workstatus': {
+      infoBody.parse(args);
+      let raw: unknown;
+      try {
+        raw = await isapiGet(cfg, '/AccessControl/AcsWorkStatus?format=json');
+      } catch (e) {
+        throw acsWrongDevice(e, 'GET /AccessControl/AcsWorkStatus?format=json');
+      }
+      const root = asRecord(raw);
+      const st = asRecord(root?.AcsWorkStatus) ?? root ?? {};
+      const pick = (...keys: string[]): unknown => {
+        for (const k of keys) if (st[k] !== undefined) return st[k];
+        return null;
+      };
+      return {
+        device: cfg.name ?? cfg.host,
+        verified_live: true,
+        door_lock: pick('doorLock', 'doorLockStatus'),
+        door_status: pick('doorStatus'),
+        magnetic_status: pick('magneticStatus', 'magnetic'),
+        reader_online: pick('readerOnline', 'readerOnlineStatus'),
+        card_num: pick('cardNum'),
+        door_online: pick('doorOnline', 'doorOnlineStatus'),
+        work_status: capPayload(st),
+        note: 'Verified live 2026-10-06 on a DS-K1T342MFWX-E1: this is the door state source on models where hd_acs_doors returns doors=[].',
+      };
+    }
     // History search on the terminal itself. Unlike the NVR (no event log at
     // all), ACS terminals keep access records retrievable with AcsEventCond —
     // but not every model supports it, and history has no temperature/mask
@@ -2240,6 +2273,9 @@ async function runInner(name: string, args: Record<string, unknown>, cfg: Device
         user_type: u.userType ?? null,
         door_right: u.doorRight ?? null,
         valid: u.Valid ?? null,
+        num_of_card: typeof u.numOfCard === 'number' ? u.numOfCard : null,
+        num_of_fp: typeof u.numOfFP === 'number' ? u.numOfFP : null,
+        num_of_face: typeof u.numOfFace === 'number' ? u.numOfFace : null,
       }));
       return {
         device: cfg.name ?? cfg.host,

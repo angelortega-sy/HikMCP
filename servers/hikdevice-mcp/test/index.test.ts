@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AddressInfo } from 'node:net';
-import { isapiDelete, isapiGet, isapiPost, isapiPut, isapiRequest, isapiStream, HcError, type DeviceConfig } from '@hikmcp/shared';
+import { isapiDelete, isapiGet, isapiPost, isapiPut, isapiRequest, isapiStream, HcError, bridgeExeName, type DeviceConfig } from '@hikmcp/shared';
 import { TOOL_DEFS, runTool, trackIdForChannel, visibleTools } from '../src/tools.js';
 
 vi.mock('@hikmcp/shared', async (importOriginal) => {
@@ -133,8 +133,8 @@ describe('TOOL_DEFS gate', () => {
     }
   });
 
-  it('exposes exactly the 36 hd_* tools', () => {
-    expect(TOOL_DEFS.map((t) => t.name)).toHaveLength(36);
+  it('exposes exactly the 37 hd_* tools', () => {
+    expect(TOOL_DEFS.map((t) => t.name)).toHaveLength(37);
   });
 
   it('lists the same tool names an integrator would expect', () => {
@@ -143,7 +143,7 @@ describe('TOOL_DEFS gate', () => {
       'hd_input_channels', 'hd_channel_status', 'hd_channel_search', 'hd_network_interfaces',
       'hd_net_check', 'hd_lan_scan', 'hd_onboard_status', 'hd_fleet_health', 'hd_knowledge_search', 'hd_doctor', 'hd_storage_mounts', 'hd_record_tracks', 'hd_video_search',
       'hd_event_capabilities', 'hd_event_stream', 'hd_event_http_hosts', 'hd_event_watch', 'hd_event_http_test',
-      'hd_isapi_call', 'hd_site_health', 'hd_acs_doors', 'hd_acs_events', 'hd_acs_users', 'hd_acs_user_add', 'hd_acs_door_open', 'hd_event_subscribe', 'hd_event_http_set', 'hd_event_trigger_set', 'hd_channel_add',
+      'hd_isapi_call', 'hd_site_health', 'hd_acs_doors', 'hd_acs_workstatus', 'hd_acs_events', 'hd_acs_users', 'hd_acs_user_add', 'hd_acs_door_open', 'hd_event_subscribe', 'hd_event_http_set', 'hd_event_trigger_set', 'hd_channel_add',
       'hd_channel_move', 'hd_channel_remove', 'hd_smart_test', 'hd_reboot',
     ]);
   });
@@ -205,12 +205,12 @@ describe('readonly enforcement', () => {
       'hd_input_channels', 'hd_channel_status', 'hd_channel_search', 'hd_network_interfaces',
       'hd_net_check', 'hd_lan_scan', 'hd_onboard_status', 'hd_fleet_health', 'hd_knowledge_search', 'hd_doctor', 'hd_storage_mounts', 'hd_record_tracks', 'hd_video_search',
       'hd_event_capabilities', 'hd_event_stream', 'hd_event_http_hosts', 'hd_event_watch', 'hd_event_http_test',
-      'hd_isapi_call', 'hd_site_health', 'hd_acs_doors', 'hd_acs_events', 'hd_acs_users',
+      'hd_isapi_call', 'hd_site_health', 'hd_acs_doors', 'hd_acs_workstatus', 'hd_acs_events', 'hd_acs_users',
     ]);
   });
 
   it('shows every tool when not readonly', () => {
-    expect(visibleTools(cfg)).toHaveLength(36);
+    expect(visibleTools(cfg)).toHaveLength(37);
   });
 
   it('refuses to run hd_reboot in readonly mode even if called directly', async () => {
@@ -2115,15 +2115,15 @@ describe('hd_acs_*: access-control reads on an ACS terminal', () => {
     vi.mocked(isapiPost).mockResolvedValue({
       UserInfoSearch: {
         searchID: 's', responseStatusStrg: 'OK', numOfMatches: 1, totalMatches: 1,
-        UserInfo: [{ employeeNo: '7', name: 'Ana', userType: 'normal' }],
+        UserInfo: [{ employeeNo: '7', name: 'Ana', userType: 'normal', numOfCard: 1, numOfFP: 1, numOfFace: 1 }],
       },
     });
-    const r = (await runTool('hd_acs_users', {}, acsCfg)) as { search_all: boolean; users: { employee_no: string; name: string }[] };
+    const r = (await runTool('hd_acs_users', {}, acsCfg)) as { search_all: boolean; users: { employee_no: string; name: string; num_of_card: number; num_of_fp: number; num_of_face: number }[] };
     const [, path, body] = vi.mocked(isapiPost).mock.calls[0] as unknown as [DeviceConfig, string, { UserInfoSearchCond: Record<string, unknown> }];
     expect(path).toBe('/AccessControl/UserInfo/Search?format=json');
     expect(body.UserInfoSearchCond).not.toHaveProperty('EmployeeNoList');
     expect(r.search_all).toBe(true);
-    expect(r.users[0]).toMatchObject({ employee_no: '7', name: 'Ana' });
+    expect(r.users[0]).toMatchObject({ employee_no: '7', name: 'Ana', num_of_card: 1, num_of_fp: 1, num_of_face: 1 });
   });
 
   it('hd_acs_users with employeeNo searches that person only', async () => {
@@ -2241,7 +2241,27 @@ describe('hd_acs_*: access-control reads on an ACS terminal', () => {
   });
 
   it('acs reads stay registered in readonly (they change nothing)', async () => {
-    expect(visibleTools({ ...cfg, readOnly: true })).toEqual(expect.arrayContaining(['hd_acs_doors', 'hd_acs_events', 'hd_acs_users']));
+    expect(visibleTools({ ...cfg, readOnly: true })).toEqual(expect.arrayContaining(['hd_acs_doors', 'hd_acs_workstatus', 'hd_acs_events', 'hd_acs_users']));
+  });
+
+  it('hd_acs_workstatus reads AcsWorkStatus and flags itself verified-live', async () => {
+    // Shape measured live 2026-10-06 on a DS-K1T342MFWX-E1 (acs1): the door
+    // state source on models where hd_acs_doors returns doors=[].
+    vi.mocked(isapiGet).mockResolvedValue({
+      AcsWorkStatus: { doorLock: 0, doorStatus: 4, magneticStatus: 0, readerOnline: 1, cardNum: 1, doorOnline: 1 },
+    });
+    const r = (await runTool('hd_acs_workstatus', {}, acsCfg)) as {
+      verified_live: boolean; door_lock: number; door_status: number; reader_online: number; card_num: number;
+    };
+    expect(vi.mocked(isapiGet).mock.calls[0][1]).toBe('/AccessControl/AcsWorkStatus?format=json');
+    expect(r.verified_live).toBe(true);
+    expect(r).toMatchObject({ door_lock: 0, door_status: 4, reader_online: 1, card_num: 1 });
+  });
+
+  it('hd_acs_workstatus on a non-ACS unit reads as wrong device', async () => {
+    vi.mocked(isapiGet).mockRejectedValue(new HcError('NOT_FOUND', 'Device answered 404 on GET /ISAPI/AccessControl/AcsWorkStatus?format=json.'));
+    const err = await runTool('hd_acs_workstatus', {}, cfg).then(() => null, (e) => e as Error);
+    expect(err?.message).toMatch(/not an ACS terminal/);
   });
 });
 
@@ -2358,7 +2378,7 @@ describe('hd_doctor', () => {
     const prevCwd = process.cwd();
     const root = mkdtempSync(join(tmpdir(), 'hikmcp-doctor-'));
     mkdirSync(join(root, '.cache', 'hikmcp'), { recursive: true });
-    writeFileSync(join(root, '.cache', 'hikmcp', 'go2rtc.exe'), 'x');
+    writeFileSync(join(root, '.cache', 'hikmcp', bridgeExeName()), 'x');
     try {
       process.chdir(root);
       const r = await runTool('hd_doctor', {}, [cfg] as never);

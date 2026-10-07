@@ -90,6 +90,7 @@ if (visible.has('hd_event_http_test')) wrap('hd_event_http_test', { ...httpHostT
 if (visible.has('hd_isapi_call')) wrap('hd_isapi_call', { ...isapiCallBody.shape, ...dev });
 if (visible.has('hd_site_health')) wrap('hd_site_health', { ...healthBody.shape, ...dev });
 if (visible.has('hd_acs_doors')) wrap('hd_acs_doors', { ...dev });
+if (visible.has('hd_acs_workstatus')) wrap('hd_acs_workstatus', { ...dev });
 if (visible.has('hd_acs_events')) wrap('hd_acs_events', { ...acsEventsBody.shape, ...dev });
 if (visible.has('hd_acs_users')) wrap('hd_acs_users', { ...acsUsersBody.shape, ...dev });
 if (visible.has('hd_acs_user_add')) wrap('hd_acs_user_add', { ...acsUserAddBody.shape, ...dev });
