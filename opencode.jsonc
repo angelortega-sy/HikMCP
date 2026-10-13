@@ -45,6 +45,18 @@
         // Unico server que sale a internet: sin red o sin token el arranque
         // falla con "Connection closed" y este server desaparece del cliente.
       },
+      // Hikui-mcp: automatizacion de la UI web de HikCentral (Playwright/Python).
+      // Independiente de los otros 3 (Artemis API / ISAPI / HPP): se registra
+      // como 4o server y el agente decide "API primero, UI cuando la API no lo
+      // cubre" (hik_diagnose_all + hik_repair_run). Credenciales: backend/.env.
+      "hikui": {
+        "type": "local",
+        "command": [
+          "C:\\Users\\angel\\Documents\\Hikui-mcp\\backend\\venv\\Scripts\\python.exe",
+          "C:\\Users\\angel\\Documents\\Hikui-mcp\\servers\\hikui\\server.py",
+        ],
+        "cwd": "C:\\Users\\angel\\Documents\\Hikui-mcp\\servers\\hikui",
+      },
     },
   },
 }
