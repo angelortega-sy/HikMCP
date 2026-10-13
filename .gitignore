@@ -14,3 +14,4 @@ doc/
 # Credenciales de dispositivos, un archivo por equipo (blast radius por archivo).
 # Sólo se commitea secrets/README.example.md, nunca un *.env de este directorio.
 secrets/*.env
+API-DOCS/
