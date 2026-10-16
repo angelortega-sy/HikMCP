@@ -47,6 +47,21 @@ describe('searchManuals', () => {
     expect(r.indexed_docs).toBe(1);
   });
 
+  it('derives the section from Markdown ATX headings', () => {
+    const md = '# Recording\n\nOpen the recording schedule and set it to continuous 24/7 recording for this camera.\n\n## Storage\n\nPick a storage location for the recorded video and confirm the retention period here.';
+    const dir = makeCorpus({ 'Hikcentral\\ui-map.md': md });
+    const r = searchManuals('schedule', { knowledgeDir: dir, docPrefix: 'Hikcentral' });
+    expect(r.hits.length).toBeGreaterThan(0);
+    expect(r.hits.some((h) => h.section === 'Recording' || h.section === 'Storage')).toBe(true);
+    expect(r.hits.every((h) => h.section !== '(start)')).toBe(true);
+  });
+
+  it('maps Spanish UI terms through the synonym table', () => {
+    const dir = makeCorpus({ 'Hikcentral\\ui.md': '# Tabs\n\nSwitch between the browser tabs to work with more than one window at the same time.' });
+    const r = searchManuals('pestana', { knowledgeDir: dir, docPrefix: 'Hikcentral' });
+    expect(r.hits.length).toBeGreaterThan(0);
+  });
+
   it('docPrefix scopes the search to one domain', () => {
     const dir = makeCorpus({ 'ISAPI\\isapi.pdf': ISAPI_Q, 'Hikcentral\\quick.pdf': OTHER_Q });
     const r = searchManuals('site', { knowledgeDir: dir, docPrefix: 'ISAPI' });

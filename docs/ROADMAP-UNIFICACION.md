@@ -58,11 +58,12 @@ Objetivo: un producto, no dos piezas.
 - [x] Verificación end-to-end: el umbrella levanta **4/4 hijos y expone 143 tools** (84 API + 59 UI).
 - [x] Nomenclatura corregida: el prefijo real de las tools de Hikui es **`hik_*`** (no `hikui_*`).
 
-## Fase 3 — RAG unificado (base de "Jarvis")
+## Fase 3 — RAG unificado (base de "Jarvis") · EN CURSO
 Objetivo: mucha información, consultable offline.
-- [ ] **Unificar el corpus**: hoy HikMCP indexa solo PDFs (`.knowledge/raw`, 14 docs / 6,9 MB) y la docs de Hikui (`ui-map.json` 226 KB, `ui-map.md` 71 KB, `ui-modules.md`, `ui-tables.md`, `isapi-map.md`, `device-web-map.md`, `openapi-api.yaml`) **no entra en ningún índice**. Meterlo todo.
-- [ ] **Búsqueda híbrida**: BM25 léxico actual + **embeddings locales ONNX offline** (sin nube, cero fuga) + fusión/reranking.
-- [ ] **Chunking semántico** por estructura del manual (hoy heurístico por headings).
+- [x] **Corpus unificado**: nuevo `scripts/ingest-docs.mjs` (Node, cero deps) que mete docs de texto (`.md/.markdown/.txt/.json/.yaml/.yml`) al MISMO `.knowledge/` (mismo manifest y hot-reload que los PDF de `extract-manuals.py`). Ya ingestados los docs de la UI de Hikui bajo `Hikcentral/` (`ui-map.md`, `ui-modules.md`, `ui-tables.md`) e `ISAPI/` (`isapi-map.md`, `device-web-map.md`) → `hc_knowledge_search`/`hd_knowledge_search` los devuelven. Script npm: `pnpm ingest-docs`.
+- [x] **Chunking** reconoce ahora headings Markdown ATX (`#`/`##`), así los `.md` dejan de dar sección `(start)`.
+- [x] **Sinónimos** ampliados con ~28 términos de UI ES→EN (menu, tabla, formulario, pestana, boton, guardar…).
+- [ ] **Búsqueda híbrida**: BM25 + embeddings locales ONNX offline + fusión/reranking.
 - [ ] **Catálogo ISAPI (allowlist)** — hoy `hd_*` solo tiene denylist. Semilla: el `openapi.json` parcial del repo de referencia `openlab-red/hikvision-isapi-cli`.
 - [ ] Exponer como **recurso MCP** `hikmcp://knowledge`.
 - [ ] (Rescatable del repo de referencia) login de **sesión ISAPI** (challenge+salt+iterations) como 2ª estrategia de auth para `hd_*`, además de Digest MD5.

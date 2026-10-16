@@ -212,6 +212,33 @@ const SYNONYMS: Record<string, string[]> = {
   desarmar: ['disarm', 'defence'],
   audio: ['audio', 'talk'],
   ptz: ['ptz', 'preset'],
+  // UI / web portal vocabulary (the ingested ui-*.md docs describe the portal).
+  menu: ['menu', 'navigation', 'sidebar'],
+  modulo: ['module', 'menu'],
+  navegacion: ['navigation', 'navigate'],
+  tabla: ['table', 'grid', 'list'],
+  formulario: ['form', 'field'],
+  campo: ['field', 'form'],
+  panel: ['panel', 'pane'],
+  pestana: ['tab', 'tabs', 'pane'],
+  ventana: ['window', 'dialog'],
+  dialogo: ['dialog', 'popup'],
+  boton: ['button'],
+  guardar: ['save', 'apply'],
+  aplicar: ['apply', 'save'],
+  navegar: ['navigate', 'open', 'route'],
+  ruta: ['route', 'path'],
+  configurar: ['configure', 'setting', 'config'],
+  ajuste: ['setting', 'configuration'],
+  plantilla: ['template'],
+  programacion: ['schedule'],
+  horario: ['schedule', 'time'],
+  mapa: ['map'],
+  vista: ['view', 'preview'],
+  pantalla: ['screen', 'view'],
+  inicio: ['home', 'dashboard'],
+  informe: ['report'],
+  registro: ['log', 'record', 'registration'],
 };
 
 const fold = (s: string): string => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
@@ -262,6 +289,7 @@ const synonymIndex: Map<string, string[]> = new Map(
 function isHeading(line: string): boolean {
   const t = line.trim();
   if (!t || t.length > 90) return false;
+  if (/^#{1,6}\s+\S/.test(t)) return true; // Markdown ATX heading (#, ##, ...)
   if (/^(chapter|section|appendix|annex)\b/i.test(t)) return true;
   if (/^(\d+(\.\d+)+|a\.\d+(\.\d+)*)\b/i.test(t)) return true;
   const letters = t.replace(/[^a-zA-Z]/g, '');
@@ -285,7 +313,7 @@ function chunkText(doc: string, text: string): Chunk[] {
     }
     if (isHeading(line)) {
       flush();
-      section = line;
+      section = line.replace(/^#{1,6}\s+/, '').trim() || section;
       continue;
     }
     buf += (buf ? ' ' : '') + line;

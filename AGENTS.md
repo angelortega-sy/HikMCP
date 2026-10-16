@@ -27,13 +27,14 @@ pnpm lint                       # solo check-no-secrets (bloquea .env/.pem/.key)
 pnpm check-versions             # VERSION == 6 manifests
 pnpm verify-registration        # spawn real + tools/list vs TOOL_DEFS (sin creds)
 pnpm typecheck
-pnpm test                       # 732 tests (shared 277 + hpp 68 + hc 155 + hd 223 + router 9)
+pnpm test                       # 734 tests (shared 279 + hpp 68 + hc 155 + hd 223 + router 9)
 pnpm selfcheck                  # 18 checks, sin secretos, exit 1 si hay errores
 pnpm add-device                 # ISAPI -> secrets/<alias>.env (600), nunca vía chat
 pnpm add-device --central | --hpp | --web | --list
 pnpm listen-events              # receptor push ISAPI en 0.0.0.0:8899 (nunca 127.0.0.1)
 pnpm setup-player               # diagnostico de visionado: que falta y el comando (no instala)
 pnpm setup-player --install     # unico comando que descarga: go2rtc a .cache/hikmcp/ (git-ignored)
+pnpm ingest-docs                # texto (.md/.txt/.json/.yaml) -> .knowledge/ (mismo corpus que los PDF)
 ```
 
 Foco por paquete: `pnpm --filter @hikmcp/shared exec vitest run test/<file>.test.ts` · build de un server: `pnpm --filter @hikmcp/hikcentral-mcp build` (emite `dist/index.js`, el bin).
