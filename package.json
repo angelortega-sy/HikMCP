@@ -14,6 +14,7 @@
     "ingest-docs": "node scripts/ingest-docs.mjs",
     "build-embeddings": "node scripts/build-embeddings.mjs",
     "jarvis": "node scripts/jarvis.mjs",
+    "setup-clients": "node scripts/setup-clients.mjs",
     "verify-registration": "node scripts/verify-registration.mjs",
     "lint": "node scripts/check-no-secrets.mjs",
     "typecheck": "pnpm -r --if-present typecheck",
