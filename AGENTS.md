@@ -37,7 +37,7 @@ pnpm setup-player --install     # unico comando que descarga: go2rtc a .cache/hi
 pnpm ingest-docs                # texto (.md/.txt/.json/.yaml) -> .knowledge/ (mismo corpus que los PDF)
 pnpm build-embeddings           # indice ONNX local (busqueda hibrida); descarga el modelo 1 vez, offline despues
 pnpm jarvis [--once|--watch SEC|--deep]  # monitor Fase 4: cliente MCP del umbrella, ronda read-only + alertas (.jarvis/, git-ignored)
-pnpm setup-clients                 # lista numerada: instala el umbrella en Claude/Cursor/Codex/... (merge + .bak, sin secretos)
+pnpm setup-clients                 # selector interactivo (clack): instala el umbrella en ~27 clientes MCP (json/toml/yaml, merge + .bak, sin secretos)
 ```
 
 Foco por paquete: `pnpm --filter @hikmcp/shared exec vitest run test/<file>.test.ts` · build de un server: `pnpm --filter @hikmcp/hikcentral-mcp build` (emite `dist/index.js`, el bin).

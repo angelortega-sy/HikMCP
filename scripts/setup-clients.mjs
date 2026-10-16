@@ -3,15 +3,23 @@
 //
 // The umbrella is one stdio server (`node servers/hik-router-mcp/dist/index.js`
 // with cwd = repo root). Every MCP client launches it the same way; what
-// differs is WHERE each client keeps its config file and in which format.
-// This script asks (checkbox, space to toggle) and merges the entry in,
-// backing up every file it touches (<file>.bak). It never writes secrets:
-// credentials keep living in the repo root .env / secrets/<alias>.env, and
-// the entry only points at them through explicit *_ENV_FILE paths (absolute,
-// so clients without a `cwd` field — Claude Desktop — work too).
+// differs is WHERE each client keeps its config file, in which FORMAT, and
+// under which ROOT KEY. This script is data-driven for that reason: one
+// descriptor per client (see CLIENTS) plus one generic writer per format.
+//
+// The client list and the exact file/key/format for each one come from the
+// community database https://clients.dev/api/mcp.json (surface "mcp", verified
+// 2026-07-12) plus each vendor's docs. It is HARDCODED here on purpose — no
+// network at install time: the script must work offline and deterministically.
+// Adding a client is one entry in CLIENTS.
+//
+// Safety: it merges, never overwrites; every file it touches is backed up
+// first (<file>.bak). It never writes secrets — credentials keep living in the
+// repo root .env / secrets/<alias>.env, and the entry only points at them via
+// absolute *_ENV_FILE paths (so clients without a `cwd` field still work).
 //
 // Usage:
-//   pnpm setup-clients                       interactive (numbered, pipe-friendly)
+//   pnpm setup-clients                        interactive (arrow/space/enter)
 //   pnpm setup-clients --only claude,cursor   non-interactive
 //   pnpm setup-clients --readonly             write clients with *_READONLY=1
 //   pnpm setup-clients --with-ui | --no-ui    include/skip the hikui fallback
@@ -25,6 +33,7 @@ import { fileURLToPath } from 'node:url';
 const ROOT = resolve(fileURLToPath(import.meta.url), '..', '..');
 const DIST = join(ROOT, 'servers', 'hik-router-mcp', 'dist', 'index.js');
 const DOTENV = join(ROOT, '.env');
+const SERVER_NAME = 'hikvision';
 
 // The hikui (Python/Playwright) fallback lives in the other repo. Offer it
 // only when both paths exist on this machine.
@@ -35,22 +44,13 @@ const uiAvailable = existsSync(HIKUI_PY) && existsSync(HIKUI_SERVER);
 function home(...parts) {
   return join(homedir(), ...parts);
 }
-
-function claudeFile() {
-  if (process.platform === 'win32') {
-    const base = process.env.APPDATA ?? home('AppData', 'Roaming');
-    return join(base, 'Claude', 'claude_desktop_config.json');
-  }
-  if (process.platform === 'darwin') {
-    return home('Library', 'Application Support', 'Claude', 'claude_desktop_config.json');
-  }
-  return home('.config', 'Claude', 'claude_desktop_config.json');
+function winAppData() {
+  return process.env.APPDATA ?? home('AppData', 'Roaming');
 }
 
-/** The entry every JSON client gets. Claude Desktop has no `cwd` field, so it
- *  is omitted there (args are absolute anyway); the *_ENV_FILE paths carry
- *  the repo location instead. */
-function jsonEntry({ cwd, readonly, withUi }) {
+/** The env every entry gets: timeouts + absolute .env paths (so no client
+ *  needs a `cwd`), the read-only gates on request, and the hikui child. */
+function baseEnv({ readonly, withUi }) {
   const env = {
     HIKCENTRAL_TIMEOUT_MS: '60000',
     HIKDEVICE_TIMEOUT_MS: '10000',
@@ -67,55 +67,191 @@ function jsonEntry({ cwd, readonly, withUi }) {
     env.HIKROUTER_HIKUI_PYTHON = HIKUI_PY;
     env.HIKROUTER_HIKUI_SERVER = HIKUI_SERVER;
   }
-  const entry = { command: 'node', args: [DIST], env };
-  if (cwd) entry.cwd = ROOT;
-  return entry;
+  return env;
 }
 
+// --- entry shapes -----------------------------------------------------------
+// Most clients: {command, args, env} (+ optional cwd). A few want a different
+// shape, so each client carries a `render` that returns the exact object.
+const stdio = (o, extra = {}) => ({ command: 'node', args: [DIST], env: baseEnv(o), ...extra });
+const localArray = (o, extra = {}) => ({ type: 'local', command: ['node', DIST], enabled: true, environment: baseEnv(o), ...extra });
+
+// --- client descriptors -----------------------------------------------------
+// id            stable key for --only
+// tier          only groups the menu
+// kind          'json' | 'toml' | 'yaml' | 'verify' | 'snippet'
+// key           path to the servers map inside the file (array of keys)
+// file()        absolute config path
+// render(o)     the entry object to merge under key.hikvision
+// restart       what the user must do for the client to pick it up
 const CLIENTS = [
+  // --- Core ---
   {
-    id: 'claude',
-    label: 'Claude Desktop',
-    file: () => claudeFile(),
-    kind: 'json',
+    id: 'claude', tier: 'Core', label: 'Claude Desktop', kind: 'json',
+    key: ['mcpServers'],
+    file: () => process.platform === 'win32' ? join(winAppData(), 'Claude', 'claude_desktop_config.json')
+      : process.platform === 'darwin' ? home('Library', 'Application Support', 'Claude', 'claude_desktop_config.json')
+        : home('.config', 'Claude', 'claude_desktop_config.json'),
+    render: (o) => stdio(o), // no cwd field in Claude Desktop
     restart: 'Quit and reopen Claude Desktop.',
-    build: (o) => jsonEntry({ ...o, cwd: false }),
   },
   {
-    id: 'cursor',
-    label: 'Cursor',
-    file: () => home('.cursor', 'mcp.json'),
-    kind: 'json',
+    id: 'cursor', tier: 'Core', label: 'Cursor', kind: 'json',
+    key: ['mcpServers'], file: () => home('.cursor', 'mcp.json'),
+    render: (o) => stdio(o, { cwd: ROOT }),
     restart: 'Settings → MCP → refresh (or restart Cursor).',
-    build: (o) => jsonEntry({ ...o, cwd: true }),
   },
   {
-    id: 'codex',
-    label: 'Codex CLI',
-    file: () => home('.codex', 'config.toml'),
-    kind: 'toml',
-    restart: 'Restart the codex session.',
-    build: (o) => {
-      const e = jsonEntry({ ...o, cwd: true });
-      const lines = ['[mcp_servers.hikvision]', `command = ${JSON.stringify(e.command)}`];
-      lines.push(`args = ${JSON.stringify(e.args)}`, `cwd = ${JSON.stringify(e.cwd)}`, '', '[mcp_servers.hikvision.env]');
-      for (const [k, v] of Object.entries(e.env)) lines.push(`${k} = ${JSON.stringify(v)}`);
-      return lines.join('\n') + '\n';
-    },
+    id: 'codex', tier: 'Core', label: 'Codex CLI', kind: 'toml',
+    key: ['mcp_servers'], file: () => home('.codex', 'config.toml'),
+    render: (o) => stdio(o, { cwd: ROOT }),
+    restart: 'Restart the codex session (check with: codex mcp list).',
   },
   {
-    id: 'opencode',
-    label: 'OpenCode (this repo)',
-    file: () => join(ROOT, 'opencode.jsonc'),
-    kind: 'verify',
+    id: 'opencode', tier: 'Core', label: 'OpenCode (this repo)', kind: 'verify',
+    key: [], file: () => join(ROOT, 'opencode.jsonc'),
     restart: 'opencode service restart from the repo root after any pnpm build.',
   },
   {
-    id: 'hermes',
-    label: 'Hermes / other',
-    file: () => null,
-    kind: 'snippet',
-    restart: 'Paste the snippet into your client and restart it.',
+    id: 'hermes', tier: 'Core', label: 'Hermes', kind: 'yaml',
+    key: ['mcp_servers'], file: () => home('.hermes', 'config.yaml'),
+    render: (o) => stdio(o),
+    restart: 'Restart Hermes (editing config.yaml from a live session reloads it with a 30s timeout).',
+  },
+  // --- More editors / CLIs (plain mcpServers + command/args/env) ---
+  {
+    id: 'claude-code', tier: 'More', label: 'Claude Code', kind: 'json',
+    key: ['mcpServers'], file: () => home('.claude.json'),
+    render: (o) => stdio(o, { cwd: ROOT }),
+    restart: 'Restart Claude Code (check with: claude mcp list).',
+  },
+  {
+    id: 'windsurf', tier: 'More', label: 'Windsurf', kind: 'json',
+    key: ['mcpServers'], file: () => home('.codeium', 'windsurf', 'mcp_config.json'),
+    render: (o) => stdio(o),
+    restart: 'Restart Windsurf.',
+  },
+  {
+    id: 'cline', tier: 'More', label: 'Cline', kind: 'json',
+    key: ['mcpServers'], file: () => home('.cline', 'data', 'settings', 'cline_mcp_settings.json'),
+    render: (o) => stdio(o, { cwd: ROOT, disabled: false }),
+    restart: 'Reload the Cline extension (or restart the CLI).',
+  },
+  {
+    id: 'roo', tier: 'More', label: 'Roo Code', kind: 'json',
+    key: ['mcpServers'], file: () => home('.roo', 'mcp.json'),
+    render: (o) => stdio(o, { cwd: ROOT, disabled: false }),
+    restart: 'Reload the Roo Code extension.',
+  },
+  {
+    id: 'droid', tier: 'More', label: 'Droid', kind: 'json',
+    key: ['mcpServers'], file: () => home('.factory', 'mcp.json'),
+    render: (o) => stdio(o, { cwd: ROOT }),
+    restart: 'Restart Droid.',
+  },
+  {
+    id: 'warp', tier: 'More', label: 'Warp', kind: 'json',
+    key: ['mcpServers'], file: () => home('.warp', '.mcp.json'),
+    render: (o) => stdio(o),
+    restart: 'Restart Warp.',
+  },
+  {
+    id: 'gemini-cli', tier: 'More', label: 'Gemini CLI', kind: 'json',
+    key: ['mcpServers'], file: () => home('.gemini', 'settings.json'),
+    render: (o) => stdio(o, { cwd: ROOT, timeout: 60000 }),
+    restart: 'Restart Gemini CLI (verify with: /mcp list).',
+  },
+  {
+    id: 'qwen-code', tier: 'More', label: 'Qwen Code', kind: 'json',
+    key: ['mcpServers'], file: () => home('.qwen', 'settings.json'),
+    render: (o) => stdio(o, { cwd: ROOT, timeout: 60000 }),
+    restart: 'Restart Qwen Code.',
+  },
+  {
+    id: 'kimi-code-cli', tier: 'More', label: 'Kimi Code CLI', kind: 'json',
+    key: ['mcpServers'], file: () => home('.kimi-code', 'mcp.json'),
+    render: (o) => stdio(o),
+    restart: 'Restart Kimi Code CLI.',
+  },
+  {
+    id: 'kiro-cli', tier: 'More', label: 'Kiro', kind: 'json',
+    key: ['mcpServers'], file: () => home('.kiro', 'settings', 'mcp.json'),
+    render: (o) => stdio(o),
+    restart: 'Reload Kiro.',
+  },
+  {
+    id: 'mcporter', tier: 'More', label: 'MCPorter', kind: 'json',
+    key: ['mcpServers'], file: () => home('.mcporter', 'mcporter.json'),
+    render: (o) => stdio(o),
+    restart: 'Run: mcporter list',
+  },
+  {
+    id: 'antigravity', tier: 'More', label: 'Antigravity', kind: 'json',
+    key: ['mcpServers'], file: () => home('.gemini', 'config', 'mcp_config.json'),
+    render: (o) => stdio(o),
+    restart: 'Restart Antigravity.',
+  },
+  {
+    id: 'copilot-cli', tier: 'More', label: 'GitHub Copilot CLI', kind: 'json',
+    key: ['mcpServers'], file: () => home('.copilot', 'mcp-config.json'),
+    render: (o) => stdio(o, { type: 'local', tools: ['*'] }),
+    restart: 'Restart GitHub Copilot CLI.',
+  },
+  // --- Different shape (other root keys / entry fields) ---
+  {
+    id: 'vscode', tier: 'Shape', label: 'VS Code (this repo)', kind: 'json',
+    key: ['servers'], file: () => join(ROOT, '.vscode', 'mcp.json'),
+    render: (o) => stdio(o, { cwd: ROOT }),
+    restart: 'Reload the VS Code window, then start the server from the MCP view.',
+  },
+  {
+    id: 'zed', tier: 'Shape', label: 'Zed', kind: 'json',
+    key: ['context_servers'],
+    file: () => process.platform === 'win32' ? join(winAppData(), 'Zed', 'settings.json') : home('.config', 'zed', 'settings.json'),
+    render: (o) => stdio(o),
+    restart: 'Restart Zed (or reload the window).',
+  },
+  {
+    id: 'amp', tier: 'Shape', label: 'Amp', kind: 'json',
+    key: ['amp.mcpServers'], file: () => home('.config', 'amp', 'settings.json'),
+    render: (o) => stdio(o),
+    restart: 'Restart Amp.',
+  },
+  {
+    id: 'crush', tier: 'Shape', label: 'Crush', kind: 'json',
+    key: ['mcp'], file: () => home('.config', 'crush', 'crush.json'),
+    render: (o) => stdio(o, { type: 'stdio' }),
+    restart: 'Restart Crush.',
+  },
+  {
+    id: 'kilo', tier: 'Shape', label: 'Kilo Code', kind: 'json',
+    key: ['mcp'], file: () => home('.config', 'kilo', 'kilo.json'),
+    render: (o) => localArray(o),
+    restart: 'Reload the Kilo Code extension.',
+  },
+  {
+    id: 'fx', tier: 'Shape', label: 'fx', kind: 'json',
+    key: ['mcp'], file: () => home('.fx', 'mcp.json'),
+    render: (o) => stdio(o),
+    restart: 'Restart fx.',
+  },
+  {
+    id: 'grok-build', tier: 'Shape', label: 'Grok Build', kind: 'toml',
+    key: ['mcp_servers'], file: () => home('.grok', 'config.toml'),
+    render: (o) => stdio(o, { cwd: ROOT }),
+    restart: 'Restart Grok Build.',
+  },
+  {
+    id: 'goose', tier: 'Shape', label: 'Goose', kind: 'yaml',
+    key: ['extensions'], file: () => home('.config', 'goose', 'config.yaml'),
+    render: (o) => ({ name: 'Hikvision', cmd: 'node', args: [DIST], envs: baseEnv(o), type: 'stdio', enabled: true }),
+    restart: 'Restart Goose.',
+  },
+  // --- Snippet only ---
+  {
+    id: 'copilot', tier: 'Snippet', label: 'GitHub Copilot (VS Code GUI)', kind: 'snippet',
+    key: [], file: () => null,
+    restart: 'Paste the snippet into the Copilot MCP settings and restart VS Code.',
   },
 ];
 
@@ -181,16 +317,22 @@ function readLine(prompt) {
   });
 }
 
+function clientHint(c) {
+  if (c.kind === 'verify') return 'already in repo, just checks';
+  if (c.kind === 'snippet') return 'prints a snippet';
+  return c.file();
+}
+
 async function pickClientsLines() {
   console.log('Where do you want the hikvision MCP?');
+  let tier = '';
   CLIENTS.forEach((c, i) => {
-    const hint = c.kind === 'verify' ? 'already in repo, just checks'
-      : c.kind === 'snippet' ? 'prints a snippet' : c.file();
-    console.log(`  ${i + 1}) ${c.label} — ${hint}`);
+    if (c.tier !== tier) { tier = c.tier; console.log(`  [${tier}]`); }
+    console.log(`  ${i + 1}) ${c.label} — ${clientHint(c)}`);
   });
   const line = (await readLine(`elige [1-${CLIENTS.length}, coma, 'todas', enter=cursor] > `)).trim().toLowerCase();
   if (!line) return ['cursor'];
-  if (['todas', 'todas', 'all', 'todo', '*'].includes(line)) return CLIENTS.map((c) => c.id);
+  if (['todas', 'all', 'todo', '*'].includes(line)) return CLIENTS.map((c) => c.id);
   const ids = [];
   for (const part of line.split(/[,\s]+/).filter(Boolean)) {
     const n = Number(part);
@@ -203,22 +345,21 @@ async function pickClientsLines() {
   return [...new Set(ids)];
 }
 
-// The pretty selector. Space toggles, arrows move, enter submits.
+// The pretty selector. Space toggles, arrows move, enter submits. Grouped by
+// tier so the list stays readable with ~20 clients.
 async function pickClients() {
   const clack = process.stdin.isTTY ? await loadClack() : null;
   if (!clack) return pickClientsLines();
   clack.intro('hikvision MCP installer');
-  const chosen = await clack.multiselect({
-    message: 'Where do you want the hikvision MCP?',
-    options: CLIENTS.map((c) => ({
-      value: c.id,
-      label: c.label,
-      hint: c.kind === 'verify' ? 'already in repo, just checks'
-        : c.kind === 'snippet' ? 'prints a snippet' : c.file(),
-    })),
-    initialValues: ['cursor'],
-    required: false,
-  });
+  const groups = {};
+  for (const c of CLIENTS) (groups[c.tier] ??= []).push({ value: c.id, label: c.label, hint: clientHint(c) });
+  const common = { message: 'Where do you want the hikvision MCP?', initialValues: ['cursor'], required: false };
+  let chosen;
+  if (typeof clack.groupMultiselect === 'function') {
+    chosen = await clack.groupMultiselect({ ...common, options: groups });
+  } else {
+    chosen = await clack.multiselect({ ...common, options: Object.values(groups).flat() });
+  }
   if (clack.isCancel(chosen)) { clack.cancel('setup-clients: aborted.'); process.exit(2); }
   return chosen;
 }
@@ -238,14 +379,29 @@ async function yesNo(question, def) {
 }
 
 // ---------------------------------------------------------------------------
-// Writers: merge, never overwrite; .bak before touching anything.
+// Writers: one per format. Merge, never overwrite; .bak before touching.
 // ---------------------------------------------------------------------------
+let yamlPromise;
+function loadYaml() {
+  yamlPromise ??= import('yaml').catch(() => null);
+  return yamlPromise;
+}
+
 function backup(file) {
   if (existsSync(file)) writeFileSync(`${file}.bak`, readFileSync(file));
 }
 
-function installJson(client, entry) {
-  const file = client.file();
+function descend(root, keys) {
+  let node = root;
+  for (const k of keys) {
+    if (node[k] === null || typeof node[k] !== 'object' || Array.isArray(node[k])) node[k] = {};
+    node = node[k];
+  }
+  return node;
+}
+
+function writeJson(c, entry) {
+  const file = c.file();
   mkdirSync(dirname(file), { recursive: true });
   let cfg = {};
   if (existsSync(file)) {
@@ -259,25 +415,55 @@ function installJson(client, entry) {
     }
   }
   backup(file);
-  cfg.mcpServers = { ...(cfg.mcpServers ?? {}), hikvision: entry };
+  descend(cfg, c.key)[SERVER_NAME] = entry;
   writeFileSync(file, `${JSON.stringify(cfg, null, 2)}\n`);
   return { ok: true, note: file };
 }
 
-function installToml(client, block) {
-  const file = client.file();
+function writeToml(c, entry) {
+  const file = c.file();
   mkdirSync(dirname(file), { recursive: true });
   const cur = existsSync(file) ? readFileSync(file, 'utf8') : null;
-  if (cur !== null && cur.includes('[mcp_servers.hikvision]')) {
-    return { ok: false, note: 'already has [mcp_servers.hikvision]; left untouched.' };
+  const section = [...c.key, SERVER_NAME].join('.');
+  if (cur !== null && cur.includes(`[${section}]`)) {
+    return { ok: false, note: `already has [${section}]; left untouched.` };
   }
   backup(file);
+  const lines = [`[${section}]`, `command = ${JSON.stringify(entry.command)}`, `args = ${JSON.stringify(entry.args)}`];
+  if (entry.cwd) lines.push(`cwd = ${JSON.stringify(entry.cwd)}`);
+  lines.push('', `[${section}.env]`);
+  for (const [k, v] of Object.entries(entry.env)) lines.push(`${k} = ${JSON.stringify(v)}`);
+  const block = `${lines.join('\n')}\n`;
   const prefix = cur === null
-    ? '# Codex MCP servers. Managed partly by hikmcp setup-clients.\n\n'
+    ? '# MCP servers. Managed partly by hikmcp setup-clients.\n\n'
     : (cur.endsWith('\n') ? '' : '\n');
   writeFileSync(file, `${cur ?? ''}${prefix}${block}`);
   return { ok: true, note: file };
 }
+
+async function writeYaml(c, entry) {
+  const yaml = await loadYaml();
+  if (!yaml) return { ok: false, note: 'YAML support needs the `yaml` devDependency: run `pnpm install`.' };
+  const file = c.file();
+  mkdirSync(dirname(file), { recursive: true });
+  let doc = {};
+  if (existsSync(file)) {
+    try {
+      doc = yaml.parse(readFileSync(file, 'utf8')) ?? {};
+    } catch (e) {
+      return { ok: false, note: `exists but is not valid YAML (${e.message}); left untouched.` };
+    }
+    if (doc === null || typeof doc !== 'object' || Array.isArray(doc)) {
+      return { ok: false, note: 'exists but is not a YAML mapping; left untouched.' };
+    }
+  }
+  backup(file);
+  descend(doc, c.key)[SERVER_NAME] = entry;
+  writeFileSync(file, yaml.stringify(doc, { lineWidth: 0 }));
+  return { ok: true, note: file };
+}
+
+const WRITERS = { json: writeJson, toml: writeToml, yaml: writeYaml };
 
 // ---------------------------------------------------------------------------
 // CLI.
@@ -293,7 +479,9 @@ Usage:
   --with-ui      include the hikui (Python/UI) fallback child
   --no-ui        skip it (default unless --yes with --with-ui)
   --yes          assume defaults, skip questions (needs --only without a TTY)
-Clients: ${CLIENTS.map((c) => c.id).join(', ')}. Every file touched gets a .bak.`;
+Client ids: ${CLIENTS.map((c) => c.id).join(', ')}.
+Config shapes from clients.dev (verified 2026-07-12) + vendor docs. Every file
+touched gets a .bak.`;
 }
 
 function parseArgs(argv) {
@@ -322,23 +510,14 @@ async function main() {
     console.error(`setup-clients: router dist missing (${DIST}): run \`pnpm -r --if-present build\` first.`);
     process.exit(1);
   }
-  let ids;
-  if (opts.only) {
-    ids = opts.only;
-  } else {
-    ids = await pickClients();
-  }
+  const ids = opts.only ?? await pickClients();
   if (!ids.length) { console.log('setup-clients: nothing selected.'); return; }
 
   let withUi = opts.withUi;
   if (withUi === null) {
-    if (!uiAvailable) {
-      withUi = false;
-    } else if (opts.yes) {
-      withUi = false;
-    } else {
-      withUi = await yesNo('Include the hikui (Python/UI) fallback child?', false);
-    }
+    if (!uiAvailable) withUi = false;
+    else if (opts.yes) withUi = false;
+    else withUi = await yesNo('Include the hikui (Python/UI) fallback child?', false);
   }
   if (withUi && !uiAvailable) {
     console.error('setup-clients: --with-ui but the hikui venv/server was not found on this machine; continuing without it.');
@@ -354,16 +533,16 @@ async function main() {
     const c = CLIENTS.find((x) => x.id === id);
     if (c.kind === 'verify') {
       const text = existsSync(c.file()) ? readFileSync(c.file(), 'utf8') : '';
-      console.log(text.includes('"hikvision"') ? `ok   ${c.label}: entry present in the repo config.` : `WARN ${c.label}: no hikvision entry in ${c.file()}.`);
+      console.log(text.includes(`"${SERVER_NAME}"`) ? `ok   ${c.label}: entry present in the repo config.` : `WARN ${c.label}: no ${SERVER_NAME} entry in ${c.file()}.`);
       continue;
     }
     if (c.kind === 'snippet') {
-      console.log(`--- ${c.label} snippet (command + args + cwd + env) ---`);
-      console.log(JSON.stringify(jsonEntry({ ...buildOpts, cwd: true }), null, 2));
+      console.log(`--- ${c.label} snippet ---`);
+      console.log(JSON.stringify(stdio(buildOpts, { cwd: ROOT }), null, 2));
       console.log(`--- ${c.restart}`);
       continue;
     }
-    const res = c.kind === 'toml' ? installToml(c, c.build(buildOpts)) : installJson(c, c.build(buildOpts));
+    const res = await WRITERS[c.kind](c, c.render(buildOpts));
     console.log(`${res.ok ? 'ok  ' : 'SKIP'} ${c.label}: ${res.note}`);
     if (res.ok) console.log(`      ${c.restart}`);
   }
