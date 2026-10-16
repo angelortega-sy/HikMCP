@@ -19,4 +19,5 @@ export * from './netcheck.js';
 export * from './version.js';
 export * from './know/errors.js';
 export * from './know/search.js';
+export * from './know/embeddings.js';
 export * from './catalog/index.js';

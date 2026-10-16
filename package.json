@@ -12,6 +12,7 @@
     "listen-events": "node scripts/listen-events.mjs",
     "setup-player": "node scripts/setup-player.mjs",
     "ingest-docs": "node scripts/ingest-docs.mjs",
+    "build-embeddings": "node scripts/build-embeddings.mjs",
     "verify-registration": "node scripts/verify-registration.mjs",
     "lint": "node scripts/check-no-secrets.mjs",
     "typecheck": "pnpm -r --if-present typecheck",

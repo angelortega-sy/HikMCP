@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { createServer } from 'node:http';
 import { networkInterfaces } from 'node:os';
-import { auditLog, bridgeAssetFor, bridgeExeName, capPayload, checkIsapiRoute, findBridge, HcError, Findings, isapiDelete, isapiGet, isapiPost, isapiPut, isapiRequest, isapiStream, hostProblem, normalizeAuthMode, normalizeDeviceKind, parseAlarmBody, readonlyFinding, resolveDeviceProfile, searchManuals, summarizeAlarm, tcpProbe, type AlarmBrief, type DeviceConfig, type DeviceProfile, type DeviceProfileLoader } from '@hikmcp/shared';
+import { auditLog, bridgeAssetFor, bridgeExeName, capPayload, checkIsapiRoute, findBridge, HcError, Findings, isapiDelete, isapiGet, isapiPost, isapiPut, isapiRequest, isapiStream, hostProblem, normalizeAuthMode, normalizeDeviceKind, parseAlarmBody, readonlyFinding, resolveDeviceProfile, searchManualsHybrid, summarizeAlarm, tcpProbe, type AlarmBrief, type DeviceConfig, type DeviceProfile, type DeviceProfileLoader } from '@hikmcp/shared';
 import { correlateOnboard, lanScan, type OnboardProfile } from './lanScan.js';
 
 // ISAPI (Hikvision's native REST API on the device itself) is a different API
@@ -1106,7 +1106,7 @@ export async function runTool(name: string, args: Record<string, unknown>, sourc
     // recorder is even reachable), so it never resolves a device profile.
     if (name === 'hd_knowledge_search') {
       const p = knowledgeBody.parse(args);
-      const data = searchManuals(p.query, { docPrefix: 'ISAPI', topK: p.topK, isapiRoutes: true });
+      const data = await searchManualsHybrid(p.query, { docPrefix: 'ISAPI', topK: p.topK, isapiRoutes: true });
       auditLog({ tool: name, ok: true, ms: Date.now() - start, args });
       return data;
     }

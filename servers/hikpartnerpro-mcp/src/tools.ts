@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { auditLog, blankDeclaredValues, capPayload, doctorNote, fetchPage, findHppEndpoint, Findings, HPP_ENDPOINTS, HppError, nearestPaths, readonlyFinding, searchManuals, type HppClient, type HppEndpoint } from '@hikmcp/shared';
+import { auditLog, blankDeclaredValues, capPayload, doctorNote, fetchPage, findHppEndpoint, Findings, HPP_ENDPOINTS, HppError, nearestPaths, readonlyFinding, searchManualsHybrid, type HppClient, type HppEndpoint } from '@hikmcp/shared';
 import { pollEvents } from './events.js';
 
 export interface RunToolDeps { client: HppClient | null; readOnly?: boolean; }
@@ -197,7 +197,7 @@ export async function runTool(name: string, args: Record<string, unknown>, deps:
     // work with zero credentials, so it never needs a client.
     if (name === 'hpp_knowledge_search') {
       const p = knowledgeBody.parse(args);
-      const data = searchManuals(p.query, { docPrefix: 'HikPartnerPro', topK: p.topK, endpoints: HPP_ENDPOINTS });
+      const data = await searchManualsHybrid(p.query, { docPrefix: 'HikPartnerPro', topK: p.topK, endpoints: HPP_ENDPOINTS });
       auditLog({ tool: name, ok: true, ms: Date.now() - start, args });
       return data;
     }
