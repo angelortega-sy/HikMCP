@@ -10,7 +10,7 @@ Objetivo: una sola verdad de **nombres, args, respuestas, errores y enrutado** e
 | Prefijo | Runtime | Vía | Blast-radius |
 |---|---|---|---|
 | `hc_*` | Node | Artemis/HMAC (HikCentral on-prem) | puertas/PTZ/alarmas de un sitio |
-| `hd_*` | Node | ISAPI nativa (Digest) | disco/firmware del equipo |
+| `hd_*` | Node | ISAPI nativa (Digest + sesión `WebSession`; `HIKDEVICE_AUTH=auto\|digest\|session`) | disco/firmware del equipo |
 | `hpp_*` | Node | HPP cloud (Bearer) | cuenta partner cloud |
 | `hik_*` | Python | UI web (Playwright) | la UI del portal (fallback) |
 | `hik_*` (raíz) | Python | diagnóstico/vault (`hik_diagnose`, `hik_vault_*`, `hik_repair*`) | — |

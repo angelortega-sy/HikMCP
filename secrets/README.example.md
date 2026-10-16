@@ -26,6 +26,11 @@ HIKDEVICE_HOST=192.168.10.164
 # Opcional. Tipo de equipo: nvr|camera|acs|intercom|switch|other.
 # Solo metadata para onboarding y diagnostico (el doctor lo lista); no cambia auth.
 HIKDEVICE_TYPE=nvr
+
+# Opcional. Estrategia de auth ISAPI: auto|digest|session (por defecto auto).
+# auto = Digest y, solo si el equipo no ofrece challenge Digest, login de sesion
+#        (cookie WebSession). digest = solo Digest. session = solo sesion.
+# HIKDEVICE_AUTH=auto
 ```
 
 También se aceptan los nombres cortos `USER=` / `PASS=` / `HOST=`.
@@ -85,9 +90,11 @@ comando ejecutar; el secreto nunca pasa por ella.
 | `HIKDEVICE_PROFILES` | lista de aliases, si no usas archivos |
 | `HIKDEVICE_READONLY` | `1` desregistra las tools de escritura |
 | `HIKDEVICE_TIMEOUT_MS` | timeout por request al equipo |
+| `HIKDEVICE_AUTH` | estrategia de auth: `auto` (Digest + fallback a sesión), `digest` o `session` |
 | `HIKDEVICE_SECRET_DIR` | dónde buscar los archivos (por defecto `./secrets`) |
 | `HIKDEVICE_ENV_FILE` | otro `.env` en vez del de la raíz |
 | `HIKDEVICE_PROFILE_<ALIAS>_TYPE` | tipo del equipo para perfiles via env (mismo vocabulario que `HIKDEVICE_TYPE`) |
+| `HIKDEVICE_PROFILE_<ALIAS>_AUTH` | estrategia de auth por perfil via env (mismo vocabulario que `HIKDEVICE_AUTH`) |
 
 ## Endurecimiento opcional
 

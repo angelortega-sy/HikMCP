@@ -66,7 +66,7 @@ Objetivo: mucha información, consultable offline.
 - [ ] **Búsqueda híbrida**: BM25 + embeddings locales ONNX offline + fusión/reranking.
 - [x] **Catálogo ISAPI (aumento, no allowlist)** — generado por `scripts/build-isapi-catalog.mjs` desde los PDFs ISAPI → `packages/shared/src/catalog/isapiEndpoints.ts` (**1358 rutas, 475 read-only**). `hd_isapi_call` lo usa para **clasificar leer/escribir** (un POST a una ruta que los manuales solo muestran como GET sigue siendo lectura) y **sugerir rutas cercanas** (`known`/`suggest`); **la denylist sigue siendo la puerta** (una allowlist estricta rompería el passthrough: ISAPI tiene miles de rutas y el `openapi.json` de referencia solo cubría ~34).
 - [x] Expuesto como **recurso MCP** `hikmcp://knowledge` (vive en el router): devuelve el índice del corpus (`listKnowledgeDocs`), con `docPrefix` filtrable desde la librería.
-- [ ] (Rescatable del repo de referencia) login de **sesión ISAPI** (challenge+salt+iterations) como 2ª estrategia de auth para `hd_*`, además de Digest MD5.
+- [x] (Rescatable del repo de referencia) login de **sesión ISAPI** (challenge+salt+iterations) como 2ª estrategia de auth para `hd_*`, además de Digest MD5. `IsapiAuthMode` (`HIKDEVICE_AUTH=auto|digest|session`, default `auto`): `auto` = Digest y, **solo si el device no ofrece challenge Digest**, cae al login de sesión (SHA-256 `user+salt+pass` → `+challenge` → `iterations-2` rondas); `digest` = como antes; `session` = solo cookie `WebSession`. Cookie cacheada 5 min y compartida entre llamadas paralelas; re-login una vez al expirar. Sin deps nuevas.
 
 ## Fase 4 — Jarvis (visión futura)
 Objetivo: asistente que vigila el estado.

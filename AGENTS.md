@@ -6,7 +6,7 @@ Monorepo pnpm: 3 servidores MCP independientes + `packages/shared/` + `servers/h
 |---|---|---|---|
 | `servers/hikcentral-mcp/` | `hc_*` (29) | gateway Artemis OpenAPI (HMAC) | puertas/PTZ/alarmas de un sitio |
 | `servers/hikpartnerpro-mcp/` | `hpp_*` (18) | HPP OpenAPI cloud (Bearer) | cuenta partner cloud |
-| `servers/hikdevice-mcp/` | `hd_*` (37) | ISAPI nativa del equipo (Digest, puerto 80) | disco/firmware: puede formatear |
+| `servers/hikdevice-mcp/` | `hd_*` (37) | ISAPI nativa del equipo (Digest + sesión `WebSession`, puerto 80) | disco/firmware: puede formatear |
 | `servers/hik-router-mcp/` | - (no añade tools) | multiplexa los 3 servers + `hikui` | ninguno propio: agrega catálogos y enruta por nombre |
 
 No unificar: auth, red y blast-radius distintos (on-prem vs cloud vs device). Cada server se instala solo si el cliente tiene esa tecnología.
@@ -71,6 +71,7 @@ Foco por paquete: `pnpm --filter @hikmcp/shared exec vitest run test/<file>.test
 Fuente completa: `servers/hikcentral-mcp/LIMITACIONES.md`, `docs/LIMITACIONES-HIKVISION.md`. Lo que rompe diagnósticos si se olvida:
 
 - ISAPI devuelve **XML aunque pidas JSON** (`xmlToObject`/`parseIsapiBody` en `packages/shared/src/isapi.ts`). String `<...` se envía como `application/xml`. Contenedor vacío = `{}`.
+- **Auth ISAPI: dos estrategias** (`packages/shared/src/isapi.ts`). `HIKDEVICE_AUTH=auto|digest|session` (default `auto`, por equipo en `secrets/<alias>.env` o `HIKDEVICE_PROFILE_<ALIAS>_AUTH`). `auto` = **Digest MD5** y, **solo si el 401 no trae challenge Digest usable**, cae al **login de sesión** de ISAPI (`GET /Security/sessionLogin/capabilities` → SHA-256 `user+salt+pass` → `+challenge` → `iterations-2` rondas → `POST /Security/sessionLogin` → cookie `WebSession`). Un equipo con Digest no paga petición extra ni cambia de comportamiento. `digest` = como antes; `session` = solo cookie. Cookie cacheada 5 min, compartida entre llamadas paralelas, re-login una vez si el equipo la rechaza. `resetIsapiSessions()` (test) limpia el caché. `hd_doctor` lo reporta en `HD_AUTH_MODE`.
 - `online` ISAPI es **string** `"true"/"false"` (truthy); `status:2` en gateway = **offline** (y en móviles `0-online/1-offline`, semántica invertida). Usa `gatewayState()` / `channelState()` / `describeChannel()`.
 - **Permisos ISAPI: la UI miente.** Guest (5/23 permisos) responde igual que Operator (10/12 lecturas OK); solo Administrator desbloquea. Controles reales: nivel de cuenta + `READONLY=1`. Sonda: `node servers/hikdevice-mcp/scripts/probe-privileges.mjs <alias>`.
 - HTTP firmware: **403** = permiso denegado, **503** = no implementado o id inexistente (descubre el id real, no lo inventes), 404 casi nunca. Medido 2026-10-05 en V4.90.310: una ruta inventada (`/ISAPI/NoExiste/XYZ`) también da **403**, así que 403 no distingue "sin permiso" de "no existe" — las tools ACS reportan esa ambigüedad en vez de afirmar "no es ACS".
