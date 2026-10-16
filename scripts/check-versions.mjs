@@ -22,6 +22,7 @@ const manifests = [
   'servers/hikcentral-mcp/package.json',
   'servers/hikdevice-mcp/package.json',
   'servers/hikpartnerpro-mcp/package.json',
+  'servers/hik-router-mcp/package.json',
 ];
 
 let bad = 0;

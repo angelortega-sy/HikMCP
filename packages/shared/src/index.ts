@@ -9,6 +9,7 @@ export * from './playerHtml.js';
 export * from './playback.js';
 export * from './playerServe.js';
 export * from './envFile.js';
+export * from './mcpSurface.js';
 export * from './hcClient.js';
 export * from './audit.js';
 export * from './profiles.js';

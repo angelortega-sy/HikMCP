@@ -9,8 +9,8 @@ cliente de red.
 | --- | --- | --- | --- | --- |
 | `servers/hikcentral-mcp` | HikCentral Professional (on-prem) | Artemis OpenAPI, HMAC | 29 `hc_*` (21 read + 7 write + `hc_api_call`) | V3.1.0.0 |
 | `servers/hikpartnerpro-mcp` | Hik-Partner Pro (cloud) | OpenAPI V2.15.500, Bearer | 18 `hpp_*` (13 read + 4 write + `hpp_api_call`) | gateway real |
-| `servers/hikdevice-mcp` | ISAPI nativa del grabador | Digest MD5, HTTP puerto 80 | 36 `hd_*` (26 read + 10 write + `hd_isapi_call`) | V4.90.310 |
-| `packages/shared` | - | - | - | 721 tests en total |
+| `servers/hikdevice-mcp` | ISAPI nativa del grabador | Digest MD5, HTTP puerto 80 | 37 `hd_*` (26 read + 10 write + `hd_isapi_call`) | V4.90.310 |
+| `packages/shared` | - | - | - | 732 tests en total |
 
 ## Todo lo que expone la API, no solo lo curado
 
@@ -304,7 +304,7 @@ solo vive en la **interfaz web** y no tiene endpoint: grabación cuando el playb
 falla con **code 140**, alta de dispositivos por *Online Device*, la configuración
 ISAPI del equipo desde la propia web, alarmas, etc. Para eso está **`Hikui-mcp`**:
 un repo aparte, en **Python + Playwright**, que maneja HikCentral como lo haría una
-persona (navegador *headed*) y expone **59 tools `hikui_*`** — `hik_ui_open` /
+persona (navegador *headed*) y expone **59 tools `hik_*`** — `hik_ui_open` /
 `hik_ui_click` / `hik_ui_fill` para navegar y rellenar, `hik_ui_recording` para la
 grabación, `hik_ui_add_device` para el alta, y el diagnóstico masivo
 **`hik_diagnose_all`** + **`hik_repair_run`** (barrido de equipos y cámaras offline,
@@ -338,10 +338,10 @@ las rutas si tu clon de `Hikui-mcp` no está en esa carpeta.
 ### Cómo se usan juntos: API primero, UI cuando la API no llega
 
 Los **4 servers conviven**: `hc_*` (gateway Artemis), `hd_*` (ISAPI nativa), `hpp_*`
-(cloud) **y** `hikui_*` (UI web). El agente decide el salto:
+(cloud) **y** `hik_*` (UI web). El agente decide el salto:
 
 1. **Artemis / ISAPI primero** (`hc_*` / `hd_*`): rápido, estructurado, sin navegador.
-2. **UI (`hikui_*`) cuando la API no lo cubre o falla**: grabación (code 140),
+2. **UI (`hik_*`) cuando la API no lo cubre o falla**: grabación (code 140),
    alta de dispositivos por *Online Device*, configuración ISAPI desde la web,
    alarmas.
 3. El handoff lo cierra **`hik_diagnose_all`** (barrido masivo) y **`hik_repair_run`**
@@ -420,7 +420,7 @@ packages/shared/            auth (HMAC, Digest), paging, audit, redacción, XML 
 packages/shared/src/catalog/ catálogo de endpoints hc/hpp (generado, versionado)
 servers/hikcentral-mcp/     29 tools  · README + LIMITACIONES + APENDICE-A
 servers/hikpartnerpro-mcp/  18 tools  · alta de equipo, armado, webhook, ISAPI remoto
-servers/hikdevice-mcp/      27 tools  · canales, eventos push, video grabado y SMART test/reboot
+servers/hikdevice-mcp/      37 tools  · canales, eventos push, video grabado y SMART test/reboot
 secrets/                    credenciales por equipo (git-ignored)
 doc/                        PDFs del fabricante + el OpenAPI de HikCentral (git-ignored, local)
 .cursor/mcp.json            los tres servers para Cursor (sin credenciales)

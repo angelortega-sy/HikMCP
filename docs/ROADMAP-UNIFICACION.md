@@ -1,0 +1,84 @@
+# Roadmap — Unificar HikMCP (API) + Hikui-mcp (UI)
+
+**Estado:** Fase 0 en ejecución · **Fecha:** 2026-10-16
+**Decisión del usuario:** mantener **2 repos + contrato compartido + router/umbrella MCP** (API-first → UI-fallback). Jarvis = visión futura.
+
+## Problema que resuelve
+- Dos repos, dos runtimes (Node vs Python) que **no se comunican entre sí**: solo los une el cliente MCP, y el *modelo* decide cuál usar. No hay orquestación.
+- Si el usuario instala solo `HikMCP` no tiene la vía UI; si instala solo `Hikui-mcp` no tiene la vía API rápida ni HPP/ISAPI nativa.
+- **Dos implementaciones del cliente Artemis** (Node en HikMCP, Python en Hikui) = dos fuentes de verdad (HMAC, rutas, errores `SYS[...]`).
+- Los README de ambos repos **se contradicen**: HikMCP dice "API primero", Hikui dice "la UI es la pieza principal". Esa contradicción es la raíz de la sensación de "desunión".
+
+## Pilares (visión)
+1. **Contrato común** — una sola definición de tools, errores y semántica compartida por ambos runtimes.
+2. **Router/umbrella MCP** — un solo punto que expone TODO y decide la ruta (API-first → UI-fallback) de forma automática.
+3. **RAG unificado** — todo el conocimiento (PDFs + docs de la UI + mapas) en un índice consultable offline.
+4. **Jarvis** (fase futura) — un monitor/agente que vigila el estado en vivo.
+
+---
+
+## Fase 0 — Limpieza y alineación de docs · EN CURSO
+
+### HikMCP (hecho y verificado)
+- [x] `annFor()` unificado en `packages/shared/src/mcpSurface.ts` (`toolAnnotations`) — HPP ya no usa lista hardcodeada.
+- [x] `doctorNote(subject)` unificado (hc/hpp) y exportado desde `shared`.
+- [x] Doc drift corregido: `hd_*` = **37** tools (26 read + 10 write + `hd_isapi_call`); tests = **723** (shared 277 + hpp 68 + hc 155 + hd 223).
+- [x] Verificado: `build` + `typecheck` + `test` (723/723) + `lint` + `check-versions` + `verify-registration` (hc 29 / hd 37 / hpp 18 tools) — todo verde.
+- [ ] `opencode.jsonc`: rutas absolutas de Hikui → se sustituye por el router en Fase 2 (anotado).
+
+### Hikui-mcp (hecho)
+- [x] Borrado código muerto `servers/hikui/tooldefs.py` (nadie lo importaba).
+- [x] `backend/src/api/` confirmado inexistente (leftover ya eliminado).
+- [x] `servers/hikui/.env.example`: ruta absoluta personal → `HIKUI_BACKEND=../../backend`.
+- [x] `AGENTS.md`: corregidas 3 afirmaciones falsas (venv leftovers, `backend/src/api/`, "no CI/lint/pytest", "no fixed sleeps" → 26 `wait_for_timeout` reales).
+- [x] `README.md`: aclarado el `openapi-api.yaml` duplicado (raíz = volcado completo de referencia; `docs/` = el que sirve el MCP).
+- [x] Confirmado: `hik_session.json` ya está git-ignored (sin fuga).
+
+### Pendiente menor de Fase 0
+- [ ] (Opcional) Purgar de `backend/venv` las deps muertas (`fastapi`, `uvicorn`, `ollama`, `starlette`, `sse_starlette`) — no romper la venv.
+- [ ] (Opcional) Purgar de `doc/` (HikMCP) los árboles C#/`.dll` del SDK vendor (peso local).
+
+---
+
+## Fase 1 — Contrato común · HECHO
+Objetivo: una sola verdad entre los dos runtimes.
+- [x] Documento de contrato: `docs/CONTRATO-TOOLS.md` (prefijos, envelope, códigos de error, gate, enrutado, versionado).
+- [x] **DECIDIDO: Node (HikMCP) es la fuente de verdad del protocolo Artemis.** El HMAC ya coincide en ambos (verificado).
+- [x] **DECIDIDO:** envelope visible `{ error, message }` en error y dato con `data` desenvuelto en éxito; **el router normaliza** la salida de Hikui (no se reescribe el backend Python).
+- [x] **DECIDIDO:** modelo de confirmación unificado = **`confirmed:true` + `dry_run`** (default true); por dentro usa el token de 2 fases de Hikui en acciones de UI.
+- [x] Política de enrutado API-first → UI-fallback documentada (con tabla de capacidades).
+
+## Fase 2 — Router / umbrella MCP · HECHO (núcleo)
+Objetivo: un producto, no dos piezas.
+- [x] **Multiplexer puro** `servers/hik-router-mcp/` (Node/TS): arranca los 3 servers Node (y opcionalmente `hikui` Python), fusiona `tools/list` y enruta `tools/call` por nombre (orden API-first → UI).
+- [x] **Normalización** del envelope de `hikui` (`{code,msg,data}` → contrato unificado) sin tocar el backend Python.
+- [x] Tests: unit de normalización + integración que arranca el umbrella y verifica el merge (84 tools) y el enrutado. `pnpm test` = **732** (antes 723).
+- [x] `opencode.jsonc`: las 4 entradas sueltas → **una sola entrada** `hikvision` (el umbrella); reinicio del cliente para cargarla.
+- [x] Cableado `HIKROUTER_HIKUI_PYTHON`/`HIKROUTER_HIKUI_SERVER` → la vía UI entra por el umbrella.
+- [x] Verificación end-to-end: el umbrella levanta **4/4 hijos y expone 143 tools** (84 API + 59 UI).
+- [x] Nomenclatura corregida: el prefijo real de las tools de Hikui es **`hik_*`** (no `hikui_*`).
+
+## Fase 3 — RAG unificado (base de "Jarvis")
+Objetivo: mucha información, consultable offline.
+- [ ] **Unificar el corpus**: hoy HikMCP indexa solo PDFs (`.knowledge/raw`, 14 docs / 6,9 MB) y la docs de Hikui (`ui-map.json` 226 KB, `ui-map.md` 71 KB, `ui-modules.md`, `ui-tables.md`, `isapi-map.md`, `device-web-map.md`, `openapi-api.yaml`) **no entra en ningún índice**. Meterlo todo.
+- [ ] **Búsqueda híbrida**: BM25 léxico actual + **embeddings locales ONNX offline** (sin nube, cero fuga) + fusión/reranking.
+- [ ] **Chunking semántico** por estructura del manual (hoy heurístico por headings).
+- [ ] **Catálogo ISAPI (allowlist)** — hoy `hd_*` solo tiene denylist. Semilla: el `openapi.json` parcial del repo de referencia `openlab-red/hikvision-isapi-cli`.
+- [ ] Exponer como **recurso MCP** `hikmcp://knowledge`.
+- [ ] (Rescatable del repo de referencia) login de **sesión ISAPI** (challenge+salt+iterations) como 2ª estrategia de auth para `hd_*`, además de Digest MD5.
+
+## Fase 4 — Jarvis (visión futura)
+Objetivo: asistente que vigila el estado.
+- [ ] Monitor que reuse `hc_site_health` / `hd_site_health` / `hik_diagnose_all` / `hik_repair_run`.
+- [ ] Suscripción a **eventos push** (`pnpm listen-events`, receptor ISAPI en `0.0.0.0:8899`).
+- [ ] Alertas y plan de reparación automático (ya existe el planificador `hik_repair_run`).
+
+---
+
+## Referencia: hallazgos complejos (post-Fase 0)
+- `servers/hikdevice-mcp/src/tools.ts` = monolito de 2.509 LOC (dividir por dominio).
+- `classify()` heurístico del catálogo (`scripts/build-endpoint-catalog.mjs`) — frágil ante endpoints nuevos; considerar tabla de overrides.
+- `hd_isapi_call` = denylist, no allowlist.
+- Hikui: selectores de Element-UI/Vue + coordenadas de píxeles hardcodeados en `uiapi.py` → frágiles ante updates de HikCentral.
+- Hikui: `_jsonable` pierde estructura; `apapi._client_singleton` sin lock; `_DESTRUCTIVE` heurístico.
+- Repo de referencia `openlab-red/hikvision-isapi-cli`: NO es base (generado, sin tests); solo rescatables el login de sesión ISAPI y el `openapi.json` parcial.

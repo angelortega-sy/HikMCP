@@ -1,12 +1,13 @@
 # AGENTS.md — HikMCP
 
-Monorepo pnpm: 3 servidores MCP independientes + `packages/shared/`.
+Monorepo pnpm: 3 servidores MCP independientes + `packages/shared/` + `servers/hik-router-mcp/` (umbrella que los multiplexa).
 
 | server | prefijo | speaks | blast-radius |
 |---|---|---|---|
 | `servers/hikcentral-mcp/` | `hc_*` (29) | gateway Artemis OpenAPI (HMAC) | puertas/PTZ/alarmas de un sitio |
 | `servers/hikpartnerpro-mcp/` | `hpp_*` (18) | HPP OpenAPI cloud (Bearer) | cuenta partner cloud |
-| `servers/hikdevice-mcp/` | `hd_*` (36) | ISAPI nativa del equipo (Digest, puerto 80) | disco/firmware: puede formatear |
+| `servers/hikdevice-mcp/` | `hd_*` (37) | ISAPI nativa del equipo (Digest, puerto 80) | disco/firmware: puede formatear |
+| `servers/hik-router-mcp/` | - (no añade tools) | multiplexa los 3 servers + `hikui` | ninguno propio: agrega catálogos y enruta por nombre |
 
 No unificar: auth, red y blast-radius distintos (on-prem vs cloud vs device). Cada server se instala solo si el cliente tiene esa tecnología.
 
@@ -23,10 +24,10 @@ Requiere Node >=22.12, pnpm 10.34.6. Orden de gates: `build -> lint -> check-ver
 pnpm install
 pnpm bootstrap                  # build + selfcheck (único comando de instalación)
 pnpm lint                       # solo check-no-secrets (bloquea .env/.pem/.key)
-pnpm check-versions             # VERSION == 5 manifests
+pnpm check-versions             # VERSION == 6 manifests
 pnpm verify-registration        # spawn real + tools/list vs TOOL_DEFS (sin creds)
 pnpm typecheck
-pnpm test                       # 721 tests (shared 277 + hpp 68 + hc 155 + hd 221)
+pnpm test                       # 732 tests (shared 277 + hpp 68 + hc 155 + hd 223 + router 9)
 pnpm selfcheck                  # 18 checks, sin secretos, exit 1 si hay errores
 pnpm add-device                 # ISAPI -> secrets/<alias>.env (600), nunca vía chat
 pnpm add-device --central | --hpp | --web | --list
