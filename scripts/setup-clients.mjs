@@ -11,7 +11,7 @@
 // so clients without a `cwd` field — Claude Desktop — work too).
 //
 // Usage:
-//   pnpm setup-clients                       interactive checkbox (needs a TTY)
+//   pnpm setup-clients                       interactive (numbered, pipe-friendly)
 //   pnpm setup-clients --only claude,cursor   non-interactive
 //   pnpm setup-clients --readonly             write clients with *_READONLY=1
 //   pnpm setup-clients --with-ui | --no-ui    include/skip the hikui fallback
@@ -120,72 +120,83 @@ const CLIENTS = [
 ];
 
 // ---------------------------------------------------------------------------
-// Checkbox prompt (raw-mode terminal, zero dependencies).
+// Prompts (line-based, zero dependencies).
+//
+// Deliberately NOT a fullscreen checkbox: conhost (cmd.exe) eats the
+// cursor-up redraw, reprinting the menu on every keypress. Numbered lines
+// work in every terminal — and in pipes, which makes them testable.
 // ---------------------------------------------------------------------------
-async function checkbox(question, options, initial = []) {
-  if (!process.stdin.isTTY) throw new Error('no TTY: use --only a,b instead.');
-  const selected = new Set(initial);
-  let idx = 0;
-  const lines = options.length + 1; // question (1) + one row per option
-  process.stdout.write(`${question} (space to toggle, enter to confirm)\n`);
-  const draw = (first) => {
-    if (!first) process.stdout.write(`\x1B[${lines}A`);
-    process.stdout.write(`\x1B[J`);
-    options.forEach((o, i) => {
-      const box = selected.has(o.id) ? '[x]' : '[ ]';
-      const cur = i === idx ? '>' : ' ';
-      process.stdout.write(`${cur} ${box} ${o.label}${o.hint ? ` — ${o.hint}` : ''}\n`);
-    });
-    process.stdout.write(`\x1B[?25l`);
-  };
-  const cleanup = () => {
-    process.stdout.write(`\x1B[?25h`);
-    if (process.stdin.isTTY) process.stdin.setRawMode(false);
-    process.stdin.pause();
-  };
-  return new Promise((resolvePromise, rejectPromise) => {
-    draw(true);
-    process.stdin.setRawMode(true);
-    process.stdin.resume();
-    process.stdin.setEncoding('utf8');
-    const onData = (d) => {
-      if (d === '\x03') { cleanup(); process.stdout.write('\n'); rejectPromise(new Error('aborted')); return; }
-      if (d === '\x1b[A') idx = (idx + options.length - 1) % options.length;
-      else if (d === '\x1b[B') idx = (idx + 1) % options.length;
-      else if (d === ' ') { const id = options[idx].id; if (selected.has(id)) selected.delete(id); else selected.add(id); }
-      else if (d === 'a') { for (const o of options) selected.add(o.id); }
-      else if (d === 'n') selected.clear();
-      else if (d === '\r' || d === '\n') {
-        cleanup();
-        process.stdout.write('\n');
-        process.stdin.removeListener('data', onData);
-        resolvePromise([...selected]);
-        return;
-      } else return;
-      draw(false);
-    };
-    process.stdin.on('data', onData);
+// One shared line reader: stdin arrives in arbitrary chunks, so leftover
+// lines must survive for the next question (a fresh buffer per readLine would
+// swallow piped answers meant for later prompts).
+const lineState = { buf: '', queue: [], waiters: [], ended: false, attached: false };
+function ensureStdin() {
+  if (lineState.attached) return;
+  lineState.attached = true;
+  const stdin = process.stdin;
+  stdin.setEncoding('utf8');
+  stdin.resume();
+  stdin.on('data', (d) => {
+    lineState.buf += d;
+    let i;
+    while ((i = lineState.buf.indexOf('\n')) >= 0) {
+      const line = lineState.buf.slice(0, i).replace(/\r$/, '');
+      lineState.buf = lineState.buf.slice(i + 1);
+      const w = lineState.waiters.shift();
+      if (w) w(line);
+      else lineState.queue.push(line);
+    }
+  });
+  stdin.on('end', () => {
+    lineState.ended = true;
+    let w;
+    while ((w = lineState.waiters.shift())) w(lineState.buf.replace(/\r$/, ''));
+  });
+}
+function readLine(prompt) {
+  return new Promise((resolvePromise) => {
+    process.stdout.write(prompt);
+    ensureStdin();
+    if (lineState.queue.length) {
+      resolvePromise(lineState.queue.shift());
+      return;
+    }
+    if (lineState.ended) {
+      const rest = lineState.buf.replace(/\r$/, '');
+      lineState.buf = '';
+      resolvePromise(rest);
+      return;
+    }
+    lineState.waiters.push(resolvePromise);
   });
 }
 
-async function yesNo(question, def) {
-  if (!process.stdin.isTTY) return def;
-  process.stdout.write(`${question} [${def ? 'Y/n' : 'y/N'}] `);
-  return new Promise((resolvePromise) => {
-    const stdin = process.stdin;
-    stdin.setRawMode(true);
-    stdin.resume();
-    stdin.setEncoding('utf8');
-    const onData = (d) => {
-      stdin.removeListener('data', onData);
-      stdin.setRawMode(false);
-      stdin.pause();
-      process.stdout.write('\n');
-      if (d === '\r' || d === '\n') resolvePromise(def);
-      else resolvePromise(/^(y|Y)$/.test(d.trim()));
-    };
-    stdin.on('data', onData);
+async function pickClients() {
+  console.log('Where do you want the hikvision MCP?');
+  CLIENTS.forEach((c, i) => {
+    const hint = c.kind === 'verify' ? 'already in repo, just checks'
+      : c.kind === 'snippet' ? 'prints a snippet' : c.file();
+    console.log(`  ${i + 1}) ${c.label} — ${hint}`);
   });
+  const line = (await readLine(`elige [1-${CLIENTS.length}, coma, 'todas', enter=cursor] > `)).trim().toLowerCase();
+  if (!line) return ['cursor'];
+  if (['todas', 'todas', 'all', 'todo', '*'].includes(line)) return CLIENTS.map((c) => c.id);
+  const ids = [];
+  for (const part of line.split(/[,\s]+/).filter(Boolean)) {
+    const n = Number(part);
+    if (!Number.isInteger(n) || n < 1 || n > CLIENTS.length) {
+      console.error(`setup-clients: ${part} is not between 1 and ${CLIENTS.length}.`);
+      process.exit(2);
+    }
+    ids.push(CLIENTS[n - 1].id);
+  }
+  return [...new Set(ids)];
+}
+
+async function yesNo(question, def) {
+  const line = (await readLine(`${question} [${def ? 'Y/n' : 'y/N'}] `)).trim().toLowerCase();
+  if (!line) return def;
+  return ['y', 's', 'si', 'sí', 'yes'].includes(line);
 }
 
 // ---------------------------------------------------------------------------
@@ -273,21 +284,11 @@ async function main() {
     console.error(`setup-clients: router dist missing (${DIST}): run \`pnpm -r --if-present build\` first.`);
     process.exit(1);
   }
-  const eligible = CLIENTS;
   let ids;
   if (opts.only) {
     ids = opts.only;
   } else {
-    try {
-      ids = await checkbox('Where do you want the hikvision MCP?', eligible.map((c) => ({
-        id: c.id,
-        label: c.label,
-        hint: c.kind === 'verify' ? 'already in repo, just checks' : c.kind === 'snippet' ? 'prints a snippet' : c.file(),
-      })), ['cursor']);
-    } catch (e) {
-      console.error(`setup-clients: ${e.message}`);
-      process.exit(2);
-    }
+    ids = await pickClients();
   }
   if (!ids.length) { console.log('setup-clients: nothing selected.'); return; }
 
@@ -306,7 +307,7 @@ async function main() {
     withUi = false;
   }
   let readonly = opts.readonly;
-  if (!readonly && !opts.yes && process.stdin.isTTY && ids.some((id) => id !== 'opencode')) {
+  if (!readonly && !opts.yes && ids.some((id) => id !== 'opencode')) {
     readonly = await yesNo('Install read-only (*_READONLY=1)? Recommended for agents that act on their own.', false);
   }
 
