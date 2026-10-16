@@ -126,7 +126,7 @@ async function checkbox(question, options, initial = []) {
   if (!process.stdin.isTTY) throw new Error('no TTY: use --only a,b instead.');
   const selected = new Set(initial);
   let idx = 0;
-  const lines = options.length + 2;
+  const lines = options.length + 1; // question (1) + one row per option
   process.stdout.write(`${question} (space to toggle, enter to confirm)\n`);
   const draw = (first) => {
     if (!first) process.stdout.write(`\x1B[${lines}A`);
