@@ -268,6 +268,25 @@ function reportKnowledge(env) {
   let docs = 0;
   try { docs = Object.keys(JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8'))).length; } catch { docs = 0; }
   ok('KNOWLEDGE', `Manual corpus: ${docs} document(s) in ${relative(ROOT, dir) || dir}/ (git-ignored, never leaves this machine).`);
+  // Hybrid (ONNX) index state. Missing or stale is not an error — the tools
+  // answer lexically — but silence here is exactly how an install quietly
+  // loses semantic recall, so say which of the three states holds.
+  try {
+    if (typeof shared.embeddingIndexStatus === 'function' && typeof shared.embeddingsEnabled === 'function') {
+      if (!shared.embeddingsEnabled(env)) {
+        add('info', 'HYBRID_OFF', 'HIKMCP_EMBED disables the hybrid search: *_knowledge_search answers BM25 only.', 'Unset HIKMCP_EMBED (and run pnpm build-embeddings once) to get semantic recall.');
+      } else {
+        const st = shared.embeddingIndexStatus(dir);
+        if (st.fresh) {
+          ok('HYBRID_INDEX', `Hybrid search is on: ${st.model} index, ${st.count} chunks x ${st.dim}d, fingerprint matches the corpus.`);
+        } else if (st.built) {
+          warn('HYBRID_STALE', `An embedding index exists for ${st.model} but the corpus changed since it was built, so *_knowledge_search is answering BM25 only.`, 'Run: pnpm build-embeddings');
+        } else {
+          add('info', 'HYBRID_NONE', `No embedding index for ${st.model}: *_knowledge_search answers BM25 only (lexical, no semantic recall).`, 'Optional. Run: pnpm build-embeddings (one ~5 min build on this class of CPU, then ~9 MB on disk).');
+        }
+      }
+    }
+  } catch { /* a corpus the tools themselves cannot read is already reported above */ }
 }
 
 // ---------------------------------------------------------------------------

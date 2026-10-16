@@ -13,7 +13,7 @@ import {
   resolveEmbedModel,
   rrfRank,
 } from '../src/know/embeddings.js';
-import { loadEmbeddingCorpus, searchManuals, searchManualsHybrid } from '../src/know/search.js';
+import { loadEmbeddingCorpus, searchManuals, searchManualsHybrid, embeddingIndexStatus } from '../src/know/search.js';
 
 function makeCorpus(files: Record<string, string>): string {
   const dir = mkdtempSync(join(tmpdir(), 'know-embed-'));
@@ -160,5 +160,65 @@ describe('searchManualsHybrid', () => {
     const r = await searchManualsHybrid('LAP300001', { knowledgeDir: dir });
     expect(r.mode).toBe('bm25');
     expect(r.hits.length).toBeGreaterThan(0);
+  });
+});
+
+describe('embeddingIndexStatus', () => {
+  function writeStatusIndex(dir: string, meta: unknown, bytes: Buffer): void {
+    mkdirSync(join(dir, 'embeddings'), { recursive: true });
+    const paths = embeddingIndexPaths(dir, resolveEmbedModel());
+    writeFileSync(paths.bin, bytes);
+    writeFileSync(paths.meta, typeof meta === 'string' ? meta : JSON.stringify(meta));
+  }
+
+  it('reports missing when nothing was built', () => {
+    const dir = makeCorpus({ 'ISAPI\\isapi.pdf': ISAPI_Q });
+    const st = embeddingIndexStatus(dir);
+    expect(st.built).toBe(false);
+    expect(st.fresh).toBe(false);
+    expect(st.docs).toBe(1);
+    expect(st.model).toBe(resolveEmbedModel());
+  });
+
+  it('reports missing on an empty corpus', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'know-empty-'));
+    writeFileSync(join(dir, 'manifest.json'), '{}', 'utf-8');
+    const st = embeddingIndexStatus(dir);
+    expect(st.built).toBe(false);
+    expect(st.fresh).toBe(false);
+  });
+
+  it('reports fresh when the fingerprint matches', () => {
+    const dir = makeCorpus({ 'ISAPI\\isapi.pdf': ISAPI_Q });
+    const corpus = loadEmbeddingCorpus(dir);
+    const model = resolveEmbedModel();
+    writeStatusIndex(
+      dir,
+      { model, dtype: 'q8', dim: 2, count: corpus.chunks.length, fingerprint: corpus.fingerprint, createdAt: '' },
+      Buffer.from(new Float32Array(corpus.chunks.length * 2).buffer),
+    );
+    const st = embeddingIndexStatus(dir);
+    expect(st.built).toBe(true);
+    expect(st.fresh).toBe(true);
+    expect(st.count).toBe(corpus.chunks.length);
+    expect(st.dim).toBe(2);
+  });
+
+  it('reports stale when the corpus drifted and corrupt when the meta is unreadable', () => {
+    const dir = makeCorpus({ 'ISAPI\\isapi.pdf': ISAPI_Q });
+    const corpus = loadEmbeddingCorpus(dir);
+    const model = resolveEmbedModel();
+    writeStatusIndex(
+      dir,
+      { model, dtype: 'q8', dim: 2, count: corpus.chunks.length, fingerprint: 'drifted', createdAt: '' },
+      Buffer.from(new Float32Array(corpus.chunks.length * 2).buffer),
+    );
+    const stale = embeddingIndexStatus(dir);
+    expect(stale.built).toBe(true);
+    expect(stale.fresh).toBe(false);
+    writeStatusIndex(dir, 'not json{{{', Buffer.from(new Float32Array(corpus.chunks.length * 2).buffer));
+    const corrupt = embeddingIndexStatus(dir);
+    expect(corrupt.built).toBe(true);
+    expect(corrupt.fresh).toBe(false);
   });
 });

@@ -23,6 +23,7 @@ import { fileURLToPath } from 'node:url';
 import {
   chunkKey,
   corpusFingerprint,
+  embeddingIndexPaths,
   embeddingsEnabled,
   embedTexts,
   loadEmbeddingIndex,
@@ -530,6 +531,48 @@ export function loadEmbeddingCorpus(knowledgeDir?: string): EmbeddingCorpus {
   const dir = resolveKnowledgeDir(knowledgeDir);
   const idx = loadIndex(dir, undefined, false);
   return { dir, docs: idx.docs, chunks: idx.chunks, fingerprint: corpusFingerprint(idx.chunks) };
+}
+
+export interface EmbeddingIndexStatus {
+  dir: string;
+  docs: number;
+  chunks: number;
+  fingerprint: string;
+  model: string;
+  /** An index file pair exists for the configured model. */
+  built: boolean;
+  /** It exists AND its fingerprint matches the current corpus. */
+  fresh: boolean;
+  count?: number;
+  dim?: number;
+}
+
+/**
+ * Is the hybrid usable right now, and if not, why. The doctor (`pnpm
+ * selfcheck`, which runs inside `pnpm bootstrap`) reports this, so a stale
+ * or missing index shows up as a finding instead of a silent BM25 fallback.
+ */
+export function embeddingIndexStatus(knowledgeDir?: string): EmbeddingIndexStatus {
+  const dir = resolveKnowledgeDir(knowledgeDir);
+  const corpus = loadEmbeddingCorpus(dir);
+  const model = resolveEmbedModel();
+  const base = { dir, docs: corpus.docs, chunks: corpus.chunks.length, fingerprint: corpus.fingerprint, model };
+  if (corpus.docs === 0) return { ...base, built: false, fresh: false };
+  const { bin, meta } = embeddingIndexPaths(dir, model);
+  if (!existsSync(bin) || !existsSync(meta)) return { ...base, built: false, fresh: false };
+  let m: { dim?: unknown; count?: unknown; fingerprint?: unknown };
+  try {
+    m = JSON.parse(readFileSync(meta, 'utf-8')) as typeof m;
+  } catch {
+    return { ...base, built: true, fresh: false };
+  }
+  const count = typeof m?.count === 'number' ? m.count : NaN;
+  const dim = typeof m?.dim === 'number' ? m.dim : NaN;
+  if (!Number.isInteger(count) || !Number.isInteger(dim) || count <= 0 || dim <= 0) {
+    return { ...base, built: true, fresh: false };
+  }
+  if (m.fingerprint !== corpus.fingerprint) return { ...base, built: true, fresh: false, count, dim };
+  return { ...base, built: true, fresh: true, count, dim };
 }
 
 /** How deep each ranking feeds the fusion. Beyond this the ranks are noise. */
