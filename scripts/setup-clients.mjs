@@ -120,13 +120,23 @@ const CLIENTS = [
 ];
 
 // ---------------------------------------------------------------------------
-// Prompts (line-based, zero dependencies).
+// Prompts: two paths.
 //
-// Deliberately NOT a fullscreen checkbox: conhost (cmd.exe) eats the
-// cursor-up redraw, reprinting the menu on every keypress. Numbered lines
-// work in every terminal — and in pipes, which makes them testable.
+//  1. @clack/prompts — the arrow / space / enter UI, the same library `npx
+//     skills` uses. It is a root devDependency, loaded lazily so the script
+//     still runs when it is missing (a vendored copy, a stripped install).
+//  2. Line-based numbered prompts — used when stdin is not a TTY (pipes, CI,
+//     the tests) or when clack is absent. Zero dependencies, works everywhere.
+//
+// Both paths return the same thing, so nothing downstream cares which ran.
 // ---------------------------------------------------------------------------
-// One shared line reader: stdin arrives in arbitrary chunks, so leftover
+let clackPromise;
+function loadClack() {
+  clackPromise ??= import('@clack/prompts').catch(() => null);
+  return clackPromise;
+}
+
+// The fallback's line reader: stdin arrives in arbitrary chunks, so leftover
 // lines must survive for the next question (a fresh buffer per readLine would
 // swallow piped answers meant for later prompts).
 const lineState = { buf: '', queue: [], waiters: [], ended: false, attached: false };
@@ -171,7 +181,7 @@ function readLine(prompt) {
   });
 }
 
-async function pickClients() {
+async function pickClientsLines() {
   console.log('Where do you want the hikvision MCP?');
   CLIENTS.forEach((c, i) => {
     const hint = c.kind === 'verify' ? 'already in repo, just checks'
@@ -193,10 +203,38 @@ async function pickClients() {
   return [...new Set(ids)];
 }
 
-async function yesNo(question, def) {
+// The pretty selector. Space toggles, arrows move, enter submits.
+async function pickClients() {
+  const clack = process.stdin.isTTY ? await loadClack() : null;
+  if (!clack) return pickClientsLines();
+  clack.intro('hikvision MCP installer');
+  const chosen = await clack.multiselect({
+    message: 'Where do you want the hikvision MCP?',
+    options: CLIENTS.map((c) => ({
+      value: c.id,
+      label: c.label,
+      hint: c.kind === 'verify' ? 'already in repo, just checks'
+        : c.kind === 'snippet' ? 'prints a snippet' : c.file(),
+    })),
+    initialValues: ['cursor'],
+    required: false,
+  });
+  if (clack.isCancel(chosen)) { clack.cancel('setup-clients: aborted.'); process.exit(2); }
+  return chosen;
+}
+
+async function yesNoLines(question, def) {
   const line = (await readLine(`${question} [${def ? 'Y/n' : 'y/N'}] `)).trim().toLowerCase();
   if (!line) return def;
   return ['y', 's', 'si', 'sí', 'yes'].includes(line);
+}
+
+async function yesNo(question, def) {
+  const clack = process.stdin.isTTY ? await loadClack() : null;
+  if (!clack) return yesNoLines(question, def);
+  const v = await clack.confirm({ message: question, initialValue: def });
+  if (clack.isCancel(v)) { clack.cancel('setup-clients: aborted.'); process.exit(2); }
+  return v === true;
 }
 
 // ---------------------------------------------------------------------------

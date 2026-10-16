@@ -3,7 +3,9 @@
   "version": "1.10.0",
   "license": "Apache-2.0",
   "packageManager": "pnpm@10.34.6",
-  "engines": { "node": ">=22.12" },
+  "engines": {
+    "node": ">=22.12"
+  },
   "scripts": {
     "bootstrap": "pnpm -r --if-present build && pnpm selfcheck",
     "check-versions": "node scripts/check-versions.mjs",
@@ -19,5 +21,8 @@
     "lint": "node scripts/check-no-secrets.mjs",
     "typecheck": "pnpm -r --if-present typecheck",
     "test": "pnpm -r --if-present test"
+  },
+  "devDependencies": {
+    "@clack/prompts": "^1.8.1"
   }
 }
