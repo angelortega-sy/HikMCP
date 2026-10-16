@@ -78,4 +78,19 @@ describe.runIf(haveDist)('hik-router-mcp (integration)', () => {
     expect(call.isError).toBe(true);
     expect(JSON.parse(call.content[0].text).error).toBe('UNKNOWN_TOOL');
   });
+
+  it('serves the router knowledge index as a resource', async () => {
+    const res = await runRouter(
+      [
+        { id: 2, method: 'resources/list' },
+        { id: 3, method: 'resources/read', params: { uri: 'hikmcp://knowledge' } },
+      ],
+      { HIKROUTER_INCLUDE: 'hikcentral' },
+    );
+    const uris = res.get(2)!.result.resources.map((r: { uri: string }) => r.uri);
+    expect(uris).toContain('hikmcp://knowledge');
+    const catalog = JSON.parse(res.get(3)!.result.contents[0].text);
+    expect(Array.isArray(catalog.docs)).toBe(true);
+    expect(typeof catalog.present).toBe('boolean');
+  });
 });

@@ -2,7 +2,7 @@ import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { findKnowledgeDir, resolveKnowledgeDir, searchManuals } from '../src/know/search.js';
+import { findKnowledgeDir, listKnowledgeDocs, resolveKnowledgeDir, searchManuals } from '../src/know/search.js';
 
 function makeCorpus(files: Record<string, string>): string {
   const dir = mkdtempSync(join(tmpdir(), 'know-search-'));
@@ -24,6 +24,26 @@ request when the channel DS-7616NXI-K2 does not exist.`;
 
 const OTHER_Q = `The quick start guide explains how to add a site with the
 web client. No error codes here, just operator steps.`;
+
+describe('listKnowledgeDocs', () => {
+  it('lists the whole corpus with prefix and size', () => {
+    const dir = makeCorpus({ 'Hikcentral\\a.md': 'x'.repeat(80), 'ISAPI\\b.txt': 'y'.repeat(80) });
+    const cat = listKnowledgeDocs({ knowledgeDir: dir });
+    expect(cat.present).toBe(true);
+    expect(cat.docs.map((d) => d.doc)).toEqual(['Hikcentral/a.md', 'ISAPI/b.txt']);
+    expect(cat.docs[0].prefix).toBe('Hikcentral');
+  });
+
+  it('filters by docPrefix', () => {
+    const dir = makeCorpus({ 'Hikcentral\\a.md': 'x'.repeat(80), 'ISAPI\\b.txt': 'y'.repeat(80) });
+    expect(listKnowledgeDocs({ knowledgeDir: dir, docPrefix: 'ISAPI' }).docs.map((d) => d.doc)).toEqual(['ISAPI/b.txt']);
+  });
+
+  it('reports absence when there is no manifest', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'know-empty-'));
+    expect(listKnowledgeDocs({ knowledgeDir: dir }).present).toBe(false);
+  });
+});
 
 describe('searchManuals', () => {
   it('ranks the doc holding the exact code first', () => {

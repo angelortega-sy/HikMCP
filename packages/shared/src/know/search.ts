@@ -513,3 +513,50 @@ function excerptAround(text: string, terms: Map<string, number>): string {
   const start = Math.max(0, Math.min(text.length - 600, pos - 200));
   return (start > 0 ? '…' : '') + text.slice(start, start + 600) + (start + 600 < text.length ? '…' : '');
 }
+
+/** One row of the knowledge catalog: a document indexed in `.knowledge/`. */
+export interface KnowledgeDoc {
+  /** Manifest key with POSIX separators, e.g. `Hikcentral/ui-map.md`. */
+  doc: string;
+  /** First path segment of `doc` (the domain: Hikcentral / ISAPI / HikPartnerPro / …). */
+  prefix: string;
+  /** Text origin: a PDF extraction, or an ingested text doc. */
+  source: 'pdf' | 'text';
+  /** Characters of extracted text (absent on entries written before `chars`). */
+  chars?: number;
+  /** File name under `.knowledge/raw/`. */
+  extracted: string;
+}
+
+export interface KnowledgeCatalog {
+  /** Resolved `.knowledge` directory (or the default when none exists). */
+  dir: string;
+  /** True when a manifest was found and read. */
+  present: boolean;
+  docs: KnowledgeDoc[];
+}
+
+// searchManuals ranks the corpus but nothing lists it. An MCP resource that
+// lets a client *browse* what the knowledge base knows needs the catalog
+// itself, so read the manifest directly (no PDF/text parsing) and return one
+// row per document. Cheap and cache-free: the manifest is small.
+export function listKnowledgeDocs(opts: { docPrefix?: string; knowledgeDir?: string } = {}): KnowledgeCatalog {
+  const dir = resolveKnowledgeDir(opts.knowledgeDir);
+  const manifestPath = join(dir, 'manifest.json');
+  if (!existsSync(manifestPath)) return { dir, present: false, docs: [] };
+  let manifest: Record<string, { extracted?: string; chars?: number; source?: string }>;
+  try {
+    manifest = JSON.parse(readFileSync(manifestPath, 'utf-8')) as typeof manifest;
+  } catch {
+    return { dir, present: false, docs: [] };
+  }
+  const want = opts.docPrefix?.toLowerCase();
+  const docs: KnowledgeDoc[] = [];
+  for (const [key, meta] of Object.entries(manifest)) {
+    const doc = normKey(key);
+    if (want && !doc.toLowerCase().startsWith(want)) continue;
+    docs.push({ doc, prefix: doc.split('/')[0] ?? '', source: meta.source === 'text' ? 'text' : 'pdf', chars: meta.chars, extracted: meta.extracted ?? '' });
+  }
+  docs.sort((a, b) => a.doc.localeCompare(b.doc));
+  return { dir, present: true, docs };
+}

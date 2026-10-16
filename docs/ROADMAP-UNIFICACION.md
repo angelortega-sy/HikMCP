@@ -65,7 +65,7 @@ Objetivo: mucha información, consultable offline.
 - [x] **Sinónimos** ampliados con ~28 términos de UI ES→EN (menu, tabla, formulario, pestana, boton, guardar…).
 - [ ] **Búsqueda híbrida**: BM25 + embeddings locales ONNX offline + fusión/reranking.
 - [ ] **Catálogo ISAPI (allowlist)** — hoy `hd_*` solo tiene denylist. Semilla: el `openapi.json` parcial del repo de referencia `openlab-red/hikvision-isapi-cli`.
-- [ ] Exponer como **recurso MCP** `hikmcp://knowledge`.
+- [x] Expuesto como **recurso MCP** `hikmcp://knowledge` (vive en el router): devuelve el índice del corpus (`listKnowledgeDocs`), con `docPrefix` filtrable desde la librería.
 - [ ] (Rescatable del repo de referencia) login de **sesión ISAPI** (challenge+salt+iterations) como 2ª estrategia de auth para `hd_*`, además de Digest MD5.
 
 ## Fase 4 — Jarvis (visión futura)

@@ -27,7 +27,7 @@ pnpm lint                       # solo check-no-secrets (bloquea .env/.pem/.key)
 pnpm check-versions             # VERSION == 6 manifests
 pnpm verify-registration        # spawn real + tools/list vs TOOL_DEFS (sin creds)
 pnpm typecheck
-pnpm test                       # 734 tests (shared 279 + hpp 68 + hc 155 + hd 223 + router 9)
+pnpm test                       # 738 tests (shared 282 + hpp 68 + hc 155 + hd 223 + router 10)
 pnpm selfcheck                  # 18 checks, sin secretos, exit 1 si hay errores
 pnpm add-device                 # ISAPI -> secrets/<alias>.env (600), nunca vía chat
 pnpm add-device --central | --hpp | --web | --list

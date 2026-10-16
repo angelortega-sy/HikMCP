@@ -27,7 +27,7 @@ import {
   ReadResourceRequestSchema,
 } from '@modelcontextprotocol/sdk/types.js';
 import type { CallToolResult, GetPromptResult, ReadResourceResult } from '@modelcontextprotocol/sdk/types.js';
-import { VERSION } from '@hikmcp/shared';
+import { listKnowledgeDocs, VERSION } from '@hikmcp/shared';
 import { connectChild, resolveChildSpecs, type Child } from './children.js';
 import { normalizeHikuiResult } from './normalize.js';
 
@@ -39,6 +39,17 @@ const children: Child[] = [];
 const toolOwner = new Map<string, Child>();
 const promptOwner = new Map<string, Child>();
 const resourceOwner = new Map<string, Child>();
+
+// The router's own resource (not a child's): the unified knowledge corpus, so a
+// client can discover which documents the offline RAG has indexed. `search`
+// itself stays where it is (the *_knowledge_search tools of each API server).
+const KNOWLEDGE_URI = 'hikmcp://knowledge';
+const KNOWLEDGE_RESOURCE = {
+  uri: KNOWLEDGE_URI,
+  name: 'HikMCP knowledge index',
+  description: 'Documents indexed for the offline knowledge search (PDFs + ingested docs), grouped by prefix.',
+  mimeType: 'application/json',
+} as const;
 
 // Start every child in parallel; a child that fails to start is reported on
 // stderr and simply contributes no tools (lazy-config philosophy: a broken
@@ -109,7 +120,7 @@ server.setRequestHandler(GetPromptRequestSchema, async (req) => {
 
 server.setRequestHandler(ListResourcesRequestSchema, async () => {
   await ready;
-  return { resources: children.flatMap((c) => c.resources) };
+  return { resources: [KNOWLEDGE_RESOURCE, ...children.flatMap((c) => c.resources)] };
 });
 
 server.setRequestHandler(ListResourceTemplatesRequestSchema, async () => {
@@ -119,6 +130,11 @@ server.setRequestHandler(ListResourceTemplatesRequestSchema, async () => {
 
 server.setRequestHandler(ReadResourceRequestSchema, async (req) => {
   await ready;
+  if (req.params.uri === KNOWLEDGE_URI) {
+    return {
+      contents: [{ uri: KNOWLEDGE_URI, mimeType: 'application/json', text: JSON.stringify(listKnowledgeDocs(), null, 2) }],
+    } as ReadResourceResult;
+  }
   const owner = resourceOwner.get(req.params.uri);
   if (!owner) throw new Error(`Unknown resource: ${req.params.uri}`);
   return (await owner.client.readResource(req.params)) as ReadResourceResult;
