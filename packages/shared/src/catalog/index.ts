@@ -4,10 +4,12 @@
 // and a clean clone must still know which routes exist.
 import { HC_ENDPOINTS } from './hcEndpoints.js';
 import { HPP_ENDPOINTS } from './hppEndpoints.js';
+import { ISAPI_ENDPOINTS, type IsapiEndpoint } from './isapiEndpoints.js';
 import type { HcEndpoint, HppEndpoint } from './types.js';
 
 export type { HcEndpoint, HppEndpoint } from './types.js';
-export { HC_ENDPOINTS, HPP_ENDPOINTS };
+export type { IsapiEndpoint } from './isapiEndpoints.js';
+export { HC_ENDPOINTS, HPP_ENDPOINTS, ISAPI_ENDPOINTS };
 
 const ARTEMIS = /^\/artemis(?=\/)/i;
 const HPCGW = /^\/api\/hpcgw(?=\/)/i;
@@ -24,6 +26,25 @@ export function findHcEndpoint(path: string): HcEndpoint | undefined {
 const templateRe = (template: string): RegExp =>
   new RegExp(`^${template.replace(/[.*+?^$()|[\]\\]/g, '\\$&').replace(/\{[^}]+\}/g, '[A-Za-z0-9_-]+')}$`);
 const hppMatchers = HPP_ENDPOINTS.map((e) => ({ e, re: templateRe(e.path) }));
+// ISAPI has thousands of routes, so the generated catalogue is an AUGMENTATION,
+// never a gate (the denylist below stays the gate): it tells us whether a route
+// is documented, whether the docs show it as a read, and what route a near miss
+// probably meant. `path` may arrive with or without the leading /ISAPI.
+const isapiMatchers = ISAPI_ENDPOINTS.map((e) => ({ e, re: templateRe(e.path) }));
+
+/** Documented ISAPI route for a concrete path (numeric ids match `{id}`). */
+export function findIsapiEndpoint(path: string): IsapiEndpoint | undefined {
+  const clean = path.trim().split('?')[0].replace(/\/+$/, '');
+  const full = /^\/ISAPI(\/|$)/i.test(clean) ? clean : `/ISAPI${clean}`;
+  return isapiMatchers.find((m) => m.re.test(full))?.e;
+}
+
+/** Documented ISAPI routes closest to a near miss, for an informational hint. */
+export function nearestIsapiRoutes(path: string, n = 5): string[] {
+  const clean = path.trim().split('?')[0].replace(/\/+$/, '');
+  const full = /^\/ISAPI(\/|$)/i.test(clean) ? clean : `/ISAPI${clean}`;
+  return nearestPaths(full, ISAPI_ENDPOINTS, n);
+}
 
 /** HPP routes may carry `{id}` placeholders; the caller passes the concrete path. */
 export function findHppEndpoint(path: string): HppEndpoint | undefined {
@@ -94,6 +115,10 @@ export interface IsapiRoute {
   /** Path relative to /ISAPI, with query string, as isapiRequest expects it. */
   path: string;
   read: boolean;
+  /** Whether the generated ISAPI catalogue documents this route. */
+  known: boolean;
+  /** Documented routes closest to a near miss (empty when the route is known). */
+  suggest: string[];
 }
 
 /** Validates an ISAPI uri for hd_isapi_call. Throws with the reason, never guesses. */
@@ -107,8 +132,12 @@ export function checkIsapiRoute(method: 'GET' | 'PUT' | 'POST' | 'DELETE', uri: 
   const bare = path.split('?')[0];
   const deny = ISAPI_DENY.find((d) => d.re.test(bare));
   if (deny) throw new Error(`Refused: ${method} ${bare} is blocked in hd_isapi_call (${deny.why}).`);
-  const read = method === 'GET' || (method === 'POST' && ISAPI_POST_READS.some((r) => r.test(bare)));
-  return { path, read };
+  const known = findIsapiEndpoint(bare);
+  // The catalogue augments the heuristic: a route the docs only ever show as GET
+  // stays a read even for POST. It never downgrades a write to a read.
+  const read = method === 'GET'
+    || (method === 'POST' && (ISAPI_POST_READS.some((r) => r.test(bare)) || known?.read === true));
+  return { path, read, known: known !== undefined, suggest: known ? [] : nearestIsapiRoutes(bare) };
 }
 
 export const PASSTHROUGH_MAX_CHARS = 60_000;

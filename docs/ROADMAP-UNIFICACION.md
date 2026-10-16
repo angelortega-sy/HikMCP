@@ -64,7 +64,7 @@ Objetivo: mucha información, consultable offline.
 - [x] **Chunking** reconoce ahora headings Markdown ATX (`#`/`##`), así los `.md` dejan de dar sección `(start)`.
 - [x] **Sinónimos** ampliados con ~28 términos de UI ES→EN (menu, tabla, formulario, pestana, boton, guardar…).
 - [ ] **Búsqueda híbrida**: BM25 + embeddings locales ONNX offline + fusión/reranking.
-- [ ] **Catálogo ISAPI (allowlist)** — hoy `hd_*` solo tiene denylist. Semilla: el `openapi.json` parcial del repo de referencia `openlab-red/hikvision-isapi-cli`.
+- [x] **Catálogo ISAPI (aumento, no allowlist)** — generado por `scripts/build-isapi-catalog.mjs` desde los PDFs ISAPI → `packages/shared/src/catalog/isapiEndpoints.ts` (**1358 rutas, 475 read-only**). `hd_isapi_call` lo usa para **clasificar leer/escribir** (un POST a una ruta que los manuales solo muestran como GET sigue siendo lectura) y **sugerir rutas cercanas** (`known`/`suggest`); **la denylist sigue siendo la puerta** (una allowlist estricta rompería el passthrough: ISAPI tiene miles de rutas y el `openapi.json` de referencia solo cubría ~34).
 - [x] Expuesto como **recurso MCP** `hikmcp://knowledge` (vive en el router): devuelve el índice del corpus (`listKnowledgeDocs`), con `docPrefix` filtrable desde la librería.
 - [ ] (Rescatable del repo de referencia) login de **sesión ISAPI** (challenge+salt+iterations) como 2ª estrategia de auth para `hd_*`, además de Digest MD5.
 

@@ -95,6 +95,7 @@ Fuente completa: `servers/hikcentral-mcp/LIMITACIONES.md`, `docs/LIMITACIONES-HI
 
 - `doc/doc/Hikcentral/openapi-api.yaml` (234 endpoints, no OAS estándar, todo POST). **`doc/` está git-ignored** (local, en esta máquina con doble `doc/doc/`): un clon no tiene PDFs ni YAML.
 - Catálogo de endpoints: `node scripts/build-endpoint-catalog.mjs` → `packages/shared/src/catalog/{hc,hpp}Endpoints.ts` (**generado y versionado**, para que las passthrough funcionen en un clon). hc desde el YAML, hpp desde `.knowledge/raw/Hik-Partner Pro OpenAPI*.txt` (corre antes `extract-manuals.py`). `classify()` es heurística por nombre/segmento; la duda cae en escritura.
+- Catálogo ISAPI (**aumento, nunca gate**): `node scripts/build-isapi-catalog.mjs` → `packages/shared/src/catalog/isapiEndpoints.ts` (generado desde los PDFs ISAPI de `.knowledge/`, corre antes `extract-manuals.py`). `hd_isapi_call` lo usa para clasificar read/write y sugerir rutas cercanas (`known`/`suggest`); **la denylist sigue siendo la puerta**.
 - `VERSION` en `packages/shared/src/version.ts` + `pnpm check-versions` (5 manifests deben coincidir). Semver: 1.1.0 feature, 1.0.1 fix/docs, 2.0.0 breaking.
 - Specs/planes: `docs/superpowers/`. Corpus: `scripts/extract-manuals.py` -> `.knowledge/` (git-ignored).
 

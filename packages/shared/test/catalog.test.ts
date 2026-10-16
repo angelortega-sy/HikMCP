@@ -34,13 +34,22 @@ describe('endpoint catalogues', () => {
 
 describe('checkIsapiRoute', () => {
   it('maps the uri to the path isapiRequest expects and calls GET a read', () => {
-    expect(checkIsapiRoute('GET', 'ISAPI/System/deviceInfo')).toEqual({ path: '/System/deviceInfo', read: true });
+    expect(checkIsapiRoute('GET', 'ISAPI/System/deviceInfo')).toEqual({ path: '/System/deviceInfo', read: true, known: true, suggest: [] });
     expect(checkIsapiRoute('GET', '/ISAPI/System/time?format=json').path).toBe('/System/time?format=json');
   });
   it('treats only allow-listed POSTs as reads', () => {
     expect(checkIsapiRoute('POST', 'ISAPI/ContentMgmt/search').read).toBe(true);
     expect(checkIsapiRoute('POST', 'ISAPI/ContentMgmt/InputProxy/channels').read).toBe(false);
     expect(checkIsapiRoute('PUT', 'ISAPI/System/time').read).toBe(false);
+
+    // The generated ISAPI catalogue augments the heuristic without replacing the
+    // denylist: it marks documented routes and suggests near misses.
+    const documented = checkIsapiRoute('GET', 'ISAPI/System/deviceInfo');
+    expect(documented.known).toBe(true);
+    expect(documented.suggest).toEqual([]);
+    const unknown = checkIsapiRoute('GET', 'ISAPI/System/deviceInfoXyzzy');
+    expect(unknown.known).toBe(false);
+    expect(Array.isArray(unknown.suggest)).toBe(true);
   });
   it('blocks what can brick or wipe the unit, in any case', () => {
     for (const [m, u] of [['PUT', 'ISAPI/System/factoryReset?mode=full'], ['PUT', 'ISAPI/system/updateFirmware'], ['PUT', 'ISAPI/ContentMgmt/Storage/hdd/1/format'], ['GET', 'ISAPI/System/configurationData'], ['PUT', 'ISAPI/System/reboot'], ['PUT', 'ISAPI/Security/users/1'], ['GET', 'ISAPI/Event/notification/alertStream']] as const) {

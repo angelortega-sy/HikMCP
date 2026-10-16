@@ -1292,7 +1292,15 @@ async function runInner(name: string, args: Record<string, unknown>, cfg: Device
         try { body = JSON.parse(p.body); } catch { throw new Error('body is neither XML (starts with "<") nor valid JSON.'); }
       }
       const data = await isapiRequest(cfg, p.method, route.path, body);
-      return { method: p.method, path: `/ISAPI${route.path}`, read: route.read, data: capPayload(data) };
+      return {
+        method: p.method,
+        path: `/ISAPI${route.path}`,
+        read: route.read,
+        // Informational only: is this route documented in the ISAPI manuals, and
+        // which documented routes are closest when it is not. Never blocks.
+        ...(route.known ? { known: true } : { known: false, suggest: route.suggest }),
+        data: capPayload(data),
+      };
     }
     // Model, serial, firmware, MAC, boot time. The only endpoint whose
     // existence was verified live before credentials were available (it answers
