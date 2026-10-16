@@ -1,6 +1,6 @@
 # Roadmap — Unificar HikMCP (API) + Hikui-mcp (UI)
 
-**Estado:** Fase 0 en ejecución · **Fecha:** 2026-10-16
+**Estado:** Fases 0–3 hechas (de Fase 3 solo falta la búsqueda híbrida) · Fase 4 (Jarvis) documentada, sin implementar · **Fecha:** 2026-10-16
 **Decisión del usuario:** mantener **2 repos + contrato compartido + router/umbrella MCP** (API-first → UI-fallback). Jarvis = visión futura.
 
 ## Problema que resuelve
@@ -68,11 +68,12 @@ Objetivo: mucha información, consultable offline.
 - [x] Expuesto como **recurso MCP** `hikmcp://knowledge` (vive en el router): devuelve el índice del corpus (`listKnowledgeDocs`), con `docPrefix` filtrable desde la librería.
 - [x] (Rescatable del repo de referencia) login de **sesión ISAPI** (challenge+salt+iterations) como 2ª estrategia de auth para `hd_*`, además de Digest MD5. `IsapiAuthMode` (`HIKDEVICE_AUTH=auto|digest|session`, default `auto`): `auto` = Digest y, **solo si el device no ofrece challenge Digest**, cae al login de sesión (SHA-256 `user+salt+pass` → `+challenge` → `iterations-2` rondas); `digest` = como antes; `session` = solo cookie `WebSession`. Cookie cacheada 5 min y compartida entre llamadas paralelas; re-login una vez al expirar. Sin deps nuevas.
 
-## Fase 4 — Jarvis (visión futura)
+## Fase 4 — Jarvis (visión futura) · DOCUMENTADO, SIN IMPLEMENTAR
 Objetivo: asistente que vigila el estado.
-- [ ] Monitor que reuse `hc_site_health` / `hd_site_health` / `hik_diagnose_all` / `hik_repair_run`.
-- [ ] Suscripción a **eventos push** (`pnpm listen-events`, receptor ISAPI en `0.0.0.0:8899`).
-- [ ] Alertas y plan de reparación automático (ya existe el planificador `hik_repair_run`).
+- [x] Documento de visión: **`docs/JARVIS.md`** — qué es, principio de diseño (compone tools que ya existen, read-only por defecto), el bucle observar → correlacionar → decidir → proponer → avisar, y las piezas reutilizables ya hechas.
+- [ ] Monitor que reuse `hc_site_health` / `hd_site_health` / `hd_fleet_health` / `hik_diagnose_all` / `hik_repair_run` (diseño en `docs/JARVIS.md`; **sin código** todavía).
+- [ ] Suscripción a **eventos push** (`pnpm listen-events`, receptor ISAPI en `0.0.0.0:8899`; ya existe el receptor, falta el bucle que lo consume).
+- [ ] Alertas y plan de reparación automático (ya existe el planificador `hik_repair_run`; Jarvis **no ejecuta nada solo**: propone y pasa por el gate `confirmed`+`dry_run`).
 
 ---
 
