@@ -36,6 +36,7 @@ pnpm setup-player               # diagnostico de visionado: que falta y el coman
 pnpm setup-player --install     # unico comando que descarga: go2rtc a .cache/hikmcp/ (git-ignored)
 pnpm ingest-docs                # texto (.md/.txt/.json/.yaml) -> .knowledge/ (mismo corpus que los PDF)
 pnpm build-embeddings           # indice ONNX local (busqueda hibrida); descarga el modelo 1 vez, offline despues
+pnpm jarvis [--once|--watch SEC|--deep]  # monitor Fase 4: cliente MCP del umbrella, ronda read-only + alertas (.jarvis/, git-ignored)
 ```
 
 Foco por paquete: `pnpm --filter @hikmcp/shared exec vitest run test/<file>.test.ts` · build de un server: `pnpm --filter @hikmcp/hikcentral-mcp build` (emite `dist/index.js`, el bin).

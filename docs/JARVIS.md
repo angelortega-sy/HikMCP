@@ -1,9 +1,9 @@
-# Jarvis — monitor de estado (visión futura · Fase 4)
+# Jarvis — monitor de estado (Fase 4 · MVP implementado)
 
-**Estado:** documento de visión. **Nada de esto está implementado.** Existe para fijar
-la idea y para dejar claro que el trabajo real de Fase 4 no es "otro protocolo", sino
-**componer tools que ya existen**. Cuando se implemente, esta página pasa a describir
-lo que hay, no lo que podría haber.
+**Estado:** MVP implementado como `scripts/jarvis.mjs` (`pnpm jarvis`). Esta página
+describe lo que hay; lo que sigue pendiente está marcado abajo. Nada del
+protocolo MCP cambió para esto: Jarvis es un **cliente** del umbrella, no un
+server.
 
 Pilar 4 del roadmap (`docs/ROADMAP-UNIFICACION.md`).
 
@@ -91,24 +91,38 @@ cámara que cae, una puerta forzada).
   confirmación** para un plan de reparación. Ejecutarlo es del humano (o del modelo en la
   conversación), con el gate unificado: `dry_run: true` siempre primero.
 
-## Cómo se arrancaría
+## Cómo se arranca (MVP)
 
-Como un script del repo, hermano de `add-device` y `listen-events` (p. ej.
-`pnpm jarvis`), con opciones de intervalo, perfiles a vigilar y destino de alertas.
-Reutiliza el umbrella/router como cliente MCP para no duplicar lógica de enrutado, y los
-parsers de `packages/shared`. Se puede correr en una terminal (visible) o como servicio
-del sistema, pero **nunca dentro de la sesión stdio de un server MCP**.
+`pnpm jarvis` (ronda única) o `pnpm jarvis --watch 300` (bucle hasta Ctrl-C).
+Habla MCP de verdad con el umbrella: spawnea
+`servers/hik-router-mcp/dist/index.js` por stdio y le hace `initialize` +
+`tools/list` + `tools/call` con un cliente JSON-RPC mínimo escrito en el
+propio script (los scripts no traen dependencias; el framing newline-delimited
+de stdio es la parte estable del protocolo). Flags: `--deep` (suma
+`hik_diagnose_all`; avisa y sigue en shallow si el hijo hikui no está),
+`--flap N` (default 2), `--timeout SEC` (default 300),
+`--state-file`/`--log-file` (default `.jarvis/`, git-ignored),
+`--webhook URL` (o `JARVIS_WEBHOOK_URL`), `--json`. Sale 0 = la ronda completó
+(las alertas son datos), 1 = el monitor falló, 2 = malos argumentos.
 
-## Qué queda por decidir (al implementar)
+Estado: `.jarvis/state.json` (`{tracked: {key: {firstSeen, consecutive,
+alerted, alertedAt, lastSeen, snapshot}}}`) — resuelve lo pendiente de
+"persistencia". Antirruido: `consecutive >= flap` para alertar (default 2),
+una alerta por key hasta que se resuelve (+ aviso `RESOLVED`), y línea
+`watching` para lo que está bajo el umbral. Alertas: stdout legible + JSONL en
+`.jarvis/alerts.log` + webhook opcional. Propuesta: para cada crítico nuevo,
+si el router sirve `hik_repair_run`, adjunta su plan (gated, **nunca
+ejecutado**); si no hay asesor, la alerta trae el `drill_into`.
 
-- **Persistencia de estado**: dónde guarda Jarvis la ronda anterior (fichero JSON
-  local, git-ignored) para poder decir "esto ha cambiado desde ayer".
-- **Estado de flota**: cómo resume muchos equipos en un veredicto único sin perder el
-  detalle por equipo (el `rollup` de `hd_fleet_health` es el punto de partida).
-- **Antirruido**: deduplicar alertas repetidas y silenciar parpadeos (N rondas
-  consecutivas antes de escalar).
-- **Destino de alertas**: cuál es el mínimo útil (¿log + webhook?) y cómo se configura
-  sin meter secretos en el repo.
+## Qué queda pendiente (post-MVP)
+
+- **Bucle push**: `pnpm listen-events` ya recibe alarmas; falta que alimenten la
+  ronda de Jarvis en tiempo real en vez de esperar al reloj (el MVP solo mira
+  por intervalo).
+- **Destinos de alerta**: el mínimo útil (log + webhook) está hecho; correo,
+  Telegram u otros siguen abiertos, sin meter secretos en el repo.
+- **Rollup de flota**: el `fleet`/`needs_attention` de `hd_fleet_health` es el
+  punto de partida; un resumen multi-sitio más rico sigue pendiente.
 
 ## No-objetivos
 

@@ -1,7 +1,7 @@
 # Roadmap — Unificar HikMCP (API) + Hikui-mcp (UI)
 
-**Estado:** Fases 0–3 hechas · Fase 4 (Jarvis) documentada, sin implementar · **Fecha:** 2026-10-16
-**Decisión del usuario:** mantener **2 repos + contrato compartido + router/umbrella MCP** (API-first → UI-fallback). Jarvis = visión futura.
+**Estado:** Fases 0–3 hechas · Fase 4 (Jarvis) MVP implementado, bucle push pendiente · **Fecha:** 2026-10-16
+**Decisión del usuario:** mantener **2 repos + contrato compartido + router/umbrella MCP** (API-first → UI-fallback). Jarvis = cliente MCP del umbrella (script, no server).
 
 ## Problema que resuelve
 - Dos repos, dos runtimes (Node vs Python) que **no se comunican entre sí**: solo los une el cliente MCP, y el *modelo* decide cuál usar. No hay orquestación.
@@ -68,12 +68,12 @@ Objetivo: mucha información, consultable offline.
 - [x] Expuesto como **recurso MCP** `hikmcp://knowledge` (vive en el router): devuelve el índice del corpus (`listKnowledgeDocs`), con `docPrefix` filtrable desde la librería.
 - [x] (Rescatable del repo de referencia) login de **sesión ISAPI** (challenge+salt+iterations) como 2ª estrategia de auth para `hd_*`, además de Digest MD5. `IsapiAuthMode` (`HIKDEVICE_AUTH=auto|digest|session`, default `auto`): `auto` = Digest y, **solo si el device no ofrece challenge Digest**, cae al login de sesión (SHA-256 `user+salt+pass` → `+challenge` → `iterations-2` rondas); `digest` = como antes; `session` = solo cookie `WebSession`. Cookie cacheada 5 min y compartida entre llamadas paralelas; re-login una vez al expirar. Sin deps nuevas.
 
-## Fase 4 — Jarvis (visión futura) · DOCUMENTADO, SIN IMPLEMENTAR
+## Fase 4 — Jarvis (MVP implementado, bucle push pendiente)
 Objetivo: asistente que vigila el estado.
 - [x] Documento de visión: **`docs/JARVIS.md`** — qué es, principio de diseño (compone tools que ya existen, read-only por defecto), el bucle observar → correlacionar → decidir → proponer → avisar, y las piezas reutilizables ya hechas.
-- [ ] Monitor que reuse `hc_site_health` / `hd_site_health` / `hd_fleet_health` / `hik_diagnose_all` / `hik_repair_run` (diseño en `docs/JARVIS.md`; **sin código** todavía).
+- [x] Monitor MVP: **`scripts/jarvis.mjs`** (`pnpm jarvis`) — cliente MCP del umbrella por stdio (`initialize` + `tools/list` + `tools/call`, sin SDK ni deps nuevas); ronda `hd_fleet_health` + `hc_site_health` + `hpp_site_health` (+ `hik_diagnose_all` con `--deep` si hay hijo hikui); estado en `.jarvis/state.json` (git-ignored); antirruido por flap (`--flap`, default 2) + `RESOLVED` + línea `watching`; alertas a stdout + `.jarvis/alerts.log` + webhook; plan de `hik_repair_run` adjunto como propuesta gated, **nunca ejecutado**.
 - [ ] Suscripción a **eventos push** (`pnpm listen-events`, receptor ISAPI en `0.0.0.0:8899`; ya existe el receptor, falta el bucle que lo consume).
-- [ ] Alertas y plan de reparación automático (ya existe el planificador `hik_repair_run`; Jarvis **no ejecuta nada solo**: propone y pasa por el gate `confirmed`+`dry_run`).
+- [ ] Destinos de alerta más allá de log + webhook, y rollup de flota más rico.
 
 ---
 
