@@ -25,7 +25,7 @@
 //   pnpm setup-clients --with-ui | --no-ui    include/skip the hikui fallback
 //   pnpm setup-clients --yes                  assume defaults, no questions
 // Exit 2 = bad args or no TTY without --only.
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -46,6 +46,32 @@ function home(...parts) {
 }
 function winAppData() {
   return process.env.APPDATA ?? home('AppData', 'Roaming');
+}
+
+/** Claude Desktop's config file.
+ *
+ *  A Microsoft Store (packaged/MSIX) install virtualizes %APPDATA%, so its real
+ *  config is NOT %APPDATA%\Claude but
+ *  %LOCALAPPDATA%\Packages\Claude_<id>\LocalCache\Roaming\Claude\ — writing the
+ *  classic path looks correct and changes nothing in the app. Probe the
+ *  packaged location first, then fall back to the classic one (the .exe
+ *  installer does not virtualize). */
+function claudeConfigFile() {
+  if (process.platform === 'darwin') {
+    return home('Library', 'Application Support', 'Claude', 'claude_desktop_config.json');
+  }
+  if (process.platform !== 'win32') {
+    return home('.config', 'Claude', 'claude_desktop_config.json');
+  }
+  const local = process.env.LOCALAPPDATA ?? home('AppData', 'Local');
+  try {
+    for (const name of readdirSync(join(local, 'Packages'))) {
+      if (!name.startsWith('Claude_')) continue;
+      const p = join(local, 'Packages', name, 'LocalCache', 'Roaming', 'Claude', 'claude_desktop_config.json');
+      if (existsSync(p)) return p;
+    }
+  } catch { /* no Packages dir: not a Store install */ }
+  return join(winAppData(), 'Claude', 'claude_desktop_config.json');
 }
 
 /** The env every entry gets: timeouts + absolute .env paths (so no client
@@ -89,9 +115,7 @@ const CLIENTS = [
   {
     id: 'claude', tier: 'Core', label: 'Claude Desktop', kind: 'json',
     key: ['mcpServers'],
-    file: () => process.platform === 'win32' ? join(winAppData(), 'Claude', 'claude_desktop_config.json')
-      : process.platform === 'darwin' ? home('Library', 'Application Support', 'Claude', 'claude_desktop_config.json')
-        : home('.config', 'Claude', 'claude_desktop_config.json'),
+    file: () => claudeConfigFile(),
     render: (o) => stdio(o), // no cwd field in Claude Desktop
     restart: 'Quit and reopen Claude Desktop.',
   },
