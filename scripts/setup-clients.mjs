@@ -48,30 +48,31 @@ function winAppData() {
   return process.env.APPDATA ?? home('AppData', 'Roaming');
 }
 
-/** Claude Desktop's config file.
+/** An app's config file under %APPDATA% on Windows, Store-install aware.
  *
- *  A Microsoft Store (packaged/MSIX) install virtualizes %APPDATA%, so its real
- *  config is NOT %APPDATA%\Claude but
- *  %LOCALAPPDATA%\Packages\Claude_<id>\LocalCache\Roaming\Claude\ — writing the
- *  classic path looks correct and changes nothing in the app. Probe the
- *  packaged location first, then fall back to the classic one (the .exe
- *  installer does not virtualize). */
-function claudeConfigFile() {
-  if (process.platform === 'darwin') {
-    return home('Library', 'Application Support', 'Claude', 'claude_desktop_config.json');
-  }
-  if (process.platform !== 'win32') {
-    return home('.config', 'Claude', 'claude_desktop_config.json');
-  }
+ *  A Microsoft Store (packaged/MSIX) install virtualizes %APPDATA% into
+ *  %LOCALAPPDATA%\Packages\<PackageFamilyName>\LocalCache\Roaming\, so the app
+ *  never sees %APPDATA%\<Vendor>: writing the classic path looks correct and
+ *  changes nothing in the app (found the hard way with Claude Desktop). The
+ *  family name is "<Name>_<publisherhash>" and the hash is stable across
+ *  versions, so globbing "<Name>_*" beats hardcoding an id — the same trick the
+ *  Windows-MCP project uses. Prefer the packaged copy (the one the app reads),
+ *  then the classic path (a plain .exe install does not virtualize). */
+function winAppDataFile(vendor, fileName) {
   const local = process.env.LOCALAPPDATA ?? home('AppData', 'Local');
+  let packaged = null;
   try {
-    for (const name of readdirSync(join(local, 'Packages'))) {
-      if (!name.startsWith('Claude_')) continue;
-      const p = join(local, 'Packages', name, 'LocalCache', 'Roaming', 'Claude', 'claude_desktop_config.json');
-      if (existsSync(p)) return p;
+    const root = join(local, 'Packages');
+    if (existsSync(root)) {
+      for (const name of readdirSync(root)) {
+        if (!name.startsWith(`${vendor}_`)) continue;
+        const dir = join(root, name, 'LocalCache', 'Roaming', vendor);
+        if (existsSync(join(dir, fileName))) return join(dir, fileName);
+        if (!packaged && existsSync(join(root, name, 'LocalCache'))) packaged = join(dir, fileName);
+      }
     }
   } catch { /* no Packages dir: not a Store install */ }
-  return join(winAppData(), 'Claude', 'claude_desktop_config.json');
+  return packaged ?? join(winAppData(), vendor, fileName);
 }
 
 /** The env every entry gets: timeouts + absolute .env paths (so no client
@@ -115,7 +116,11 @@ const CLIENTS = [
   {
     id: 'claude', tier: 'Core', label: 'Claude Desktop', kind: 'json',
     key: ['mcpServers'],
-    file: () => claudeConfigFile(),
+    file: () => process.platform === 'win32'
+      ? winAppDataFile('Claude', 'claude_desktop_config.json')
+      : process.platform === 'darwin'
+        ? home('Library', 'Application Support', 'Claude', 'claude_desktop_config.json')
+        : home('.config', 'Claude', 'claude_desktop_config.json'),
     render: (o) => stdio(o), // no cwd field in Claude Desktop
     restart: 'Quit and reopen Claude Desktop.',
   },
@@ -231,7 +236,9 @@ const CLIENTS = [
   {
     id: 'zed', tier: 'Shape', label: 'Zed', kind: 'json',
     key: ['context_servers'],
-    file: () => process.platform === 'win32' ? join(winAppData(), 'Zed', 'settings.json') : home('.config', 'zed', 'settings.json'),
+    file: () => process.platform === 'win32'
+      ? winAppDataFile('Zed', 'settings.json')
+      : home('.config', 'zed', 'settings.json'),
     render: (o) => stdio(o),
     restart: 'Restart Zed (or reload the window).',
   },
