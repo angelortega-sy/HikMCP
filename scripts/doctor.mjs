@@ -144,8 +144,8 @@ function reportCentral(env) {
   }
   reportHost(env, 'HIKCENTRAL', 'HikCentral');
 
-  if (/^(1|true|yes)$/i.test(env.HIKCENTRAL_READONLY ?? '')) ok('HC_READONLY', 'HIKCENTRAL_READONLY is on: the 6 write tools are not registered.');
-  else warn('HC_READWRITE', 'HikCentral is read/write: 6 write tools (PTZ, doors, alarm, download) are registered, and hc_api_call can reach the 90 write routes of the OpenAPI (confirmed:true + dry_run:false).', 'Set HIKCENTRAL_READONLY=1 if nobody needs to move hardware.');
+  if (/^(1|true|yes)$/i.test(env.HIKCENTRAL_READONLY ?? '')) ok('HC_READONLY', 'HIKCENTRAL_READONLY is on: the 7 write tools are not registered.');
+  else warn('HC_READWRITE', 'HikCentral is read/write: 7 write tools (PTZ, doors, alarm, download, download-stitch, event subscribe, event unsubscribe) are registered, and hc_api_call can reach the 90 write routes of the OpenAPI (confirmed:true + dry_run:false).', 'Set HIKCENTRAL_READONLY=1 if nobody needs to move hardware.');
 
   const to = Number(env.HIKCENTRAL_TIMEOUT_MS ?? 0);
   if (env.HIKCENTRAL_TIMEOUT_MS && (!Number.isFinite(to) || to < 1000)) {

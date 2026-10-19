@@ -1,7 +1,7 @@
 # hikdevice-mcp
 
 Servidor MCP para hablar con el **grabador** por su API nativa (ISAPI), no con
-la plataforma de gestión. 36 tools (incluida `hd_isapi_call`, la passthrough ISAPI validada, más `hd_lan_scan` / `hd_onboard_status` para el barrido de red estilo hiktools y `hd_fleet_health` para la ronda multi-sitio): inventario real por cámara, espacio en disco
+la plataforma de gestión. 37 tools (incluida `hd_isapi_call`, la passthrough ISAPI validada, más `hd_lan_scan` / `hd_onboard_status` para el barrido de red estilo hiktools y `hd_fleet_health` para la ronda multi-sitio): inventario real por cámara, espacio en disco
 local, estado de cada canal, búsqueda de video grabado, eventos (push y poll) y
 autodiagnóstico.
 Verificado en vivo contra un

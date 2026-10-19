@@ -20,7 +20,7 @@ una tool falla con un error de configuración (`*_NOT_CONFIGURED`,
    Tú orquestas: di el comando exacto con alias y host ya puestos, sin ver
    jamás el secreto.
 3. **Verificar**: `pnpm add-device --list`, luego `pnpm verify-registration`
-   (27/26/17 tools, 4/3/2 prompts) y `pnpm selfcheck`. Todo verde = listo.
+   (29 `hc_*`, 37 `hd_*`, 18 `hpp_*`; prompts 4 / 5 / 2) y `pnpm selfcheck`. Todo verde = listo.
 4. **"No tengo ese X, ¿lo agregamos?"**: ante `Unknown gateway 'y'`
    → ofrece `pnpm add-device --central --alias y --host <IP>`.
    Ante `Unknown device 'y'` / `HD_PROFILE_MISSING`

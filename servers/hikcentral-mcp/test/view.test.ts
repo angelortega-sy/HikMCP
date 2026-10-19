@@ -47,7 +47,10 @@ describe('hc_view_camera', () => {
   it('asks for HLS by default, not RTSP', async () => {
     const fetchSpy = stubGateway((path) => (path.includes('previewURLs') ? { url: 'http://x/live.m3u8' } : { list: [] }));
     await runTool('hc_view_camera', { cameraId: '193' }, cfg);
-    const bodies = fetchSpy.mock.calls.map((c) => JSON.parse(String((c[1] as RequestInit).body)));
+    const bodies = fetchSpy.mock.calls
+      .map((c) => (c[1] as RequestInit | undefined)?.body)
+      .filter((b): b is string => typeof b === 'string' && b.length > 0)
+      .map((b) => JSON.parse(b));
     expect(bodies.find((b) => b.cameraIndexCode === '193')?.protocol).toBe('hls');
     fetchSpy.mockRestore();
   });
@@ -135,6 +138,60 @@ describe('hc_view_camera', () => {
     const out = await runTool('hc_view_camera', { cameraId: '193' }, cfg) as Record<string, unknown>;
     expect(out.state).toBe('online');
     expect(out).not.toHaveProperty('warning');
+    spy.mockRestore();
+  });
+
+  function stubGatewayAndPlaylist(playlist: Response | Error) {
+    return vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
+      const u = String(url);
+      if (u.includes('live.m3u8')) {
+        if (playlist instanceof Error) throw playlist;
+        return playlist;
+      }
+      const path = u.split('?')[0];
+      const data = path.includes('previewURLs')
+        ? { url: 'http://10.0.0.1:83/live.m3u8' }
+        : { total: 1, list: [{ cameraIndexCode: '193', cameraName: 'Viva', status: 1 }] };
+      void init;
+      return new Response(JSON.stringify({ code: '0', msg: 'ok', data }), { status: 200 });
+    });
+  }
+
+  it('warns when the HLS playlist advertises HEVC, and still returns the player', async () => {
+    const spy = stubGatewayAndPlaylist(new Response(
+      '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=800000,CODECS="hvc1.1.6.L153.B0"\nseg.m3u8\n',
+      { status: 200 },
+    ));
+    const out = await runTool('hc_view_camera', { cameraId: '193' }, cfg) as Record<string, unknown>;
+    expect(String(out.warning)).toMatch(/H\.265\/HEVC/);
+    expect(String(out.warning)).toMatch(/streamType 1/);
+    expect(existsSync(String(out.playerFile))).toBe(true);
+    spy.mockRestore();
+  });
+
+  it('does not warn when the playlist is H.264', async () => {
+    const spy = stubGatewayAndPlaylist(new Response(
+      '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=800000,CODECS="avc1.64001f"\nseg.m3u8\n',
+      { status: 200 },
+    ));
+    const out = await runTool('hc_view_camera', { cameraId: '193' }, cfg) as Record<string, unknown>;
+    expect(out).not.toHaveProperty('warning');
+    spy.mockRestore();
+  });
+
+  it('keeps the player when the playlist probe fails', async () => {
+    const spy = stubGatewayAndPlaylist(new Error('media down'));
+    const out = await runTool('hc_view_camera', { cameraId: '193' }, cfg) as Record<string, unknown>;
+    expect(out).not.toHaveProperty('warning');
+    expect(existsSync(String(out.playerFile))).toBe(true);
+    spy.mockRestore();
+  });
+
+  it('does not probe the playlist for a non-HLS protocol', async () => {
+    const spy = stubGateway((path) => (path.includes('previewURLs') ? { url: 'rtsp://10.0.0.1:554/x' } : { list: [] }));
+    await runTool('hc_view_camera', { cameraId: '193', protocol: 'rtsp' }, cfg);
+    const urls = spy.mock.calls.map((c) => String(c[0]));
+    expect(urls.some((u) => u.startsWith('rtsp:'))).toBe(false);
     spy.mockRestore();
   });
 });

@@ -24,7 +24,7 @@ export const TOOL_DEFS = [
   { name: 'hc_camera_list', write: false, description: 'hc_camera_list (HikCentral) — camaras del sitio con su cameraIndexCode del GATEWAY. Ese id NO es el numero de canal del grabador y es lo que exigen las tools de video. OJO: ignora pageSize, pide 3 y devuelve todas.' },
   { name: 'hc_site_health', write: false, description: 'hc_site_health (HikCentral) — estado del sitio en una llamada: version de plataforma, grabadores, camaras en linea o caidas. El gateway NO ve el disco: lo reporta como NO_DISK_TELEMETRY con las IPs para que hd_* lo consulte.' },
   { name: 'hc_preview_urls', write: false, description: 'hc_preview_urls (HikCentral) — URLs CRUDAS de la camara EN VIVO. Default rtsp, que no reproduce ningun navegador; con protocol:"hls" da el m3u8 del media server, que si. Para ver en el navegador usa hc_view_camera, que ademas genera la pagina.' },
-  { name: 'hc_view_camera', write: false, description: 'hc_view_camera (HikCentral) — genera la PAGINA del reproductor para ver la camara EN VIVO en el navegador (default hls). OJO: es el preview EN DIRECTO, no una grabacion; para un tramo ya grabado esta hc_video_playback_urls. Se sirve desde 127.0.0.1 con token de un uso porque abierto como file:// los navegadores con hls.js no pueden pedir la playlist.' },
+  { name: 'hc_view_camera', write: false, description: 'hc_view_camera (HikCentral) — genera la PAGINA del reproductor para ver la camara EN VIVO en el navegador (default hls). OJO: es el preview EN DIRECTO, no una grabacion; para un tramo ya grabado esta hc_video_playback_urls. Se sirve desde 127.0.0.1 con token de un uso porque abierto como file:// los navegadores con hls.js no pueden pedir la playlist. Si el m3u8 anuncia H.265/HEVC (hvc1/hev1) la respuesta trae warning: Chrome y Edge avanzan el tiempo y no pintan frames.' },
   { name: 'hc_preset_list', write: false, description: 'hc_preset_list (HikCentral) — presets de PTZ de una camara (por indice de preset), para mover la camara a una posicion guardada.' },
   { name: 'hc_snapshot', write: false, description: 'hc_snapshot (HikCentral) — foto fija de la camara. Devuelve la URL, no la imagen.' },
   { name: 'hc_door_list', write: false, description: 'hc_door_list (HikCentral) — puertas del sitio con su estado. Los campos de estado del gateway vienen en chino en algunos firmware; la tool los nombra tal cual para no inventar la traduccion.' },
@@ -154,6 +154,29 @@ export const viewCameraBody = z.object({
   open: z.boolean().default(false),
   confirmed: z.boolean().default(false),
 });
+
+// Chrome and Edge play the HLS timeline and paint nothing when the playlist
+// advertises HEVC. One short GET of the URL the gateway already returned.
+// A failure, or a playlist with no codec, adds no warning.
+const HLS_CODEC_PROBE_MS = 3000;
+const HLS_CODEC_PROBE_CHARS = 64_000;
+const HEVC_PLAYLIST = /hvc1|hev1/i;
+const HEVC_WARNING = 'HLS playlist is H.265/HEVC (hvc1/hev1): Chrome and Edge advance the timeline and paint no frames. Safari and VLC can play it. streamType 1 is the substream; probe that playlist too and do not assume it is H.264.';
+
+async function hlsHevcWarning(url: string): Promise<string | undefined> {
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), HLS_CODEC_PROBE_MS);
+  try {
+    const res = await fetch(url, { signal: ac.signal });
+    if (!res.ok) return undefined;
+    const text = (await res.text()).slice(0, HLS_CODEC_PROBE_CHARS);
+    return HEVC_PLAYLIST.test(text) ? HEVC_WARNING : undefined;
+  } catch {
+    return undefined;
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 // Players hold a short-lived stream token: keep only the newest few around.
 const PLAYER_DIR = process.env.HIKCENTRAL_PLAYER_DIR || join(tmpdir(), 'hikmcp-players');
@@ -645,6 +668,7 @@ async function runInner(name: string, args: Record<string, unknown>, cfg: HcConf
         cameraIndexCode: p.cameraId, streamType: p.streamType, protocol: p.protocol, transmode: p.transmode,
       }) as { url?: string } | null;
       if (!data?.url) throw new Error('Gateway returned no stream URL for this camera.');
+      const codecWarning = p.protocol === 'hls' ? await hlsHevcWarning(data.url) : undefined;
       // Best effort: a friendlier title, but never fail the whole call on it.
       // The same row also carries the camera's liveness (status 2 = offline):
       // the gateway returns a URL even for a down camera, so the state rides
@@ -680,11 +704,15 @@ async function runInner(name: string, args: Record<string, unknown>, cfg: HcConf
           opened = true;
         }
       }
+      const warnings = [
+        state === 'offline' ? 'Camera is offline (status 2): the player will load but the stream will not play until the camera is back.' : undefined,
+        state === 'unknown' ? 'Camera state is unknown (no documented status): the stream may not play. Check hc_site_health before trusting it.' : undefined,
+        codecWarning,
+      ].filter((w): w is string => Boolean(w));
       return {
         cameraId: p.cameraId, cameraName: name ?? null, protocol: p.protocol,
         ...(state ? { state } : {}),
-        ...(state === 'offline' ? { warning: 'Camera is offline (status 2): the player will load but the stream will not play until the camera is back.' } : {}),
-        ...(state === 'unknown' ? { warning: 'Camera state is unknown (no documented status): the stream may not play. Check hc_site_health before trusting it.' } : {}),
+        ...(warnings.length ? { warning: warnings.join(' ') } : {}),
         browser: info.browser, opens_with: info.opens_with, advice: info.advice,
         playerFile,
         playerUrl: served?.url ?? null,

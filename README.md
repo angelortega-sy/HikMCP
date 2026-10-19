@@ -9,7 +9,7 @@ cliente de red.
 | --- | --- | --- | --- | --- |
 | `servers/hikcentral-mcp` | HikCentral Professional (on-prem) | Artemis OpenAPI, HMAC | 29 `hc_*` (21 read + 7 write + `hc_api_call`) | V3.1.0.0 |
 | `servers/hikpartnerpro-mcp` | Hik-Partner Pro (cloud) | OpenAPI V2.15.500, Bearer | 18 `hpp_*` (13 read + 4 write + `hpp_api_call`) | gateway real |
-| `servers/hikdevice-mcp` | ISAPI nativa del grabador | Digest MD5, HTTP puerto 80 | 36 `hd_*` (26 read + 10 write + `hd_isapi_call`) | V4.90.310 |
+| `servers/hikdevice-mcp` | ISAPI nativa del grabador | Digest MD5, HTTP puerto 80 | 37 `hd_*` (26 read + 10 write + `hd_isapi_call`) | V4.90.310 |
 | `packages/shared` | - | - | - | 721 tests en total |
 
 ## Todo lo que expone la API, no solo lo curado
@@ -202,7 +202,7 @@ valor de secreto**, así que es pegable en un ticket tal cual.
 
 ```
 [WARN ] HC_READWRITE
-  HikCentral is read/write: 7 write tools (PTZ, doors, alarm, download, download-stitch) are registered.
+  HikCentral is read/write: 7 write tools (PTZ, doors, alarm, download, download-stitch, event subscribe, event unsubscribe) are registered, and hc_api_call can reach the 90 write routes of the OpenAPI (confirmed:true + dry_run:false).
   -> Set HIKCENTRAL_READONLY=1 if nobody needs to move hardware.
 ...
 14 checks · 0 error(s) · 2 warning(s)
