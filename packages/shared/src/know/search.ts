@@ -20,6 +20,17 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {
+  chunkKey,
+  corpusFingerprint,
+  embeddingIndexPaths,
+  embeddingsEnabled,
+  embedTexts,
+  loadEmbeddingIndex,
+  resolveEmbedModel,
+  rowDot,
+  rrfRank,
+} from './embeddings.js';
 
 export interface ManualHit {
   doc: string;
@@ -48,6 +59,8 @@ export interface ManualSearchResult {
   indexed_docs: number;
   /** Present when there is nothing to search (fresh clone, no PDFs yet). */
   corpus_hint?: string;
+  /** Set by `searchManualsHybrid`: 'hybrid' when embeddings answered, 'bm25' when they were not available. */
+  mode?: 'hybrid' | 'bm25';
 }
 
 export interface EndpointRecord {
@@ -72,7 +85,7 @@ export interface ManualSearchOpts {
   isapiRoutes?: boolean;
 }
 
-interface Chunk {
+export interface Chunk {
   doc: string;
   section: string;
   text: string;
@@ -212,6 +225,33 @@ const SYNONYMS: Record<string, string[]> = {
   desarmar: ['disarm', 'defence'],
   audio: ['audio', 'talk'],
   ptz: ['ptz', 'preset'],
+  // UI / web portal vocabulary (the ingested ui-*.md docs describe the portal).
+  menu: ['menu', 'navigation', 'sidebar'],
+  modulo: ['module', 'menu'],
+  navegacion: ['navigation', 'navigate'],
+  tabla: ['table', 'grid', 'list'],
+  formulario: ['form', 'field'],
+  campo: ['field', 'form'],
+  panel: ['panel', 'pane'],
+  pestana: ['tab', 'tabs', 'pane'],
+  ventana: ['window', 'dialog'],
+  dialogo: ['dialog', 'popup'],
+  boton: ['button'],
+  guardar: ['save', 'apply'],
+  aplicar: ['apply', 'save'],
+  navegar: ['navigate', 'open', 'route'],
+  ruta: ['route', 'path'],
+  configurar: ['configure', 'setting', 'config'],
+  ajuste: ['setting', 'configuration'],
+  plantilla: ['template'],
+  programacion: ['schedule'],
+  horario: ['schedule', 'time'],
+  mapa: ['map'],
+  vista: ['view', 'preview'],
+  pantalla: ['screen', 'view'],
+  inicio: ['home', 'dashboard'],
+  informe: ['report'],
+  registro: ['log', 'record', 'registration'],
 };
 
 const fold = (s: string): string => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
@@ -262,6 +302,7 @@ const synonymIndex: Map<string, string[]> = new Map(
 function isHeading(line: string): boolean {
   const t = line.trim();
   if (!t || t.length > 90) return false;
+  if (/^#{1,6}\s+\S/.test(t)) return true; // Markdown ATX heading (#, ##, ...)
   if (/^(chapter|section|appendix|annex)\b/i.test(t)) return true;
   if (/^(\d+(\.\d+)+|a\.\d+(\.\d+)*)\b/i.test(t)) return true;
   const letters = t.replace(/[^a-zA-Z]/g, '');
@@ -285,7 +326,7 @@ function chunkText(doc: string, text: string): Chunk[] {
     }
     if (isHeading(line)) {
       flush();
-      section = line;
+      section = line.replace(/^#{1,6}\s+/, '').trim() || section;
       continue;
     }
     buf += (buf ? ' ' : '') + line;
@@ -472,6 +513,143 @@ export function searchManuals(query: string, opts: ManualSearchOpts = {}): Manua
   return { hits, endpoints, indexed_docs: idx.docs };
 }
 
+/** The whole corpus (every doc, no prefix filter) plus the fingerprint of its chunks. */
+export interface EmbeddingCorpus {
+  dir: string;
+  docs: number;
+  chunks: Chunk[];
+  /** sha1 over `chunks`; the embedding index is only used when it matches. */
+  fingerprint: string;
+}
+
+/**
+ * Corpus exactly as the index builder must embed it. One global list, no
+ * `docPrefix`: a scoped search is a filtered view of these rows, so a single
+ * index serves every tool.
+ */
+export function loadEmbeddingCorpus(knowledgeDir?: string): EmbeddingCorpus {
+  const dir = resolveKnowledgeDir(knowledgeDir);
+  const idx = loadIndex(dir, undefined, false);
+  return { dir, docs: idx.docs, chunks: idx.chunks, fingerprint: corpusFingerprint(idx.chunks) };
+}
+
+export interface EmbeddingIndexStatus {
+  dir: string;
+  docs: number;
+  chunks: number;
+  fingerprint: string;
+  model: string;
+  /** An index file pair exists for the configured model. */
+  built: boolean;
+  /** It exists AND its fingerprint matches the current corpus. */
+  fresh: boolean;
+  count?: number;
+  dim?: number;
+}
+
+/**
+ * Is the hybrid usable right now, and if not, why. The doctor (`pnpm
+ * selfcheck`, which runs inside `pnpm bootstrap`) reports this, so a stale
+ * or missing index shows up as a finding instead of a silent BM25 fallback.
+ */
+export function embeddingIndexStatus(knowledgeDir?: string): EmbeddingIndexStatus {
+  const dir = resolveKnowledgeDir(knowledgeDir);
+  const corpus = loadEmbeddingCorpus(dir);
+  const model = resolveEmbedModel();
+  const base = { dir, docs: corpus.docs, chunks: corpus.chunks.length, fingerprint: corpus.fingerprint, model };
+  if (corpus.docs === 0) return { ...base, built: false, fresh: false };
+  const { bin, meta } = embeddingIndexPaths(dir, model);
+  if (!existsSync(bin) || !existsSync(meta)) return { ...base, built: false, fresh: false };
+  let m: { dim?: unknown; count?: unknown; fingerprint?: unknown };
+  try {
+    m = JSON.parse(readFileSync(meta, 'utf-8')) as typeof m;
+  } catch {
+    return { ...base, built: true, fresh: false };
+  }
+  const count = typeof m?.count === 'number' ? m.count : NaN;
+  const dim = typeof m?.dim === 'number' ? m.dim : NaN;
+  if (!Number.isInteger(count) || !Number.isInteger(dim) || count <= 0 || dim <= 0) {
+    return { ...base, built: true, fresh: false };
+  }
+  if (m.fingerprint !== corpus.fingerprint) return { ...base, built: true, fresh: false, count, dim };
+  return { ...base, built: true, fresh: true, count, dim };
+}
+
+/** How deep each ranking feeds the fusion. Beyond this the ranks are noise. */
+const HYBRID_DEPTH = 100;
+
+/**
+ * BM25 + local ONNX embeddings, fused with reciprocal-rank fusion.
+ *
+ * Auto: when a pre-built index exists for the current corpus (its fingerprint
+ * matches) and the optional encoder is installed, the lexical ranking is fused
+ * with a semantic one, so a Spanish paraphrase reaches the English manual.
+ * Otherwise it returns `searchManuals` verbatim (`mode: 'bm25'`), so an install
+ * with no index — or `HIKMCP_EMBED=0` — behaves exactly as before.
+ */
+export async function searchManualsHybrid(query: string, opts: ManualSearchOpts = {}): Promise<ManualSearchResult> {
+  const plain = (): ManualSearchResult => ({ ...searchManuals(query, opts), mode: 'bm25' });
+  if (!embeddingsEnabled()) return plain();
+
+  const dir = resolveKnowledgeDir(opts.knowledgeDir);
+  const topK = opts.topK ?? 5;
+  const scoped = loadIndex(dir, opts.docPrefix, opts.isapiRoutes === true);
+  if (scoped.docs === 0) return plain();
+
+  const model = resolveEmbedModel();
+  const global = loadIndex(dir, undefined, false);
+  const index = loadEmbeddingIndex(dir, model, corpusFingerprint(global.chunks));
+  if (!index) return plain();
+
+  const terms = queryTerms(query);
+  const endpoints = [
+    ...searchEndpoints(opts.endpoints ?? [], terms, topK, false),
+    ...searchEndpoints(scoped.routes, terms, topK, true),
+  ].sort((a, b) => b.score - a.score).slice(0, topK);
+  if (terms.size === 0) return { hits: [], endpoints, indexed_docs: scoped.docs, mode: 'bm25' };
+
+  // Lexical ranking: same weights as searchManuals, including the phrase boost.
+  const scores = scoreBm25(scoped.bm25, terms);
+  const phrase = fold(query).toLowerCase().trim();
+  const hasPhrase = tokenize(query).length >= 2 && phrase.length >= 6;
+  const lexical = [...scores.entries()]
+    .map(([i, s]) => ({ i, s: hasPhrase && fold(scoped.chunks[i].text).toLowerCase().includes(phrase) ? s * 1.5 : s }))
+    .sort((a, b) => b.s - a.s)
+    .slice(0, HYBRID_DEPTH)
+    .map((e) => e.i);
+
+  // Semantic ranking. Any failure (missing encoder, model not fetched) keeps
+  // the lexical answer; the hybrid is an upgrade, never a single point of failure.
+  let queryVec: Float32Array;
+  try {
+    const emb = await embedTexts([query], { model, dtype: index.meta.dtype, knowledgeDir: dir, allowRemote: false });
+    queryVec = emb.data.slice(0, emb.dim);
+  } catch {
+    return plain();
+  }
+
+  const rowOf = new Map<string, number>();
+  global.chunks.forEach((c, i) => rowOf.set(chunkKey(c), i));
+  const want = opts.docPrefix?.toLowerCase();
+  const semantic: { i: number; s: number }[] = [];
+  for (let j = 0; j < scoped.chunks.length; j++) {
+    const c = scoped.chunks[j];
+    if (want && !normKey(c.doc).toLowerCase().startsWith(want)) continue;
+    const row = rowOf.get(chunkKey(c));
+    if (row === undefined) continue;
+    semantic.push({ i: j, s: rowDot(index.matrix, index.meta.dim, row, queryVec) });
+  }
+  semantic.sort((a, b) => b.s - a.s);
+  const semanticOrder = semantic.slice(0, HYBRID_DEPTH).map((e) => e.i);
+
+  const fused = [...rrfRank([lexical, semanticOrder]).entries()].sort((a, b) => b[1] - a[1]).slice(0, topK);
+  const hits = fused.map(([i, s]) => {
+    const c = scoped.chunks[i];
+    return { doc: c.doc, section: c.section, excerpt: excerptAround(c.text, terms), score: Math.round(s * 1e4) / 1e4 };
+  });
+  return { hits, endpoints, indexed_docs: scoped.docs, mode: 'hybrid' };
+}
+
 /** 600 chars centred on the first query term, instead of always the chunk head. */
 function excerptAround(text: string, terms: Map<string, number>): string {
   if (text.length <= 600) return text;
@@ -484,4 +662,51 @@ function excerptAround(text: string, terms: Map<string, number>): string {
   }
   const start = Math.max(0, Math.min(text.length - 600, pos - 200));
   return (start > 0 ? '…' : '') + text.slice(start, start + 600) + (start + 600 < text.length ? '…' : '');
+}
+
+/** One row of the knowledge catalog: a document indexed in `.knowledge/`. */
+export interface KnowledgeDoc {
+  /** Manifest key with POSIX separators, e.g. `Hikcentral/ui-map.md`. */
+  doc: string;
+  /** First path segment of `doc` (the domain: Hikcentral / ISAPI / HikPartnerPro / …). */
+  prefix: string;
+  /** Text origin: a PDF extraction, or an ingested text doc. */
+  source: 'pdf' | 'text';
+  /** Characters of extracted text (absent on entries written before `chars`). */
+  chars?: number;
+  /** File name under `.knowledge/raw/`. */
+  extracted: string;
+}
+
+export interface KnowledgeCatalog {
+  /** Resolved `.knowledge` directory (or the default when none exists). */
+  dir: string;
+  /** True when a manifest was found and read. */
+  present: boolean;
+  docs: KnowledgeDoc[];
+}
+
+// searchManuals ranks the corpus but nothing lists it. An MCP resource that
+// lets a client *browse* what the knowledge base knows needs the catalog
+// itself, so read the manifest directly (no PDF/text parsing) and return one
+// row per document. Cheap and cache-free: the manifest is small.
+export function listKnowledgeDocs(opts: { docPrefix?: string; knowledgeDir?: string } = {}): KnowledgeCatalog {
+  const dir = resolveKnowledgeDir(opts.knowledgeDir);
+  const manifestPath = join(dir, 'manifest.json');
+  if (!existsSync(manifestPath)) return { dir, present: false, docs: [] };
+  let manifest: Record<string, { extracted?: string; chars?: number; source?: string }>;
+  try {
+    manifest = JSON.parse(readFileSync(manifestPath, 'utf-8')) as typeof manifest;
+  } catch {
+    return { dir, present: false, docs: [] };
+  }
+  const want = opts.docPrefix?.toLowerCase();
+  const docs: KnowledgeDoc[] = [];
+  for (const [key, meta] of Object.entries(manifest)) {
+    const doc = normKey(key);
+    if (want && !doc.toLowerCase().startsWith(want)) continue;
+    docs.push({ doc, prefix: doc.split('/')[0] ?? '', source: meta.source === 'text' ? 'text' : 'pdf', chars: meta.chars, extracted: meta.extracted ?? '' });
+  }
+  docs.sort((a, b) => a.doc.localeCompare(b.doc));
+  return { dir, present: true, docs };
 }

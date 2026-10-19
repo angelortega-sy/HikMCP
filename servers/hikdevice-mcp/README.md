@@ -21,7 +21,8 @@ No lo pongas en un cliente MCP compartido o accesible desde internet.
 
 ISAPI es una **segunda API, distinta del gateway**: vive en
 `http://<host>/ISAPI`, **puerto 80, HTTP plano** (no https) y autentica con
-**HTTP Digest MD5** en vez de HMAC. Sobre todo: **funciona aunque la plataforma
+**HTTP Digest MD5** —y, si el firmware lo desactiva, el **login de sesión** de
+ISAPI (cookie `WebSession`)— en vez de HMAC. Sobre todo: **funciona aunque la plataforma
 de gestión esté caída**. Por eso es un server independiente y no un tool más de
 hikcentral — la disponibilidad no debería depender de que el
 gestor esté vivo.
@@ -50,7 +51,7 @@ gestor esté vivo.
 | `hd_channel_search` | cámaras IP de la LAN que el grabador ve y aún no están en un canal (para adoptarlas con `hd_channel_add`). Lista vacía = respuesta válida, no error. **Tarda 6,4–7,5 s**: es el equipo quien reexplora la LAN, así que con el timeout por defecto (10 s) roza el límite; si caduca, sube `HIKDEVICE_TIMEOUT_MS` |
 | `hd_network_interfaces` | interfaces de red del equipo |
 | `hd_net_check` | **¿red o equipo?** TCP directo a grabador + cámaras (descubiertas por IP): `host_up` / `ports_closed` / `host_down` con `advice`. Un refused NO es host caído |
-| `hd_knowledge_search` | **sin equipo ni credenciales.** Búsqueda léxica offline en el corpus de manuales ISAPI local (`.knowledge/raw`): códigos de error, endpoints, enums. Si no hay corpus, dice cómo generarlo |
+| `hd_knowledge_search` | **sin equipo ni credenciales.** Búsqueda offline en el corpus de manuales ISAPI local (`.knowledge/raw`): códigos de error, endpoints, enums. Léxica (BM25) y, si el índice híbrido existe (`pnpm build-embeddings`), también semántica (embeddings ONNX locales). Si no hay corpus, dice cómo generarlo |
 | `hd_doctor` | **sin equipo ni credenciales.** Por qué no conecta este server, según la config que el proceso resolvió de verdad (no la del `.env` en disco): perfiles, `HIKDEVICE_PROFILES`, forma del host y si `HIKDEVICE_READONLY=1` está ocultando escrituras. `probe:true` añade un TCP al 80 y un `deviceInfo` autenticado, que separa "config mal" de "red caída" y distingue 403 (faltan permisos) de 401 (credenciales). Cada hallazgo trae su `fix`. Nunca imprime un valor de secreto |
 | `hd_event_capabilities` | qué tipos de evento soporta el equipo (el del laboratorio reporta 53) |
 | `hd_event_stream` | ventana de eventos en vivo (Arming Mode). Default `budgetMs: 12000` (cubre el heartbeat de ~10 s; con menos suele dar 0 eventos). `truncated: true` es el resultado **normal** |
@@ -128,9 +129,26 @@ HIKDEVICE_USER=...              # admin DEL GRABADOR
 HIKDEVICE_PASS=...
 HIKDEVICE_READONLY=1            # recomendado
 HIKDEVICE_TIMEOUT_MS=10000
+HIKDEVICE_AUTH=auto             # auto|digest|session (ver abajo)
 HIKDEVICE_SECRET_DIR=./secrets  # un archivo de credenciales por equipo
 HIKDEVICE_ENV_FILE=             # otro .env en vez del de la raíz
 ```
+
+**Auth (`HIKDEVICE_AUTH`, default `auto`).** La mayoría de firmwares hablan
+**HTTP Digest**. Algunos lo desactivan y solo aceptan el *login de sesión* de
+ISAPI (challenge + salt + iterations → SHA-256 → cookie `WebSession`).
+- `auto` — Digest y, **solo si el equipo no ofrece ningún challenge Digest**, cae
+  al login de sesión. Un equipo con Digest no paga ninguna petición extra y su
+  comportamiento es idéntico al de antes.
+- `digest` — solo Digest (como antes); nunca intenta una sesión.
+- `session` — solo cookie `WebSession`, aunque el equipo ofrezca Digest (para
+  firmware que ha roto el Digest).
+
+El mismo valor se puede fijar por equipo en `secrets/<alias>.env`
+(`HIKDEVICE_AUTH=session`) o en la raíz (`HIKDEVICE_PROFILE_<ALIAS>_AUTH=...`).
+La cookie se cachea 5 min y se comparte entre llamadas en paralelo; si el equipo
+la rechaza se vuelve a autenticar una vez. `hd_doctor` reporta la estrategia
+resuelta por equipo en el hallazgo `HD_AUTH_MODE`.
 
 Multi-equipo: un `secrets/<alias>.env` por equipo, selector `device` por
 llamada. Ver `secrets/README.example.md`. El hot-reload es por `mtime`: editar

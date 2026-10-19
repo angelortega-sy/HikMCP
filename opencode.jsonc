@@ -10,40 +10,32 @@
     // (verificado el 2026-09-30: los 3 servidores arrancaban en ~200 ms con la
     // config exacta de este archivo, y aun asi OpenCode no los reconectaba).
     "servers": {
-      "hikcentral": {
+      // UN SOLO punto de entrada: el umbrella (servers/hik-router-mcp) arranca
+      // los 3 servers Node (Artemis/ISAPI/HPP) y, si se declara, el server de UI
+      // (hikui/Playwright). Fusiona el catalogo y enruta cada llamada por nombre,
+      // API-first -> UI. Sustituye a las 4 entradas sueltas de antes: el cliente
+      // ve el producto completo (hc_* + hd_* + hpp_* + hikui_* + hik_*) sin tools
+      // duplicadas. Solo hay que reiniciar OpenCode tras cambiar este archivo.
+      "hikvision": {
         "type": "local",
-        "command": ["node", "servers/hikcentral-mcp/dist/index.js"],
+        "command": ["node", "servers/hik-router-mcp/dist/index.js"],
         "cwd": ".",
         "environment": {
-          // Credenciales: NO van aqui. El server las lee del .env de la raiz
-          // (git-ignored); el ambiente real del proceso manda sobre ese archivo.
+          // Credenciales: NO van aqui. Cada server hijo las lee del .env de la
+          // raiz o de secrets/<equipo>.env (git-ignored); hikui lee backend/.env.
           // Gateway on-prem lento (>10s por respuesta).
           "HIKCENTRAL_TIMEOUT_MS": "60000",
+          "HIKDEVICE_TIMEOUT_MS": "10000",
+          // Via UI (hikui/Playwright): el hijo Python es opt-in. Rutas absolutas
+          // porque vive en otro repo (Hikui-mcp). Para desactivar la UI, borra
+          // estas 2 variables: el umbrella arranca solo los 3 servers Node.
+          "HIKROUTER_HIKUI_PYTHON": "C:\\Users\\angel\\Documents\\Hikui-mcp\\backend\\venv\\Scripts\\python.exe",
+          "HIKROUTER_HIKUI_SERVER": "C:\\Users\\angel\\Documents\\Hikui-mcp\\servers\\hikui\\server.py",
           // TLS: NO se desactiva aqui (este archivo se versiona). Produccion:
           // NODE_EXTRA_CA_CERTS + HIKCENTRAL_CA_FILE con el PEM de tu CA.
           // Solo laboratorio con cert autofirmado: NODE_TLS_REJECT_UNAUTHORIZED=0
           // en tu .env local (git-ignored); selfcheck lo marca TLS_DISABLED.
         },
-      },
-      "hikdevice": {
-        "type": "local",
-        "command": ["node", "servers/hikdevice-mcp/dist/index.js"],
-        "cwd": ".",
-        "environment": {
-          // Credenciales: NO van aqui. El server las lee de secrets/<equipo>.env
-          // (git-ignored, un archivo por equipo) y de el .env raiz.
-          "HIKDEVICE_TIMEOUT_MS": "10000",
-        },
-      },
-      "hikpartnerpro": {
-        "type": "local",
-        "command": ["node", "servers/hikpartnerpro-mcp/dist/index.js"],
-        "cwd": ".",
-        // Credenciales: NO van aqui. El server las lee del .env de la raiz
-        // (git-ignored). Ojo: HPP_TIMEOUT_MS NO es configurable, es constante
-        // del cliente (10s).
-        // Unico server que sale a internet: sin red o sin token el arranque
-        // falla con "Connection closed" y este server desaparece del cliente.
       },
     },
   },

@@ -2,8 +2,8 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
-import { createHppClient, loadEnvFile, readHppConfig, redact, VERSION, type HppClient } from '@hikmcp/shared';
-import { runTool, deviceAddBody, knowledgeBody, siteHealthBody, defenceGetBody, defenceSetBody, webhookSaveBody, transparentBody, apiCallBody, doctorBody, isHppWriteTool, hppReadOnlyEnv } from './tools.js';
+import { createHppClient, loadEnvFile, readHppConfig, redact, toolAnnotations, VERSION, type HppClient } from '@hikmcp/shared';
+import { runTool, deviceAddBody, knowledgeBody, siteHealthBody, defenceGetBody, defenceSetBody, webhookSaveBody, transparentBody, apiCallBody, doctorBody, isHppAnnotationWriteTool, isHppWriteTool, hppReadOnlyEnv } from './tools.js';
 import { TOOL_NAMES } from './toolNames.js';
 
 // See hikcentral-mcp: clients spawn us without operator secrets, so a .env
@@ -36,17 +36,10 @@ function readHppConfigSafe(env: NodeJS.ProcessEnv) {
 }
 const getClient = (): HppClient => (client ??= createHppClient(readHppConfig(process.env)));
 
-const annFor = (name: string) => {
-  const isWrite = name === 'hpp_device_add' || name === 'hpp_defence_set' || name === 'hpp_webhook_save' || name === 'hpp_isapi_passthrough' || name === 'hpp_api_call';
-  const isLocal = name === 'hpp_knowledge_search';
-  return {
-    title: name,
-    readOnlyHint: !isWrite,
-    destructiveHint: isWrite,
-    idempotentHint: !isWrite,
-    openWorldHint: !isLocal,
-  };
-};
+// Annotation-write set lives in tools.ts (HPP_ANNOTATION_WRITE_TOOLS): curated
+// writes + the two hybrid passthroughs, so this can no longer drift from the
+// list a caller sees. hpp has no TOOL_DEFS (only TOOL_NAMES), hence the helper.
+const annFor = (name: string) => toolAnnotations(name, { write: isHppAnnotationWriteTool(name) });
 const wrap = (name: string, shape: Record<string, z.ZodTypeAny>, description: string) => {
   if (readOnly && isHppWriteTool(name)) return;
   server.tool(name, description, shape, annFor(name), async (args) => ({

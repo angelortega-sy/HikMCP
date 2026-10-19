@@ -1,12 +1,13 @@
 # AGENTS.md — HikMCP
 
-Monorepo pnpm: 3 servidores MCP independientes + `packages/shared/`.
+Monorepo pnpm: 3 servidores MCP independientes + `packages/shared/` + `servers/hik-router-mcp/` (umbrella que los multiplexa).
 
 | server | prefijo | speaks | blast-radius |
 |---|---|---|---|
 | `servers/hikcentral-mcp/` | `hc_*` (29) | gateway Artemis OpenAPI (HMAC) | puertas/PTZ/alarmas de un sitio |
 | `servers/hikpartnerpro-mcp/` | `hpp_*` (18) | HPP OpenAPI cloud (Bearer) | cuenta partner cloud |
-| `servers/hikdevice-mcp/` | `hd_*` (37) | ISAPI nativa del equipo (Digest, puerto 80) | disco/firmware: puede formatear |
+| `servers/hikdevice-mcp/` | `hd_*` (37) | ISAPI nativa del equipo (Digest + sesión `WebSession`, puerto 80) | disco/firmware: puede formatear |
+| `servers/hik-router-mcp/` | - (no añade tools) | multiplexa los 3 servers + `hikui` | ninguno propio: agrega catálogos y enruta por nombre |
 
 No unificar: auth, red y blast-radius distintos (on-prem vs cloud vs device). Cada server se instala solo si el cliente tiene esa tecnología.
 
@@ -23,16 +24,20 @@ Requiere Node >=22.12, pnpm 10.34.6. Orden de gates: `build -> lint -> check-ver
 pnpm install
 pnpm bootstrap                  # build + selfcheck (único comando de instalación)
 pnpm lint                       # solo check-no-secrets (bloquea .env/.pem/.key)
-pnpm check-versions             # VERSION == 5 manifests
+pnpm check-versions             # VERSION == 6 manifests
 pnpm verify-registration        # spawn real + tools/list vs TOOL_DEFS (sin creds)
 pnpm typecheck
-pnpm test                       # 721 tests (shared 277 + hpp 68 + hc 155 + hd 221)
+pnpm test                       # 776 tests (shared 320 + hpp 68 + hc 155 + hd 223 + router 10)
 pnpm selfcheck                  # 18 checks, sin secretos, exit 1 si hay errores
 pnpm add-device                 # ISAPI -> secrets/<alias>.env (600), nunca vía chat
 pnpm add-device --central | --hpp | --web | --list
 pnpm listen-events              # receptor push ISAPI en 0.0.0.0:8899 (nunca 127.0.0.1)
 pnpm setup-player               # diagnostico de visionado: que falta y el comando (no instala)
 pnpm setup-player --install     # unico comando que descarga: go2rtc a .cache/hikmcp/ (git-ignored)
+pnpm ingest-docs                # texto (.md/.txt/.json/.yaml) -> .knowledge/ (mismo corpus que los PDF)
+pnpm build-embeddings           # indice ONNX local (busqueda hibrida); descarga el modelo 1 vez, offline despues
+pnpm jarvis [--once|--watch SEC|--deep]  # monitor Fase 4: cliente MCP del umbrella, ronda read-only + alertas (.jarvis/, git-ignored)
+pnpm setup-clients                 # selector interactivo (clack): instala el umbrella en ~27 clientes MCP (json/toml/yaml, merge + .bak, sin secretos)
 ```
 
 Foco por paquete: `pnpm --filter @hikmcp/shared exec vitest run test/<file>.test.ts` · build de un server: `pnpm --filter @hikmcp/hikcentral-mcp build` (emite `dist/index.js`, el bin).
@@ -69,6 +74,7 @@ Foco por paquete: `pnpm --filter @hikmcp/shared exec vitest run test/<file>.test
 Fuente completa: `servers/hikcentral-mcp/LIMITACIONES.md`, `docs/LIMITACIONES-HIKVISION.md`. Lo que rompe diagnósticos si se olvida:
 
 - ISAPI devuelve **XML aunque pidas JSON** (`xmlToObject`/`parseIsapiBody` en `packages/shared/src/isapi.ts`). String `<...` se envía como `application/xml`. Contenedor vacío = `{}`.
+- **Auth ISAPI: dos estrategias** (`packages/shared/src/isapi.ts`). `HIKDEVICE_AUTH=auto|digest|session` (default `auto`, por equipo en `secrets/<alias>.env` o `HIKDEVICE_PROFILE_<ALIAS>_AUTH`). `auto` = **Digest MD5** y, **solo si el 401 no trae challenge Digest usable**, cae al **login de sesión** de ISAPI (`GET /Security/sessionLogin/capabilities` → SHA-256 `user+salt+pass` → `+challenge` → `iterations-2` rondas → `POST /Security/sessionLogin` → cookie `WebSession`). Un equipo con Digest no paga petición extra ni cambia de comportamiento. `digest` = como antes; `session` = solo cookie. Cookie cacheada 5 min, compartida entre llamadas paralelas, re-login una vez si el equipo la rechaza. `resetIsapiSessions()` (test) limpia el caché. `hd_doctor` lo reporta en `HD_AUTH_MODE`.
 - `online` ISAPI es **string** `"true"/"false"` (truthy); `status:2` en gateway = **offline** (y en móviles `0-online/1-offline`, semántica invertida). Usa `gatewayState()` / `channelState()` / `describeChannel()`.
 - **Permisos ISAPI: la UI miente.** Guest (5/23 permisos) responde igual que Operator (10/12 lecturas OK); solo Administrator desbloquea. Controles reales: nivel de cuenta + `READONLY=1`. Sonda: `node servers/hikdevice-mcp/scripts/probe-privileges.mjs <alias>`.
 - HTTP firmware: **403** = permiso denegado, **503** = no implementado o id inexistente (descubre el id real, no lo inventes), 404 casi nunca. Medido 2026-10-05 en V4.90.310: una ruta inventada (`/ISAPI/NoExiste/XYZ`) también da **403**, así que 403 no distingue "sin permiso" de "no existe" — las tools ACS reportan esa ambigüedad en vez de afirmar "no es ACS".
@@ -87,14 +93,15 @@ Fuente completa: `servers/hikcentral-mcp/LIMITACIONES.md`, `docs/LIMITACIONES-HI
 - `*_doctor` es una tool de **solo lectura y sin credenciales** a propósito: un doctor que necesita credenciales funcionantes no puede reportar que ese es el problema. Cada check devuelve un `DoctorFinding` con `fix`, nunca lanza, y `probe:true` es lo único que toca la red. Regla heredada de `doctor.mjs`: **un finding nombra variables, ficheros, hosts y conteos; jamás un valor**, para que la salida sea pegable en un ticket.
 - **Playback grabado en navegador, medido 2026-10-02 — LAS TRES VERDADES, no re-derivarlas**: (a) **HLS vivo del gateway funciona**: `curl` a la `live.m3u8` da **200** con `Access-Control-Allow-Origin: *` (Safari directo, el resto con el player de `hc_view_camera`); NO hace falta proxy. (b) **HLS grabado del gateway NO funciona en esta instalación**: devuelve la **misma URL cacheada** para ventanas distintas (ayer 15:30 y hoy 06:21 → token idéntico) y esa URL da **404** (`Server: Media`, cuerpo vacío). El campo `list` de `hc_video_playback_urls` **sí** es correcto (3 tramos, ~1.06 GB, mismas horas que el grabador). Es un defecto del gateway, no del MCP, y la tool lo reporta sin inventarse nada: **nunca prometas que el m3u8 grabado existe**. (c) **El puente go2rtc sirve el vivo pero no el playback grabado de este firmware** (V4.90.310): `/Streaming/channels/801` → `medias=2` sin errores; `/Streaming/tracks/801/?starttime=…` → bucle de `size 1400 < 2564: RTP header size insufficient for extension`. No es red ni el H.265 (el vivo también es H.265 y sí negocia): es una extensión RTP propietaria del grabador en la ruta de playback. Además: `/api/frame.jpeg` **shella a `ffmpeg`** (no lo tiene esta máquina) y el HLS se sirve en el **puerto de la API** (`/api/stream.m3u8?src=<nombre>`), no en el listener `hls`. Guía: `docs/GUIA-VISIONADO.md`; detalle en `LIMITACIONES.md` §13-§14.
 - `pnpm setup-player` **sin argumentos es diagnóstico**, no instalador (solo `--install` descarga). `findBridge()` en `packages/shared/src/bridge.ts` es el ÚNICO sitio que responde "¿hay go2rtc?" y lo comparten el script y `hd_doctor` para que no puedan discrepar. El doctor reporta `HD_NO_PLAYBACK_BRIDGE` como **info** (no warn) porque un aviso en cada instalación enseña a ignorar los avisos, y solo importa si la cámara no está en el gateway. La descarga **exige sha256 verificado** (`BRIDGE_LOCK` en `packages/shared/src/bridgeLock.ts`): go2rtc **no publica `checksums.txt`** (medido, la URL da 404), así que el pin es **TOFU** — detecta descarga truncada/zip corrupto/asset cambiado, **no** un upstream comprometido. Sin hash para tu plataforma, `install()` **rechaza** salvo `--allow-unverified`.
-- Knowledge es **BM25 léxico**, no semántico (`packages/shared/src/know/search.ts`): pliega acentos, stemming ligero ES/EN y mapa `SYNONYMS` ES→EN del dominio; un código exacto sigue rankeando primero. Devuelve `hits[]` + `endpoints[]` (hc/hpp desde el catálogo, responde sin corpus; hd extrae `/ISAPI/...` de los manuales con `isapiRoutes:true`). `docPrefix` compara contra la clave normalizada (`\`→`/`, sin `doc/`). Descubrimiento: `cwd` → `import.meta.url`, exige `manifest.json`, override `HIKMCP_KNOWLEDGE_DIR`.
+- Knowledge: **BM25 léxico + híbrido semántico opcional** (`packages/shared/src/know/{search,embeddings}.ts`). El léxico pliega acentos, stemming ligero ES/EN y mapa `SYNONYMS` ES→EN del dominio; un código exacto sigue rankeando primero. El híbrido (`pnpm build-embeddings`) añade embeddings ONNX **locales y offline** (`@huggingface/transformers` como **optionalDependency**) y fusiona ambos rankings con **RRF**. Es **auto y aditivo**: solo actúa si existe `.knowledge/embeddings/index-*.bin` con el `fingerprint` del corpus y el encoder está instalado; si no, BM25 puro (`mode:'bm25'`). `HIKMCP_EMBED=0` lo apaga; `HIKMCP_EMBED_MODEL` (default **multilingüe**: preguntas ES, manuales EN), `HIKMCP_EMBED_DTYPE`, `HIKMCP_EMBED_ENDPOINT` (mirror cuando `cdn-lfs.huggingface.co` no resuelve). El modelo se carga de `.knowledge/embeddings/models` con `allowRemoteModels=false`. Devuelve `hits[]` + `endpoints[]` + `mode`. `embeddingIndexStatus()` dice si el índice existe y está fresco; el doctor (`pnpm selfcheck`, dentro de `pnpm bootstrap`) lo reporta como `HYBRID_INDEX` / `HYBRID_STALE` / `HYBRID_NONE` / `HYBRID_OFF`, para que un índice ausente o desfasado salga como finding en vez de degradar en silencio a BM25. `docPrefix` compara contra la clave normalizada (`\`→`/`, sin `doc/`). Descubrimiento: `cwd` → `import.meta.url`, exige `manifest.json`, override `HIKMCP_KNOWLEDGE_DIR`.
 
 ## Fuentes de verdad
 
-- `doc/doc/Hikcentral/openapi-api.yaml` (234 endpoints, no OAS estándar, todo POST). **`doc/` está git-ignored** (local, en esta máquina con doble `doc/doc/`): un clon no tiene PDFs ni YAML.
+- `doc/Hikcentral/openapi-api.yaml` (234 endpoints, no OAS estándar, todo POST). **`doc/` está git-ignored** (local): un clon no tiene PDFs ni YAML. En esta máquina los binarios del HPNetSDK (Win32/Win64, ~204 MB) se **purgaron el 2026-10-16** por ser SDK nativo fuera de alcance; solo quedan los PDFs de referencia (`doc/` pasó de ~341 MB a ~137 MB).
 - Catálogo de endpoints: `node scripts/build-endpoint-catalog.mjs` → `packages/shared/src/catalog/{hc,hpp}Endpoints.ts` (**generado y versionado**, para que las passthrough funcionen en un clon). hc desde el YAML, hpp desde `.knowledge/raw/Hik-Partner Pro OpenAPI*.txt` (corre antes `extract-manuals.py`). `classify()` es heurística por nombre/segmento; la duda cae en escritura.
-- `VERSION` en `packages/shared/src/version.ts` + `pnpm check-versions` (5 manifests deben coincidir). Semver: 1.1.0 feature, 1.0.1 fix/docs, 2.0.0 breaking.
-- Specs/planes: `docs/superpowers/`. Corpus: `scripts/extract-manuals.py` -> `.knowledge/` (git-ignored).
+- Catálogo ISAPI (**aumento, nunca gate**): `node scripts/build-isapi-catalog.mjs` → `packages/shared/src/catalog/isapiEndpoints.ts` (generado desde los PDFs ISAPI de `.knowledge/`, corre antes `extract-manuals.py`). `hd_isapi_call` lo usa para clasificar read/write y sugerir rutas cercanas (`known`/`suggest`); **la denylist sigue siendo la puerta**.
+- `VERSION` en `packages/shared/src/version.ts` + `pnpm check-versions` (6 manifests deben coincidir). Semver: 1.1.0 feature, 1.0.1 fix/docs, 2.0.0 breaking.
+- Specs/planes: `docs/superpowers/`. Corpus: `scripts/extract-manuals.py` -> `.knowledge/` (git-ignored). Índice híbrido (opcional): `pnpm build-embeddings` -> `.knowledge/embeddings/` (git-ignored).
 - `doc/doc/HikConnect/` (OpenAPI de Hik-Connect for Teams) está extraído en `.knowledge` con prefijo `HikConnect`. Ningún `*_knowledge_search` lo consulta: no es HikCentral ni Hik-Partner Pro.
 
 ## Diagnóstico rápido

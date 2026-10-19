@@ -10,7 +10,7 @@ cliente de red.
 | `servers/hikcentral-mcp` | HikCentral Professional (on-prem) | Artemis OpenAPI, HMAC | 29 `hc_*` (21 read + 7 write + `hc_api_call`) | V3.1.0.0 |
 | `servers/hikpartnerpro-mcp` | Hik-Partner Pro (cloud) | OpenAPI V2.15.500, Bearer | 18 `hpp_*` (13 read + 4 write + `hpp_api_call`) | gateway real |
 | `servers/hikdevice-mcp` | ISAPI nativa del grabador | Digest MD5, HTTP puerto 80 | 37 `hd_*` (26 read + 10 write + `hd_isapi_call`) | V4.90.310 |
-| `packages/shared` | - | - | - | 721 tests en total |
+| `packages/shared` | - | - | - | 776 tests en total |
 
 ## Todo lo que expone la API, no solo lo curado
 
@@ -297,6 +297,63 @@ Guía paso a paso con comandos (cwd, restart del servicio, las dos rutas de
 config de Claude Desktop clásico vs Store, y tabla de síntomas):
 `docs/CONEXION-CLIENTES.md`.
 
+## Uso junto con Hikui-mcp (automatización de la UI web)
+
+Estos tres servers cubren lo que la **API** expone. Hay una parte de HikCentral que
+solo vive en la **interfaz web** y no tiene endpoint: grabación cuando el playback
+falla con **code 140**, alta de dispositivos por *Online Device*, la configuración
+ISAPI del equipo desde la propia web, alarmas, etc. Para eso está **`Hikui-mcp`**:
+un repo aparte, en **Python + Playwright**, que maneja HikCentral como lo haría una
+persona (navegador *headed*) y expone **59 tools `hik_*`** — `hik_ui_open` /
+`hik_ui_click` / `hik_ui_fill` para navegar y rellenar, `hik_ui_recording` para la
+grabación, `hik_ui_add_device` para el alta, y el diagnóstico masivo
+**`hik_diagnose_all`** + **`hik_repair_run`** (barrido de equipos y cámaras offline,
+y plan de reparación por síntoma o `code 140`).
+
+No es un cuarto server de este monorepo: es **otro runtime** (Python, no Node) y
+otra credencial (la de la web), así que **HikMCP sigue siendo 3 servers Node
+independientes y no se fusiona con Python**. Lo que comparten es el **cliente MCP**:
+opencode/Claude los agrega de forma nativa y el agente ve las tools de los dos.
+
+### Cómo registrarlo (ya está en el `opencode.jsonc`)
+
+La entrada `hikui` ya viene en el `opencode.jsonc` de la raíz (cuarta entrada, tras
+`hikcentral` / `hikdevice` / `hikpartnerpro`):
+
+```jsonc
+"hikui": {
+  "type": "local",
+  "command": [
+    "C:\\Users\\angel\\Documents\\Hikui-mcp\\backend\\venv\\Scripts\\python.exe",
+    "C:\\Users\\angel\\Documents\\Hikui-mcp\\servers\\hikui\\server.py"
+  ],
+  "cwd": "C:\\Users\\angel\\Documents\\Hikui-mcp\\servers\\hikui"
+}
+```
+
+Requiere la venv de `Hikui-mcp` (`backend/venv`, con Playwright + Chromium) y sus
+credenciales de la web en `Hikui-mcp/backend/.env` (nunca en este archivo). Ajusta
+las rutas si tu clon de `Hikui-mcp` no está en esa carpeta.
+
+### Cómo se usan juntos: API primero, UI cuando la API no llega
+
+Los **4 servers conviven**: `hc_*` (gateway Artemis), `hd_*` (ISAPI nativa), `hpp_*`
+(cloud) **y** `hik_*` (UI web). El agente decide el salto:
+
+1. **Artemis / ISAPI primero** (`hc_*` / `hd_*`): rápido, estructurado, sin navegador.
+2. **UI (`hik_*`) cuando la API no lo cubre o falla**: grabación (code 140),
+   alta de dispositivos por *Online Device*, configuración ISAPI desde la web,
+   alarmas.
+3. El handoff lo cierra **`hik_diagnose_all`** (barrido masivo) y **`hik_repair_run`**
+   (plan de reparación con pasos marcados `gated`).
+
+Instalar `hikui` **no rompe** a los otros tres: solo añade tools al cliente. Y al
+revés: registrar los 3 Node después tampoco afecta a `Hikui-mcp`.
+
+> En corto: **HikMCP es la vía API (rápida y acotada); `Hikui-mcp` es la vía UI (la
+> que hace las peticiones sobre la plataforma cuando la API no llega)**. Juntos
+> cubren HikCentral entero.
+
 ## Modelo de seguridad
 
 - **Solo lectura por defecto.** `HIKCENTRAL_READONLY=1`, `HIKDEVICE_READONLY=1`
@@ -363,7 +420,7 @@ packages/shared/            auth (HMAC, Digest), paging, audit, redacción, XML 
 packages/shared/src/catalog/ catálogo de endpoints hc/hpp (generado, versionado)
 servers/hikcentral-mcp/     29 tools  · README + LIMITACIONES + APENDICE-A
 servers/hikpartnerpro-mcp/  18 tools  · alta de equipo, armado, webhook, ISAPI remoto
-servers/hikdevice-mcp/      27 tools  · canales, eventos push, video grabado y SMART test/reboot
+servers/hikdevice-mcp/      37 tools  · canales, eventos push, video grabado y SMART test/reboot
 secrets/                    credenciales por equipo (git-ignored)
 doc/                        PDFs del fabricante + el OpenAPI de HikCentral (git-ignored, local)
 .cursor/mcp.json            los tres servers para Cursor (sin credenciales)

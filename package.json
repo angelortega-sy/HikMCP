@@ -3,7 +3,9 @@
   "version": "1.10.0",
   "license": "Apache-2.0",
   "packageManager": "pnpm@10.34.6",
-  "engines": { "node": ">=22.12" },
+  "engines": {
+    "node": ">=22.12"
+  },
   "scripts": {
     "bootstrap": "pnpm -r --if-present build && pnpm selfcheck",
     "check-versions": "node scripts/check-versions.mjs",
@@ -11,9 +13,17 @@
     "add-device": "node scripts/add-device.mjs",
     "listen-events": "node scripts/listen-events.mjs",
     "setup-player": "node scripts/setup-player.mjs",
+    "ingest-docs": "node scripts/ingest-docs.mjs",
+    "build-embeddings": "node scripts/build-embeddings.mjs",
+    "jarvis": "node scripts/jarvis.mjs",
+    "setup-clients": "node scripts/setup-clients.mjs",
     "verify-registration": "node scripts/verify-registration.mjs",
     "lint": "node scripts/check-no-secrets.mjs",
     "typecheck": "pnpm -r --if-present typecheck",
     "test": "pnpm -r --if-present test"
+  },
+  "devDependencies": {
+    "@clack/prompts": "^1.8.1",
+    "yaml": "^2.9.1"
   }
 }

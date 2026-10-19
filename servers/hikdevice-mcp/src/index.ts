@@ -2,7 +2,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
-import { createDeviceProfileLoader, loadEnvFile, redact, VERSION, type DeviceProfile } from '@hikmcp/shared';
+import { createDeviceProfileLoader, loadEnvFile, redact, toolAnnotations, VERSION, type DeviceProfile } from '@hikmcp/shared';
 import { TOOL_DEFS, acsDoorOpenBody, acsEventsBody, acsUserAddBody, acsUsersBody, channelAddBody, channelMoveBody, channelRemoveBody, channelSearchBody, doctorBody, eventStreamBody, eventSubscribeBody, eventTriggerSetBody, eventWatchBody, healthBody, httpHostSetBody, httpHostTestBody, httpHostsBody, isapiCallBody, knowledgeBody, lanScanBody, netCheckBody, rebootBody, runTool, smartBody, videoSearchBody, visibleTools } from './tools.js';
 
 // MCP clients spawn us with their own environment, which usually lacks operator
@@ -33,18 +33,10 @@ const server = new McpServer({ name: 'hikdevice-mcp', version: VERSION });
 // single device it is accepted and ignored (default).
 const dev = { device: z.string().optional() };
 const annFor = (name: string) => {
+  // A hybrid tool reads or writes depending on the request, so toolAnnotations
+  // counts it as a write: it will not advertise readOnlyHint.
   const def = TOOL_DEFS.find((t) => t.name === name);
-  // A hybrid tool reads or writes depending on the request, so it must not
-  // advertise readOnlyHint: clients use that hint to skip the approval prompt.
-  const isWrite = (def?.write ?? false) || (def as { hybrid?: boolean } | undefined)?.hybrid === true;
-  const isLocal = name.endsWith('_knowledge_search');
-  return {
-    title: name,
-    readOnlyHint: !isWrite,
-    destructiveHint: isWrite,
-    idempotentHint: !isWrite,
-    openWorldHint: !isLocal,
-  };
+  return toolAnnotations(name, { write: def?.write, hybrid: (def as { hybrid?: boolean } | undefined)?.hybrid });
 };
 // `description` defaults to the one in TOOL_DEFS, so the catalogue text lives in
 // the same list as the write flag and cannot drift from it. Passing one here is

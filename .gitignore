@@ -15,3 +15,7 @@ doc/
 # Sólo se commitea secrets/README.example.md, nunca un *.env de este directorio.
 secrets/*.env
 API-DOCS/
+# Estado y log del monitor Jarvis (pnpm jarvis). Local por definicion.
+.jarvis/
+# Config MCP local de VS Code (pnpm setup-clients, rutas absolutas por maquina).
+.vscode/

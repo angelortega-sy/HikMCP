@@ -2,19 +2,23 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   createDeviceProfileLoader,
   digestResponse,
   HcError,
   isapiGet,
   isapiPost,
+  normalizeAuthMode,
   normalizeDeviceKind,
   parseDigestChallenge,
   parseIsapiBody,
+  parseSessionLoginCap,
   readDeviceProfiles,
   readDeviceSecretDir,
+  resetIsapiSessions,
   resolveDeviceProfile,
+  sessionPasswordDigest,
   xmlToObject,
   type DeviceConfig,
 } from '../src/index.js';
@@ -62,6 +66,10 @@ async function caught(fn: () => unknown | Promise<unknown>): Promise<HcError> {
   }
   throw new Error('expected the call to throw, but it returned normally');
 }
+
+// The web-session cookie cache is module-level and shared across cases, so clear
+// it before every test: a cached login must never leak into the next case.
+beforeEach(() => resetIsapiSessions());
 
 describe('parseDigestChallenge', () => {
   it('returns null when the header is missing', () => {
@@ -228,6 +236,234 @@ describe('isapiGet: error mapping', () => {
   });
 });
 
+// --- ISAPI web session: the second auth strategy ---------------------------
+
+const sha256hex = (s: string) => createHash('sha256').update(s, 'utf8').digest('hex');
+
+/** A realistic step-1 `<SessionLoginCap>` body, as the device sends it. */
+const capXml = (over: { iterations?: string; isIrreversible?: string } = {}) => {
+  const f = { sessionID: 'SID-1', challenge: 'CH-1', salt: 'SALT-1', iterations: '100', isIrreversible: 'true', ...over };
+  return '<?xml version="1.0" encoding="UTF-8"?>'
+    + `<SessionLoginCap version="2.0"><sessionID>${f.sessionID}</sessionID><challenge>${f.challenge}</challenge>`
+    + `<iterations>${f.iterations}</iterations><isIrreversible>${f.isIrreversible}</isIrreversible>`
+    + `<salt>${f.salt}</salt><sessionIDVersion>2</sessionIDVersion></SessionLoginCap>`;
+};
+
+interface SessionCall { method: string; url: string; cookie: string | null; authorization: string | null; body: string | null; }
+
+/**
+ * A device whose firmware dropped the Digest challenge: every unauthenticated
+ * call answers 401 with no usable Digest challenge, so `auto` must fall back to
+ * the sessionLogin handshake and then carry the WebSession cookie. Records every
+ * call so a test can assert the wire shape.
+ */
+function sessionDevice(opts: { rejectLogin?: boolean; noCookie?: boolean; expireOnce?: boolean } = {}) {
+  const calls: SessionCall[] = [];
+  let expiring = Boolean(opts.expireOnce);
+  const fn = vi.fn(async (url: string, init: RequestInit) => {
+    const headers = (init.headers ?? {}) as Record<string, string>;
+    calls.push({
+      method: init.method ?? 'GET', url,
+      cookie: headers.Cookie ?? null, authorization: headers.Authorization ?? null,
+      body: typeof init.body === 'string' ? init.body : null,
+    });
+    if (url.includes('/Security/sessionLogin/capabilities')) {
+      return new Response(capXml(), { status: 200, headers: { 'content-type': 'application/xml' } });
+    }
+    if (url.includes('/Security/sessionLogin')) {
+      if (opts.rejectLogin) return new Response(null, { status: 401 });
+      if (opts.noCookie) return new Response(null, { status: 200 });
+      return new Response(null, { status: 200, headers: { 'set-cookie': 'WebSession=abc123; Path=/; HttpOnly' } });
+    }
+    if (headers.Cookie === 'WebSession=abc123') {
+      if (expiring) { expiring = false; return new Response(null, { status: 401 }); }
+      return jsonResponse({ ok: true });
+    }
+    return new Response(null, { status: 401, headers: { 'www-authenticate': 'Basic realm="r1"' } });
+  });
+  return { fn, calls };
+}
+
+describe('normalizeAuthMode', () => {
+  it('defaults empty, unknown and missing values to auto', () => {
+    expect(normalizeAuthMode(undefined)).toBe('auto');
+    expect(normalizeAuthMode('')).toBe('auto');
+    expect(normalizeAuthMode('whatever')).toBe('auto');
+  });
+
+  it('accepts the canonical names and the spellings an operator reaches for', () => {
+    expect(normalizeAuthMode('digest')).toBe('digest');
+    expect(normalizeAuthMode('MD5')).toBe('digest');
+    expect(normalizeAuthMode('basic')).toBe('digest');
+    expect(normalizeAuthMode('session')).toBe('session');
+    expect(normalizeAuthMode(' WebSession ')).toBe('session');
+    expect(normalizeAuthMode('cookie')).toBe('session');
+    expect(normalizeAuthMode('auto')).toBe('auto');
+  });
+});
+
+describe('sessionPasswordDigest', () => {
+  const input = { user: 'admin', pass: 'pw', challenge: 'CH', salt: 'SALT', iterations: 4 };
+
+  it('walks the irreversible chain modern firmware expects', () => {
+    // Recomputed with the raw primitive so the chain is checked against the
+    // spec, not against itself.
+    let h = sha256hex('admin' + 'SALT' + 'pw');
+    h = sha256hex(h + 'CH');
+    h = sha256hex(h);
+    h = sha256hex(h);
+    expect(sessionPasswordDigest({ ...input, isIrreversible: true })).toBe(h);
+  });
+
+  it('walks the legacy reversible chain when the device says so', () => {
+    let h = sha256hex('pw') + 'CH';
+    h = sha256hex(h); h = sha256hex(h); h = sha256hex(h);
+    expect(sessionPasswordDigest({ ...input, isIrreversible: false })).toBe(h);
+  });
+
+  it('treats a missing isIrreversible flag as modern firmware', () => {
+    expect(sessionPasswordDigest(input)).toBe(sessionPasswordDigest({ ...input, isIrreversible: true }));
+  });
+
+  it('refuses an absurd iteration count instead of hanging or silently no-oping', () => {
+    expect(() => sessionPasswordDigest({ ...input, iterations: 0 })).toThrow(HcError);
+    expect(() => sessionPasswordDigest({ ...input, iterations: -3 })).toThrow(HcError);
+    expect(() => sessionPasswordDigest({ ...input, iterations: 100_000_000 })).toThrow(/iterations/);
+    expect(() => sessionPasswordDigest({ ...input, iterations: Number.NaN })).toThrow(HcError);
+  });
+});
+
+describe('parseSessionLoginCap', () => {
+  it('reads the flat object xmlToObject produces', () => {
+    const cap = parseSessionLoginCap(xmlToObject(
+      '<SessionLoginCap><sessionID>S</sessionID><challenge>C</challenge><iterations>100</iterations><isIrreversible>true</isIrreversible><salt>Z</salt><sessionIDVersion>2</sessionIDVersion></SessionLoginCap>',
+    ));
+    expect(cap).toEqual({ sessionID: 'S', challenge: 'C', salt: 'Z', iterations: 100, isIrreversible: true, sessionIDVersion: 2 });
+  });
+
+  it('treats a missing flag as modern firmware and honours an explicit false', () => {
+    expect(parseSessionLoginCap({ sessionID: 'S', challenge: 'C', salt: 'Z', iterations: 10 })?.isIrreversible).toBe(true);
+    expect(parseSessionLoginCap({ sessionID: 'S', challenge: 'C', salt: 'Z', iterations: 10, isIrreversible: 'false' })?.isIrreversible).toBe(false);
+  });
+
+  it('returns null for an empty or incomplete body', () => {
+    expect(parseSessionLoginCap({})).toBeNull();
+    expect(parseSessionLoginCap({ sessionID: 'S' })).toBeNull();
+    expect(parseSessionLoginCap(null)).toBeNull();
+  });
+});
+
+describe('isapiRequest: ISAPI web session fallback', () => {
+  it('falls back to a web session when the device offers no Digest challenge (auto)', async () => {
+    const { fn, calls } = sessionDevice();
+    await expect(isapiGet(cfg, '/System/deviceInfo', fn)).resolves.toEqual({ ok: true });
+
+    const caps = calls.find((c) => c.url.includes('sessionLogin/capabilities'));
+    expect(caps?.method).toBe('GET');
+    expect(caps?.url).toContain('username=admin');
+    const login = calls.find((c) => c.method === 'POST');
+    expect(login?.url).toContain('/Security/sessionLogin');
+    const retried = calls.at(-1)!;
+    // The retry carries the cookie and never a Digest Authorization header.
+    expect(retried.cookie).toBe('WebSession=abc123');
+    expect(retried.authorization).toBeNull();
+  });
+
+  it('sends the hashed password, never the raw one', async () => {
+    const { fn, calls } = sessionDevice();
+    await isapiGet(cfg, '/System/deviceInfo', fn);
+    const login = calls.find((c) => c.method === 'POST')!;
+    expect(login.body).toContain('<userName>admin</userName>');
+    expect(login.body).toContain('<sessionID>SID-1</sessionID>');
+    expect(login.body).not.toContain(cfg.pass);
+    const expected = sessionPasswordDigest({ user: 'admin', pass: cfg.pass, challenge: 'CH-1', salt: 'SALT-1', iterations: 100, isIrreversible: true });
+    expect(login.body).toContain(`<password>${expected}</password>`);
+  });
+
+  it('keeps using Digest when a challenge is offered, adding no extra request (auto)', async () => {
+    const { fn, seen } = twoLegFetch('Digest realm="r1", qop="auth", nonce="n1"');
+    await isapiGet(cfg, '/System/deviceInfo', fn);
+    expect(fn).toHaveBeenCalledTimes(2);
+    expect(seen).toHaveLength(2);
+    expect(seen[1]).toMatch(/^Digest /);
+  });
+
+  it('forces the web session when auth is "session", even with a Digest challenge', async () => {
+    let sawAuthorization = false;
+    const fn = vi.fn(async (url: string, init: RequestInit) => {
+      const headers = (init.headers ?? {}) as Record<string, string>;
+      if (headers.Authorization) sawAuthorization = true;
+      if (url.includes('/Security/sessionLogin/capabilities')) return new Response(capXml(), { status: 200, headers: { 'content-type': 'application/xml' } });
+      if (init.method === 'POST') return new Response(null, { status: 200, headers: { 'set-cookie': 'WebSession=zzz; Path=/' } });
+      if (headers.Cookie === 'WebSession=zzz') return jsonResponse({ ok: true });
+      return new Response(null, { status: 401, headers: { 'www-authenticate': 'Digest realm="r1", qop="auth", nonce="n1"' } });
+    });
+    await expect(isapiGet({ ...cfg, auth: 'session' }, '/System/deviceInfo', fn)).resolves.toEqual({ ok: true });
+    expect(sawAuthorization).toBe(false);
+  });
+
+  it('never attempts a session when auth is "digest"', async () => {
+    const seen: string[] = [];
+    const fn = vi.fn(async (url: string) => {
+      seen.push(url);
+      return new Response(null, { status: 401, headers: { 'www-authenticate': 'Basic realm="r1"' } });
+    });
+    const err = await caught(() => isapiGet({ ...cfg, auth: 'digest' }, '/System/deviceInfo', fn));
+    expect(err.code).toBe('AUTH');
+    expect(seen.some((u) => u.includes('sessionLogin'))).toBe(false);
+  });
+
+  it('caches the session across calls instead of logging in every time', async () => {
+    const { fn, calls } = sessionDevice();
+    await isapiGet(cfg, '/System/deviceInfo', fn);
+    await isapiGet(cfg, '/System/deviceInfo', fn);
+    expect(calls.filter((c) => c.method === 'POST')).toHaveLength(1);
+  });
+
+  it('re-logs in once when the cached session is rejected', async () => {
+    const { fn, calls } = sessionDevice({ expireOnce: true });
+    await expect(isapiGet(cfg, '/System/deviceInfo', fn)).resolves.toEqual({ ok: true });
+    expect(calls.filter((c) => c.method === 'POST')).toHaveLength(2);
+  });
+
+  it('reports a rejected session login as AUTH without echoing the password', async () => {
+    const { fn } = sessionDevice({ rejectLogin: true });
+    const err = await caught(() => isapiGet(cfg, '/System/deviceInfo', fn));
+    expect(err.code).toBe('AUTH');
+    expect(err.message).not.toContain(cfg.pass);
+  });
+
+  it('reports a login that returns no cookie as AUTH', async () => {
+    const { fn } = sessionDevice({ noCookie: true });
+    const err = await caught(() => isapiGet(cfg, '/System/deviceInfo', fn));
+    expect(err.code).toBe('AUTH');
+  });
+
+  it('reports a device that refuses the session challenge as AUTH', async () => {
+    const fn = vi.fn(async (url: string, init: RequestInit) => {
+      const headers = (init.headers ?? {}) as Record<string, string>;
+      if (url.includes('capabilities')) return new Response(null, { status: 403 });
+      if (headers.Cookie) return jsonResponse({ ok: true });
+      return new Response(null, { status: 401, headers: { 'www-authenticate': 'Basic realm="r1"' } });
+    });
+    const err = await caught(() => isapiGet(cfg, '/System/deviceInfo', fn));
+    expect(err.code).toBe('AUTH');
+  });
+
+  it('reads HIKDEVICE_AUTH from the env and a per-profile override', () => {
+    const base = { HIKDEVICE_HOST: '1.2.3.4', HIKDEVICE_USER: 'admin', HIKDEVICE_PASS: 'p' };
+    expect(readDeviceProfiles({ ...base, HIKDEVICE_AUTH: 'session' })[0].auth).toBe('session');
+    const many = readDeviceProfiles({
+      ...base,
+      HIKDEVICE_AUTH: 'session',
+      HIKDEVICE_PROFILES: 'lab',
+      HIKDEVICE_PROFILE_LAB_HOST: '10.0.0.1', HIKDEVICE_PROFILE_LAB_USER: 'u', HIKDEVICE_PROFILE_LAB_PASS: 'p',
+      HIKDEVICE_PROFILE_LAB_AUTH: 'digest',
+    });
+    expect(many.find((p) => p.name === 'lab')?.auth).toBe('digest');
+  });
+});
+
 describe('readDeviceProfiles', () => {
   const base = { HIKDEVICE_HOST: '1.2.3.4', HIKDEVICE_USER: 'admin', HIKDEVICE_PASS: 'p' };
 
@@ -346,6 +582,13 @@ describe('readDeviceSecretDir (one credential file per device)', () => {
     const profiles = createDeviceProfileLoader({ HIKDEVICE_SECRET_DIR: dir }, dir).load();
     expect(profiles.find((p) => p.name === 'nvr')?.kind).toBe('nvr');
     expect(profiles.find((p) => p.name === 'cam')?.kind).toBe('camera');
+  });
+
+  it('parses HIKDEVICE_AUTH (and the short AUTH) into the profile', () => {
+    seed({ 'lab.env': 'HIKDEVICE_USER=u\nHIKDEVICE_PASS=p\nHIKDEVICE_HOST=10.0.0.1\nHIKDEVICE_AUTH=session' });
+    expect(readDeviceSecretDir(dir).entries[0].auth).toBe('session');
+    const profiles = createDeviceProfileLoader({ HIKDEVICE_SECRET_DIR: dir }, dir).load();
+    expect(profiles.find((p) => p.name === 'lab')?.auth).toBe('session');
   });
 
   it('normalizes kind synonyms (camara -> camera) without throwing', () => {

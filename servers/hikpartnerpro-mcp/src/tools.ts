@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { auditLog, blankDeclaredValues, capPayload, fetchPage, findHppEndpoint, Findings, HPP_ENDPOINTS, HppError, nearestPaths, readonlyFinding, searchManuals, type HppClient, type HppEndpoint } from '@hikmcp/shared';
+import { auditLog, blankDeclaredValues, capPayload, doctorNote, fetchPage, findHppEndpoint, Findings, HPP_ENDPOINTS, HppError, nearestPaths, readonlyFinding, searchManualsHybrid, type HppClient, type HppEndpoint } from '@hikmcp/shared';
 import { pollEvents } from './events.js';
 
 export interface RunToolDeps { client: HppClient | null; readOnly?: boolean; }
@@ -14,6 +14,12 @@ export interface RunToolDeps { client: HppClient | null; readOnly?: boolean; }
 // runTool rejects any method other than GET.
 export const HPP_WRITE_TOOLS = ['hpp_device_add', 'hpp_defence_set', 'hpp_webhook_save'] as const;
 export const isHppWriteTool = (name: string): boolean => (HPP_WRITE_TOOLS as readonly string[]).includes(name);
+// Annotation-write set: the curated writes PLUS the two passthroughs. They are
+// hybrid (GET stays a read, the other verbs write), so clients must not be told
+// they are read-only and skip the approval prompt. Kept separate from the
+// READONLY gate above, which keeps hpp_isapi_passthrough registered for GET.
+export const HPP_ANNOTATION_WRITE_TOOLS = [...HPP_WRITE_TOOLS, 'hpp_isapi_passthrough', 'hpp_api_call'] as const;
+export const isHppAnnotationWriteTool = (name: string): boolean => (HPP_ANNOTATION_WRITE_TOOLS as readonly string[]).includes(name);
 export const hppReadOnlyEnv = (env: NodeJS.ProcessEnv): boolean => /^(1|true|yes)$/i.test(env.HPP_READONLY ?? '');
 
 export const cameraListBody = z.object({ deviceSerial: z.string().min(1) });
@@ -118,7 +124,7 @@ export function resolveApiCall(path: string): HppEndpoint {
 // catalog. probe is off by default: the question is answerable offline.
 export const doctorBody = z.object({ probe: z.boolean().default(false) });
 
-const DOCTOR_NOTE = 'This tool never contacts the cloud unless probe:true, and never prints a secret value. Its output is safe to paste into a ticket.';
+const DOCTOR_NOTE = doctorNote('cloud');
 
 /**
  * Every check is a finding, never a throw. A doctor that crashes on the broken
@@ -191,7 +197,7 @@ export async function runTool(name: string, args: Record<string, unknown>, deps:
     // work with zero credentials, so it never needs a client.
     if (name === 'hpp_knowledge_search') {
       const p = knowledgeBody.parse(args);
-      const data = searchManuals(p.query, { docPrefix: 'HikPartnerPro', topK: p.topK, endpoints: HPP_ENDPOINTS });
+      const data = await searchManualsHybrid(p.query, { docPrefix: 'HikPartnerPro', topK: p.topK, endpoints: HPP_ENDPOINTS });
       auditLog({ tool: name, ok: true, ms: Date.now() - start, args });
       return data;
     }

@@ -10,6 +10,29 @@ import { describeError } from './know/errors.js';
 // management platform is down. Verified live on the operator's NVR:
 //   GET http://<host>/ISAPI/System/deviceInfo -> 401
 //   WWW-Authenticate: Digest realm="...", algorithm=MD5, qop="auth"
+/**
+ * How `hd_*` authenticates against the device.
+ *  - `auto`    (default) HTTP Digest, falling back to an ISAPI *web session*
+ *              only when the device presents no usable Digest challenge. A
+ *              device that speaks Digest keeps behaving exactly as before (zero
+ *              extra requests); a device whose firmware dropped Digest is
+ *              still reachable.
+ *  - `digest`  Digest only (the historical behaviour), for a device that must
+ *              not be sent a session login.
+ *  - `session` ISAPI session cookie only, for firmware that has disabled the
+ *              Digest challenge entirely.
+ */
+export type IsapiAuthMode = 'auto' | 'digest' | 'session';
+
+/** Tolerate the spellings an operator reaches for; anything unknown means `auto`. */
+export function normalizeAuthMode(raw: unknown): IsapiAuthMode {
+  const t = String(raw ?? '').trim().toLowerCase();
+  if (t === 'digest' || t === 'session' || t === 'auto') return t;
+  if (t === 'md5' || t === 'basic') return 'digest';
+  if (t === 'cookie' || t === 'web' || t === 'websession' || t === 'sessionlogin') return 'session';
+  return 'auto';
+}
+
 export interface DeviceConfig {
   host: string;
   user: string;
@@ -17,6 +40,8 @@ export interface DeviceConfig {
   /** Device-level access can wipe disks, so this gate is independent of HIKCENTRAL_READONLY. */
   readOnly?: boolean;
   timeoutMs?: number;
+  /** Auth strategy; defaults to `auto`. See IsapiAuthMode. */
+  auth?: IsapiAuthMode;
 }
 
 export const ISAPI_PREFIX = '/ISAPI';
@@ -31,10 +56,12 @@ export function readDeviceConfig(env: NodeJS.ProcessEnv): DeviceConfig {
     pass: env.HIKDEVICE_PASS!,
     readOnly: env.HIKDEVICE_READONLY === '1',
     timeoutMs: Number(env.HIKDEVICE_TIMEOUT_MS ?? 10_000) || 10_000,
+    auth: normalizeAuthMode(env.HIKDEVICE_AUTH),
   };
 }
 
 const md5 = (s: string): string => createHash('md5').update(s, 'utf8').digest('hex');
+const sha256 = (s: string): string => createHash('sha256').update(s, 'utf8').digest('hex');
 
 /**
  * The RFC 2617 §3.5 response hash. Pure and exported so it can be checked
@@ -105,6 +132,212 @@ function buildAuthorization(cfg: DeviceConfig, method: string, uri: string, c: D
 
 type FetchFn = (url: string, init: RequestInit) => Promise<Response>;
 
+// --- ISAPI web session: the second auth strategy ---------------------------
+//
+// Most devices accept HTTP Digest, but firmware that disables it (or exposes an
+// endpoint whose Digest handshake never completes) only answers a
+// challenge/salt/iterations login: ask for a capability, hash the password with
+// SHA-256 `iterations` times, POST it, and carry the resulting `WebSession`
+// cookie. Nothing here touches the network by itself; it is wired into
+// isapiRequest/isapiStream below.
+
+/** Escape the values we splice into the session login XML body. */
+const xmlEscape = (s: string): string =>
+  s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+/**
+ * The `sessionLogin` password digest (Hikvision's `sessionPasswordDigest`).
+ *
+ * Two firmware generations:
+ *  - irreversible (modern, `isIrreversible=true`): `sha256(user + salt + pass)`,
+ *    then `sha256(prev + challenge)`, then `iterations - 2` more `sha256(prev)`.
+ *  - reversible (legacy, `isIrreversible=false`): `sha256(pass)` concatenated
+ *    with the challenge, then hashed `iterations - 1` times.
+ *
+ * Both use the lowercase hex of the previous round, fed in as ASCII bytes.
+ */
+export function sessionPasswordDigest(input: {
+  user: string;
+  pass: string;
+  challenge: string;
+  salt: string;
+  iterations: number;
+  isIrreversible?: boolean;
+}): string {
+  const iterations = Math.floor(Number(input.iterations));
+  if (!Number.isFinite(iterations) || iterations < 1 || iterations > 100_000) {
+    throw new HcError('AUTH', `Device asked for an unusable sessionLogin iteration count (iterations=${String(input.iterations)}).`);
+  }
+  if (input.isIrreversible === false) {
+    let h = sha256(input.pass) + input.challenge;
+    for (let i = 1; i < iterations; i++) h = sha256(h);
+    return h;
+  }
+  let h = sha256(input.user + input.salt + input.pass);
+  h = sha256(h + input.challenge);
+  for (let i = 2; i < iterations; i++) h = sha256(h);
+  return h;
+}
+
+/** The parsed `<SessionLoginCap>` step-1 response. */
+export interface SessionLoginCap {
+  sessionID: string;
+  challenge: string;
+  salt: string;
+  iterations: number;
+  isIrreversible: boolean;
+  sessionIDVersion?: number;
+}
+
+/** Pull a `<SessionLoginCap>` out of an already-parsed ISAPI body. */
+export function parseSessionLoginCap(body: unknown): SessionLoginCap | null {
+  const raw = body as Record<string, unknown> | null;
+  // xmlToObject unwraps the root element, so the cap arrives flat; tolerate the
+  // nested shape too (e.g. a caller passing the JSON form by hand).
+  const nested = raw?.SessionLoginCap;
+  const cap = (Array.isArray(nested) ? nested[0] : nested ?? raw) as Record<string, unknown> | undefined;
+  if (!cap || typeof cap !== 'object') return null;
+  const str = (v: unknown): string => (v === undefined || v === null ? '' : String(v));
+  const sessionID = str(cap.sessionID);
+  const challenge = str(cap.challenge);
+  if (!sessionID || !challenge) return null;
+  const iterations = Math.floor(Number(str(cap.iterations)));
+  const version = Math.floor(Number(str(cap.sessionIDVersion)));
+  return {
+    sessionID,
+    challenge,
+    salt: str(cap.salt),
+    iterations: Number.isFinite(iterations) && iterations > 0 ? iterations : 1,
+    // Field absent ⇒ assume modern firmware (the real-device reference does the
+    // same); only an explicit `false` selects the legacy algorithm.
+    isIrreversible: !/^(false|0)$/i.test(str(cap.isIrreversible)),
+    ...(Number.isFinite(version) && version > 0 ? { sessionIDVersion: version } : {}),
+  };
+}
+
+interface IsapiSession { cookie: string; createdAt: number; }
+const SESSION_TTL_MS = 5 * 60 * 1000;
+const sessions = new Map<string, IsapiSession>();
+const sessionsInflight = new Map<string, Promise<string>>();
+
+/** Tests only: forget every cached web session so each case starts clean. */
+export function resetIsapiSessions(): void {
+  sessions.clear();
+  sessionsInflight.clear();
+}
+
+const sessionKey = (cfg: DeviceConfig): string => `${cfg.host}|${cfg.user}`;
+
+/** The session cookie out of a login response (`WebSession=<id>`). */
+function extractWebSession(headers: Headers): string | null {
+  const h = headers as Headers & { getSetCookie?: () => string[] };
+  const raw = typeof h.getSetCookie === 'function' ? h.getSetCookie() : [headers.get('set-cookie') ?? ''];
+  const cookies = raw.map((line) => line.split(';')[0]!.trim()).filter(Boolean);
+  return cookies.find((c) => /^websession=/i.test(c)) ?? cookies.find((c) => c.includes('=')) ?? null;
+}
+
+/**
+ * Step 1: `GET /Security/sessionLogin/capabilities`. Some firmware protects
+ * even this call with Digest, so sign it when a challenge is offered.
+ */
+async function fetchSessionCap(cfg: DeviceConfig, fetchFn: FetchFn): Promise<SessionLoginCap> {
+  const random = 10_000_000 + Math.floor(Math.random() * 90_000_000);
+  const uri = `${ISAPI_PREFIX}/Security/sessionLogin/capabilities?username=${encodeURIComponent(cfg.user)}&random=${random}`;
+  const url = `http://${cfg.host}${uri}`;
+  const send = (headers: Record<string, string>): Promise<Response> =>
+    fetchFn(url, { method: 'GET', headers: { Accept: 'application/json', ...headers }, signal: AbortSignal.timeout(cfg.timeoutMs ?? 10_000) });
+
+  let res: Response;
+  try {
+    res = await send({});
+    if (res.status === 401) {
+      const challenge = parseDigestChallenge(res.headers.get('www-authenticate'));
+      if (challenge) {
+        void res.body?.cancel().catch(() => {});
+        res = await send({ Authorization: buildAuthorization(cfg, 'GET', uri, challenge) });
+      }
+    }
+  } catch (e) {
+    throw new HcError('NETWORK', `Device unreachable at ${url}: ${(e as Error).message}`);
+  }
+  if (!res.ok) {
+    void res.body?.cancel().catch(() => {});
+    throw new HcError('AUTH', `Device refused the session-login challenge (HTTP ${res.status}) on GET ${uri}; it does not offer ISAPI session login.`);
+  }
+  const text = await res.text();
+  const cap = text.trim() ? parseSessionLoginCap(parseIsapiBody(text, `GET ${uri}`)) : null;
+  if (!cap) throw new HcError('AUTH', `Device answered GET ${uri} without a usable sessionLogin challenge; it does not offer ISAPI session login.`);
+  return cap;
+}
+
+/** Steps 2-3: hash the password, POST the login, return the session cookie. */
+async function sessionLogin(cfg: DeviceConfig, fetchFn: FetchFn): Promise<string> {
+  const cap = await fetchSessionCap(cfg, fetchFn);
+  const password = sessionPasswordDigest({
+    user: cfg.user, pass: cfg.pass, challenge: cap.challenge,
+    salt: cap.salt, iterations: cap.iterations, isIrreversible: cap.isIrreversible,
+  });
+  const uri = `${ISAPI_PREFIX}/Security/sessionLogin?timeStamp=${Date.now()}`;
+  const url = `http://${cfg.host}${uri}`;
+  const body = '<SessionLogin>'
+    + `<userName>${xmlEscape(cfg.user)}</userName>`
+    + `<password>${password}</password>`
+    + `<sessionID>${xmlEscape(cap.sessionID)}</sessionID>`
+    + '<isSupportSessionTag>false</isSupportSessionTag>'
+    + '<isSessionIDValidLongTerm>true</isSessionIDValidLongTerm>'
+    + (cap.sessionIDVersion ? `<sessionIDVersion>${cap.sessionIDVersion}</sessionIDVersion>` : '')
+    + '</SessionLogin>';
+
+  let res: Response;
+  try {
+    res = await fetchFn(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/xml', Accept: 'application/json' },
+      body,
+      signal: AbortSignal.timeout(cfg.timeoutMs ?? 10_000),
+    });
+  } catch (e) {
+    throw new HcError('NETWORK', `Device unreachable at ${url}: ${(e as Error).message}`);
+  }
+  if (res.status === 401) {
+    void res.body?.cancel().catch(() => {});
+    throw new HcError('AUTH', `Device rejected the credentials for HIKDEVICE_USER via ISAPI session login (HTTP 401).`);
+  }
+  if (!res.ok) {
+    let detail = '';
+    try {
+      const text = await res.text();
+      if (text.trim()) detail = `: ${text.trim().slice(0, 200)}`;
+    } catch { /* a body we cannot read is not a reason to hide the status */ }
+    throw new HcError(`HTTP_${res.status}`, `Device HTTP ${res.status} on POST ${uri}${detail}`);
+  }
+  const cookie = extractWebSession(res.headers);
+  void res.body?.cancel().catch(() => {});
+  if (!cookie) throw new HcError('AUTH', `Device accepted the ISAPI session login but returned no session cookie on POST ${uri}.`);
+  return cookie;
+}
+
+/** Cached session cookie, or a fresh login (shared across parallel callers). */
+async function sessionCookie(cfg: DeviceConfig, fetchFn: FetchFn, force: boolean): Promise<string> {
+  const key = sessionKey(cfg);
+  if (!force) {
+    const hit = sessions.get(key);
+    if (hit && Date.now() - hit.createdAt < SESSION_TTL_MS) return hit.cookie;
+  } else {
+    sessions.delete(key);
+  }
+  const inflight = sessionsInflight.get(key);
+  if (inflight) return inflight;
+  const p = sessionLogin(cfg, fetchFn)
+    .then((cookie) => {
+      sessions.set(key, { cookie, createdAt: Date.now() });
+      return cookie;
+    })
+    .finally(() => { sessionsInflight.delete(key); });
+  sessionsInflight.set(key, p);
+  return p;
+}
+
 /**
  * Two-legged request: devices always answer 401 with a fresh challenge first,
  * so we probe, build the Digest header, then replay.
@@ -144,16 +377,39 @@ export async function isapiRequest(
   } catch (e) {
     throw new HcError('NETWORK', `Device unreachable at http://${cfg.host}${uri}: ${(e as Error).message}`);
   }
+
+  const mode = cfg.auth ?? 'auto';
   if (res.status === 401) {
     const challenge = parseDigestChallenge(res.headers.get('www-authenticate'));
-    if (!challenge) throw new HcError('AUTH', `Device asked for credentials but sent no usable Digest challenge (${method} ${uri}).`);
-    if (challenge.qop && challenge.qop !== 'auth') {
-      throw new HcError('AUTH', `Device requires qop="${challenge.qop}"; this client only implements qop=auth (${method} ${uri}).`);
-    }
-    try {
-      res = await send({ Authorization: buildAuthorization(cfg, method, uri, challenge) });
-    } catch (e) {
-      throw new HcError('NETWORK', `Device unreachable at http://${cfg.host}${uri}: ${(e as Error).message}`);
+    // `auto` only falls back to a web session when the device offers no Digest
+    // challenge at all, so a device that speaks Digest is untouched (no extra
+    // request, same outcome, same errors).
+    const useSession = mode === 'session' || (mode === 'auto' && !challenge);
+    if (useSession) {
+      void res.body?.cancel().catch(() => {});
+      const retry = async (cookie: string): Promise<Response> => {
+        try {
+          return await send({ Cookie: cookie });
+        } catch (e) {
+          throw new HcError('NETWORK', `Device unreachable at http://${cfg.host}${uri}: ${(e as Error).message}`);
+        }
+      };
+      res = await retry(await sessionCookie(cfg, fetchFn, false));
+      if (res.status === 401) {
+        // The cached cookie may simply have expired; log in once more and retry.
+        void res.body?.cancel().catch(() => {});
+        res = await retry(await sessionCookie(cfg, fetchFn, true));
+      }
+    } else {
+      if (!challenge) throw new HcError('AUTH', `Device asked for credentials but sent no usable Digest challenge (${method} ${uri}).`);
+      if (challenge.qop && challenge.qop !== 'auth') {
+        throw new HcError('AUTH', `Device requires qop="${challenge.qop}"; this client only implements qop=auth (${method} ${uri}).`);
+      }
+      try {
+        res = await send({ Authorization: buildAuthorization(cfg, method, uri, challenge) });
+      } catch (e) {
+        throw new HcError('NETWORK', `Device unreachable at http://${cfg.host}${uri}: ${(e as Error).message}`);
+      }
     }
   }
   if (res.status === 401) {
@@ -260,17 +516,25 @@ export async function isapiStream(
   const probe = await fetchFn(base, { method: 'GET', signal: AbortSignal.timeout(cfg.timeoutMs ?? 10_000) });
   // Nothing reads the 401 body, so drop the socket instead of leaking it.
   void probe.body?.cancel().catch(() => {});
-  if (probe.status !== 401) {
-    if (probe.status === 200) {
-      // Already authenticated (some firmwares allow it) but we must not leak it.
-      throw new HcError('AUTH', `Device accepted the stream request without a challenge on ${uri}; the Digest handshake could not be completed.`);
+  const mode = cfg.auth ?? 'auto';
+  const challenge = probe.status === 401 ? parseDigestChallenge(probe.headers.get('www-authenticate')) : null;
+  const useSession = mode === 'session' || (probe.status === 401 && mode === 'auto' && !challenge);
+  let authHeaders: Record<string, string>;
+  if (useSession) {
+    authHeaders = { Cookie: await sessionCookie(cfg, fetchFn, false), Connection: 'keep-alive' };
+  } else {
+    if (probe.status !== 401) {
+      if (probe.status === 200) {
+        // Already authenticated (some firmwares allow it) but we must not leak it.
+        throw new HcError('AUTH', `Device accepted the stream request without a challenge on ${uri}; the Digest handshake could not be completed.`);
+      }
+      throw new HcError(`HTTP_${probe.status}`, `Device HTTP ${probe.status} before the Digest challenge on ${uri}`);
     }
-    throw new HcError(`HTTP_${probe.status}`, `Device HTTP ${probe.status} before the Digest challenge on ${uri}`);
-  }
-  const challenge = parseDigestChallenge(probe.headers.get('www-authenticate'));
-  if (!challenge) throw new HcError('AUTH', `Device sent no usable Digest challenge for ${uri}.`);
-  if (challenge.qop && challenge.qop !== 'auth') {
-    throw new HcError('AUTH', `Device requires qop="${challenge.qop}"; this client only implements qop=auth (${uri}).`);
+    if (!challenge) throw new HcError('AUTH', `Device sent no usable Digest challenge for ${uri}.`);
+    if (challenge.qop && challenge.qop !== 'auth') {
+      throw new HcError('AUTH', `Device requires qop="${challenge.qop}"; this client only implements qop=auth (${uri}).`);
+    }
+    authHeaders = { Authorization: buildAuthorization(cfg, 'GET', uri, challenge), Connection: 'keep-alive' };
   }
 
   // The controller must exist BEFORE the fetch and be passed as its `signal`:
@@ -282,7 +546,7 @@ export async function isapiStream(
   try {
     res = await fetchFn(base, {
       method: 'GET',
-      headers: { Authorization: buildAuthorization(cfg, 'GET', uri, challenge), Connection: 'keep-alive' },
+      headers: authHeaders,
       signal: controller.signal,
     });
   } catch (e) {
@@ -550,6 +814,7 @@ export function readDeviceProfiles(env: NodeJS.ProcessEnv): DeviceProfile[] {
       kind: normalizeDeviceKind(env[`HIKDEVICE_PROFILE_${key}_TYPE`]),
       readOnly: env.HIKDEVICE_READONLY === '1',
       timeoutMs: Number(env.HIKDEVICE_TIMEOUT_MS ?? 10_000) || 10_000,
+      auth: normalizeAuthMode(env[`HIKDEVICE_PROFILE_${key}_AUTH`] ?? env.HIKDEVICE_AUTH),
     });
   }
   if (!out.length) {
@@ -618,6 +883,8 @@ export interface DeviceSecretEntry {
   host?: string;
   /** Raw device kind from the file (HIKDEVICE_TYPE), if present. Normalized on load. */
   kind?: string;
+  /** Raw auth mode from the file (HIKDEVICE_AUTH), if present. Normalized on load. */
+  auth?: string;
   mtimeMs: number;
 }
 
@@ -659,7 +926,7 @@ export function readDeviceSecretDir(dir: string): DeviceSecretDir {
     if (!user || !pass) {
       throw new HcError('CONFIG', `Secret file ${full} must define HIKDEVICE_USER and HIKDEVICE_PASS (values hidden).`);
     }
-    entries.push({ alias, file: full, user, pass, host: parsed.HIKDEVICE_HOST ?? parsed.HOST, kind: parsed.HIKDEVICE_TYPE ?? parsed.TYPE, mtimeMs });
+    entries.push({ alias, file: full, user, pass, host: parsed.HIKDEVICE_HOST ?? parsed.HOST, kind: parsed.HIKDEVICE_TYPE ?? parsed.TYPE, auth: parsed.HIKDEVICE_AUTH ?? parsed.AUTH, mtimeMs });
   }
   return { dir, entries, stampMs };
 }
@@ -728,6 +995,7 @@ export function createDeviceProfileLoader(env: NodeJS.ProcessEnv, cwd: string = 
         kind: normalizeDeviceKind(e.kind ?? env[`HIKDEVICE_PROFILE_${key}_TYPE`]),
         readOnly,
         timeoutMs,
+        auth: normalizeAuthMode(e.auth ?? env.HIKDEVICE_AUTH),
       });
     }
     return [...byAlias.values()];

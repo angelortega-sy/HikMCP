@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { z } from 'zod';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
-import { auditLog, blankDeclaredValues, capPayload, describeProtocol, findHcEndpoint, Findings, HC_ENDPOINTS, nearestPaths, hostProblem, hcPost, hcPostPaged, isOrderedWindow, normalizeGatewayTime, readonlyFinding, renderPlayerHtml, readConfig, readProfiles, resolveProfile, searchManuals, servePlayerHtml, tcpProbe, toGatewayTime, type HcConfig, type HcProfile, type ServedPlayer } from '@hikmcp/shared';
+import { auditLog, blankDeclaredValues, capPayload, describeProtocol, doctorNote, findHcEndpoint, Findings, HC_ENDPOINTS, nearestPaths, hostProblem, hcPost, hcPostPaged, isOrderedWindow, normalizeGatewayTime, readonlyFinding, renderPlayerHtml, readConfig, readProfiles, resolveProfile, searchManualsHybrid, servePlayerHtml, tcpProbe, toGatewayTime, type HcConfig, type HcProfile, type ServedPlayer } from '@hikmcp/shared';
 import { runSiteHealth, siteHealthBody, gatewayState } from './siteHealth.js';
 
 export { siteHealthBody };
@@ -441,7 +441,7 @@ export const apiCallBody = z.object({
   dry_run: z.boolean().default(true),
 });
 
-const DOCTOR_NOTE = 'This tool never contacts the gateway unless probe:true, and never prints a secret value. Its output is safe to paste into a ticket.';
+const DOCTOR_NOTE = doctorNote('gateway');
 
 /**
  * hc_doctor: why does this server not answer? Every check is a finding, never a
@@ -578,7 +578,7 @@ export async function runTool(name: string, args: Record<string, unknown>, cfg: 
     // gateway is even reachable), so it never resolves a profile.
     if (name === 'hc_knowledge_search') {
       const p = knowledgeBody.parse(args);
-      const data = searchManuals(p.query, { docPrefix: 'Hikcentral', topK: p.topK, endpoints: HC_ENDPOINTS });
+      const data = await searchManualsHybrid(p.query, { docPrefix: 'Hikcentral', topK: p.topK, endpoints: HC_ENDPOINTS });
       auditLog({ tool: name, ok: true, ms: Date.now() - start, args });
       return data;
     }

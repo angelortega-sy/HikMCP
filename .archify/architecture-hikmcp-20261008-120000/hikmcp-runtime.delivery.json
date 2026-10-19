@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "0be243d4-9c00-4397-b748-0b2978256a0f",
+  "status": "current",
+  "command": "deliver",
+  "type": "architecture",
+  "input": "C:\\Users\\angel\\Documents\\HikMCP\\.archify\\architecture-hikmcp-20261008-120000\\candidate.json",
+  "output": "C:\\Users\\angel\\Documents\\HikMCP\\.archify\\architecture-hikmcp-20261008-120000\\hikmcp-runtime.html",
+  "specification": {
+    "sha256": "66cae343d584e9aa0bfbd0734a1bd885139be30c9aeeb8a26284d79bb1c17e56",
+    "bytes": 5039
+  },
+  "artifact": {
+    "sha256": "4c16b36c5d35e69f712ab3ac62588e9df0e44fc58be089e780e015f7d2ef594f",
+    "bytes": 772323
+  }
+}

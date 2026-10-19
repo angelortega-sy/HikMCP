@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { createServer } from 'node:http';
 import { networkInterfaces } from 'node:os';
-import { auditLog, bridgeAssetFor, bridgeExeName, capPayload, checkIsapiRoute, findBridge, HcError, Findings, isapiDelete, isapiGet, isapiPost, isapiPut, isapiRequest, isapiStream, hostProblem, normalizeDeviceKind, parseAlarmBody, readonlyFinding, resolveDeviceProfile, searchManuals, summarizeAlarm, tcpProbe, type AlarmBrief, type DeviceConfig, type DeviceProfile, type DeviceProfileLoader } from '@hikmcp/shared';
+import { auditLog, bridgeAssetFor, bridgeExeName, capPayload, checkIsapiRoute, findBridge, HcError, Findings, isapiDelete, isapiGet, isapiPost, isapiPut, isapiRequest, isapiStream, hostProblem, normalizeAuthMode, normalizeDeviceKind, parseAlarmBody, readonlyFinding, resolveDeviceProfile, searchManualsHybrid, summarizeAlarm, tcpProbe, type AlarmBrief, type DeviceConfig, type DeviceProfile, type DeviceProfileLoader } from '@hikmcp/shared';
 import { correlateOnboard, lanScan, type OnboardProfile } from './lanScan.js';
 
 // ISAPI (Hikvision's native REST API on the device itself) is a different API
@@ -1011,6 +1011,8 @@ async function deviceDoctor(
     f.ok('HD_PROFILES', `${profiles.length} device profile(s) resolved: ${profiles.map((p) => p.name).join(', ')}.`);
     const kinds = profiles.map((p) => `${p.name} (${normalizeDeviceKind((p as DeviceProfile).kind)})`).join(', ');
     f.info('HD_DEVICE_KINDS', `Device kinds: ${kinds}.`, 'Kind is metadata for onboarding (nvr/camera/acs/intercom/switch/other); it never changes auth. Set HIKDEVICE_TYPE=<kind> in secrets/<alias>.env or HIKDEVICE_PROFILE_<ALIAS>_TYPE in the root .env.');
+    const modes = profiles.map((p) => `${p.name} (${normalizeAuthMode(p.auth)})`).join(', ');
+    f.info('HD_AUTH_MODE', `ISAPI auth strategy: ${modes}.`, 'auto (default) = HTTP Digest, falling back to an ISAPI web session only when the device offers no Digest challenge. digest = Digest only. session = web session only. Set HIKDEVICE_AUTH=<auto|digest|session> in secrets/<alias>.env or HIKDEVICE_PROFILE_<ALIAS>_AUTH in the root .env.');
     const declared = env.HIKDEVICE_PROFILES?.split(',').map((s) => s.trim()).filter(Boolean);
     if (declared) {
       const have = new Set(profiles.map((p) => p.name.toLowerCase()));
@@ -1104,7 +1106,7 @@ export async function runTool(name: string, args: Record<string, unknown>, sourc
     // recorder is even reachable), so it never resolves a device profile.
     if (name === 'hd_knowledge_search') {
       const p = knowledgeBody.parse(args);
-      const data = searchManuals(p.query, { docPrefix: 'ISAPI', topK: p.topK, isapiRoutes: true });
+      const data = await searchManualsHybrid(p.query, { docPrefix: 'ISAPI', topK: p.topK, isapiRoutes: true });
       auditLog({ tool: name, ok: true, ms: Date.now() - start, args });
       return data;
     }
@@ -1292,7 +1294,15 @@ async function runInner(name: string, args: Record<string, unknown>, cfg: Device
         try { body = JSON.parse(p.body); } catch { throw new Error('body is neither XML (starts with "<") nor valid JSON.'); }
       }
       const data = await isapiRequest(cfg, p.method, route.path, body);
-      return { method: p.method, path: `/ISAPI${route.path}`, read: route.read, data: capPayload(data) };
+      return {
+        method: p.method,
+        path: `/ISAPI${route.path}`,
+        read: route.read,
+        // Informational only: is this route documented in the ISAPI manuals, and
+        // which documented routes are closest when it is not. Never blocks.
+        ...(route.known ? { known: true } : { known: false, suggest: route.suggest }),
+        data: capPayload(data),
+      };
     }
     // Model, serial, firmware, MAC, boot time. The only endpoint whose
     // existence was verified live before credentials were available (it answers

@@ -2,7 +2,7 @@ import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { findKnowledgeDir, resolveKnowledgeDir, searchManuals } from '../src/know/search.js';
+import { findKnowledgeDir, listKnowledgeDocs, resolveKnowledgeDir, searchManuals } from '../src/know/search.js';
 
 function makeCorpus(files: Record<string, string>): string {
   const dir = mkdtempSync(join(tmpdir(), 'know-search-'));
@@ -25,6 +25,26 @@ request when the channel DS-7616NXI-K2 does not exist.`;
 const OTHER_Q = `The quick start guide explains how to add a site with the
 web client. No error codes here, just operator steps.`;
 
+describe('listKnowledgeDocs', () => {
+  it('lists the whole corpus with prefix and size', () => {
+    const dir = makeCorpus({ 'Hikcentral\\a.md': 'x'.repeat(80), 'ISAPI\\b.txt': 'y'.repeat(80) });
+    const cat = listKnowledgeDocs({ knowledgeDir: dir });
+    expect(cat.present).toBe(true);
+    expect(cat.docs.map((d) => d.doc)).toEqual(['Hikcentral/a.md', 'ISAPI/b.txt']);
+    expect(cat.docs[0].prefix).toBe('Hikcentral');
+  });
+
+  it('filters by docPrefix', () => {
+    const dir = makeCorpus({ 'Hikcentral\\a.md': 'x'.repeat(80), 'ISAPI\\b.txt': 'y'.repeat(80) });
+    expect(listKnowledgeDocs({ knowledgeDir: dir, docPrefix: 'ISAPI' }).docs.map((d) => d.doc)).toEqual(['ISAPI/b.txt']);
+  });
+
+  it('reports absence when there is no manifest', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'know-empty-'));
+    expect(listKnowledgeDocs({ knowledgeDir: dir }).present).toBe(false);
+  });
+});
+
 describe('searchManuals', () => {
   it('ranks the doc holding the exact code first', () => {
     const dir = makeCorpus({ 'ISAPI\\isapi.pdf': ISAPI_Q, 'Hikcentral\\quick.pdf': OTHER_Q });
@@ -45,6 +65,21 @@ describe('searchManuals', () => {
     const dir = makeCorpus({ 'a.pdf': ISAPI_Q, 'b.pdf': ISAPI_Q });
     const r = searchManuals('LAP300001', { knowledgeDir: dir });
     expect(r.indexed_docs).toBe(1);
+  });
+
+  it('derives the section from Markdown ATX headings', () => {
+    const md = '# Recording\n\nOpen the recording schedule and set it to continuous 24/7 recording for this camera.\n\n## Storage\n\nPick a storage location for the recorded video and confirm the retention period here.';
+    const dir = makeCorpus({ 'Hikcentral\\ui-map.md': md });
+    const r = searchManuals('schedule', { knowledgeDir: dir, docPrefix: 'Hikcentral' });
+    expect(r.hits.length).toBeGreaterThan(0);
+    expect(r.hits.some((h) => h.section === 'Recording' || h.section === 'Storage')).toBe(true);
+    expect(r.hits.every((h) => h.section !== '(start)')).toBe(true);
+  });
+
+  it('maps Spanish UI terms through the synonym table', () => {
+    const dir = makeCorpus({ 'Hikcentral\\ui.md': '# Tabs\n\nSwitch between the browser tabs to work with more than one window at the same time.' });
+    const r = searchManuals('pestana', { knowledgeDir: dir, docPrefix: 'Hikcentral' });
+    expect(r.hits.length).toBeGreaterThan(0);
   });
 
   it('docPrefix scopes the search to one domain', () => {
