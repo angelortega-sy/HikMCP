@@ -298,6 +298,7 @@ function checkBuild() {
     ['servers/hikcentral-mcp', 'hikcentral-mcp'],
     ['servers/hikpartnerpro-mcp', 'hikpartnerpro-mcp'],
     ['servers/hikdevice-mcp', 'hikdevice-mcp'],
+    ['servers/hik-router-mcp', 'hik-router-mcp'],
   ];
   for (const [dir, name] of servers) {
     const dist = join(ROOT, dir, 'dist', 'index.js');

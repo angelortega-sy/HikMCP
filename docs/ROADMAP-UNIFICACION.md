@@ -24,7 +24,8 @@
 - [x] `doctorNote(subject)` unificado (hc/hpp) y exportado desde `shared`.
 - [x] Doc drift corregido: `hd_*` = **37** tools (26 read + 10 write + `hd_isapi_call`); tests = **723** (shared 277 + hpp 68 + hc 155 + hd 223).
 - [x] Verificado: `build` + `typecheck` + `test` (723/723) + `lint` + `check-versions` + `verify-registration` (hc 29 / hd 37 / hpp 18 tools) — todo verde.
-- [ ] `opencode.jsonc`: rutas absolutas de Hikui → se sustituye por el router en Fase 2 (anotado).
+- [x] `opencode.jsonc`: la entrada versionada es solo el umbrella. Hikui no lleva ruta de máquina; entra por env o por un clon hermano `../Hikui-mcp`.
+- [x] Verificado 2026-10-19: build + lint + check-versions + verify-registration (29/37/18) + typecheck + test (788: shared 320 + hpp 68 + hc 162 + hd 223 + router 10 + scripts 5) + selfcheck (17 checks, 0 errores).
 
 ### Hikui-mcp (hecho)
 - [x] Borrado código muerto `servers/hikui/tooldefs.py` (nadie lo importaba).

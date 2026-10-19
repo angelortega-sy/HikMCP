@@ -27,8 +27,8 @@ pnpm lint                       # solo check-no-secrets (bloquea .env/.pem/.key)
 pnpm check-versions             # VERSION == 6 manifests
 pnpm verify-registration        # spawn real + tools/list vs TOOL_DEFS (sin creds)
 pnpm typecheck
-pnpm test                       # 776 tests (shared 320 + hpp 68 + hc 155 + hd 223 + router 10)
-pnpm selfcheck                  # 18 checks, sin secretos, exit 1 si hay errores
+pnpm test                       # 788 tests (shared 320 + hpp 68 + hc 162 + hd 223 + router 10 + scripts 5)
+pnpm selfcheck                  # 17 checks, sin secretos, exit 1 si hay errores
 pnpm add-device                 # ISAPI -> secrets/<alias>.env (600), nunca vía chat
 pnpm add-device --central | --hpp | --web | --list
 pnpm listen-events              # receptor push ISAPI en 0.0.0.0:8899 (nunca 127.0.0.1)
