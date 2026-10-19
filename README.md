@@ -10,7 +10,7 @@ cliente de red.
 | `servers/hikcentral-mcp` | HikCentral Professional (on-prem) | Artemis OpenAPI, HMAC | 29 `hc_*` (21 read + 7 write + `hc_api_call`) | V3.1.0.0 |
 | `servers/hikpartnerpro-mcp` | Hik-Partner Pro (cloud) | OpenAPI V2.15.500, Bearer | 18 `hpp_*` (13 read + 4 write + `hpp_api_call`) | gateway real |
 | `servers/hikdevice-mcp` | ISAPI nativa del grabador | Digest MD5, HTTP puerto 80 | 37 `hd_*` (26 read + 10 write + `hd_isapi_call`) | V4.90.310 |
-| `packages/shared` | - | - | - | 788 tests en total |
+| `packages/shared` | - | - | - | 798 tests en total |
 
 ## Todo lo que expone la API, no solo lo curado
 
@@ -157,17 +157,22 @@ los tiempos sin Z): **`docs/GUIA-VISIONADO.md`**.
 
 ## Buscar en los manuales, sin conexión
 
-Los tres servers exponen una tool de búsqueda offline sobre los manuales del
-fabricante: `hc_knowledge_search`, `hd_knowledge_search` y `hpp_knowledge_search`.
-No tocan el gateway, la nube ni el equipo, y no piden credenciales: responden
-códigos de error, endpoints, enums y conceptos citando la sección del manual.
-Funcionan incluso sin haber configurado nada.
+Los tres servers exponen una búsqueda offline de su propio producto:
+`hc_knowledge_search`, `hd_knowledge_search` y `hpp_knowledge_search`.
+El umbrella añade `hik_knowledge_search`, que recorre todo el corpus y marca
+cada resultado con `product`, `authority` (`official` o `guide`) y
+`specialized_tool`. Hik-Connect for Teams aparece etiquetado y sin tool: no
+hay que mandar sus rutas a `hc_api_call`.
+No tocan el gateway, la nube ni el equipo, y no piden credenciales.
 
-El corpus son **tus propios PDF** y no se distribuye (`.knowledge/` está
-ignorado por git). Se genera una vez:
+El corpus no va en git (`.knowledge/` y `doc/` están ignorados). Un clon lo
+reconstruye desde el Drive de manuales y desde las guías de texto de
+[API-DOCS](https://github.com/SYSCOM-Labs/API-DOCS/tree/main/HIKVISION), con el
+SHA-256 fijado en `knowledge.lock.json`:
 
 ```sh
-python scripts/extract-manuals.py     # PDFs de doc/ -> .knowledge/ (necesita pymupdf)
+pnpm sync-knowledge               # baja, verifica y extrae
+python scripts/extract-manuals.py # solo si los PDF ya están en doc/
 ```
 
 Si mueves el corpus a otro sitio, apunta `HIKMCP_KNOWLEDGE_DIR` a la carpeta que

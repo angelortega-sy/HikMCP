@@ -489,7 +489,8 @@ export function searchManuals(query: string, opts: ManualSearchOpts = {}): Manua
       corpus_hint:
         `No local manual corpus indexed. Looked for manifest.json under: ${dir}. ` +
         'Put vendor PDFs under doc/ and run: python scripts/extract-manuals.py ' +
-        '(or point HIKMCP_KNOWLEDGE_DIR at the folder holding manifest.json).' +
+        '(or pnpm sync-knowledge, which fetches the pinned Drive manuals and SYSCOM guides). ' +
+        'Or point HIKMCP_KNOWLEDGE_DIR at the folder holding manifest.json.' +
         (endpoints.length ? ' The endpoint catalogue is versioned, so endpoints[] still answers.' : ''),
     };
   }

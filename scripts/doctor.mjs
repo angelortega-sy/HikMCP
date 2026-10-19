@@ -262,7 +262,7 @@ function reportKnowledge(env) {
     }
   }
   if (!dir || !existsSync(join(dir, 'manifest.json'))) {
-    add('info', 'KNOWLEDGE_NONE', `No manual corpus found${explicit ? ` at ${relative(ROOT, dir) || dir}` : ''}: hc_knowledge_search, hd_knowledge_search and hpp_knowledge_search will answer with a hint instead of a citation.`, 'Optional. Put vendor PDFs under doc/ and run: python scripts/extract-manuals.py (needs pymupdf).');
+    add('info', 'KNOWLEDGE_NONE', `No manual corpus found${explicit ? ` at ${relative(ROOT, dir) || dir}` : ''}: hc_knowledge_search, hd_knowledge_search and hpp_knowledge_search will answer with a hint instead of a citation.`, 'Optional. Run: pnpm sync-knowledge (pinned Drive manuals + SYSCOM guides). Or put PDFs under doc/ and run: python scripts/extract-manuals.py (needs pymupdf).');
     return;
   }
   let docs = 0;

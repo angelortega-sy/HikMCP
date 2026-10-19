@@ -1,0 +1,192 @@
+{
+  "version": 1,
+  "driveFolderId": "1imi5dkug6INTqcthwmaPP8rJLlbQYSiB",
+  "drive": [
+    {
+      "path": "Hikcentral/HikCentral Professional V3.1.1 Control Client_User Manual_V3.1.1_20260706.pdf",
+      "id": "1M7Nscf_Yu8mgtxw1yMb1gHAk4T9PwxAW",
+      "sha256": "792c6eb79412f639fa33de09ab875d25d7c1ef82a17e1a637dbb6a0a39885ff5",
+      "bytes": 19115468
+    },
+    {
+      "path": "Hikcentral/HikCentral Professional V3.1.1_Quick Start Guide_V3.1.1_20260720.pdf",
+      "id": "13mrnoX_IK0mD-lmOIBX4VkzE5QBbnBkW",
+      "sha256": "18a58c8bcf12e2e7b1c66580a8af122cc41c366af2f2b28ab6d0f55158f1f1ae",
+      "bytes": 1166795
+    },
+    {
+      "path": "Hikcentral/iDataCloud Storage-pStor V2.1.1 Deployment Guide_20260808.pdf",
+      "id": "1H4L7L94xHM0-I5Y5UKPdQ8gphJWJD7Xr",
+      "sha256": "c54c60eb7d0622b64401713334bc00247989cb1db0d298b4fc1f95666149f873",
+      "bytes": 3030707
+    },
+    {
+      "path": "Hikcentral/iDataCloud Storage-pStor V2.1.1 User Manual_20260808.pdf",
+      "id": "1vwsciALBdyjtungD4-aXnI5viW_Xi1L1",
+      "sha256": "1d38ca6b79adc638ba0733f6e2c41708d50e0f09684ac68460e807ef01a8b283",
+      "bytes": 5775073
+    },
+    {
+      "path": "Hikcentral/openapi-api.yaml",
+      "id": "1JMIbFoxmB9WlYVQ1wTwJKLfSg2XpiDkB",
+      "sha256": "4a3e958424a308dad58f27eb2b80227eb7fe2fd6a21a8d4fb9077d3b907949bb",
+      "bytes": 1455315
+    },
+    {
+      "path": "HikConnect/Hik-Connect for Teams OpenAPI Developer Guide_V2.15.500_20260904.pdf",
+      "id": "1eEkJKVWlwVmDR3-fyfdX4EDzTSbQ3MGc",
+      "sha256": "db8c847900fc8af167c9b42dd4066ce100c71ff1937a617e99800b20bf291299",
+      "bytes": 4759817
+    },
+    {
+      "path": "HikPartnerPro/Hik-Partner Pro Network SDK (Windows)_Developer Guide_V1.3.0_20230413.PDF",
+      "id": "101RODPcQRezVkaZGGiOrC19-1Gj30BCR",
+      "sha256": "5bca6e25609d58ff7622cf15a4b71db9e1b9fa25c0dfb7d2350050635b6e9b33",
+      "bytes": 1091065
+    },
+    {
+      "path": "HikPartnerPro/Hik-Partner Pro OpenAPI Developer Guide_V2.15.500_20260904.pdf",
+      "id": "1KIx-A9IE5ssN_EbZsX_vqz-XqUqPyohQ",
+      "sha256": "fb36c9dc5e83f4d7b58459cfc321d85443db1df5837a78d25fdb156a87f6c2bf",
+      "bytes": 3219532
+    },
+    {
+      "path": "HikPartnerPro/Hik-Partner Pro_User Manual_VX.X_20260828.pdf",
+      "id": "14lUF07OIrq_Sff4gpBdGt0U7W7nRYSIL",
+      "sha256": "aecfaee2598db685dc30daa3b2ea54428ee8185e3ae22bcdd55e6454f079c987",
+      "bytes": 78980734
+    },
+    {
+      "path": "ISAPI/Intelligent Security API (ANPR) Part 1.pdf",
+      "id": "12oHPArSvOUkQ6zvT6yBahuFsjih2p8Xn",
+      "sha256": "4f0eb5578f7feb2fbdc2254bbbd59027f86c10670b1e2db84d7f0ec9bb39a05b",
+      "bytes": 1701944
+    },
+    {
+      "path": "ISAPI/Intelligent Security API (ANPR) Part 2.pdf",
+      "id": "1KPzTc1AneVMz93Ho5IBaMrTMUlmI18tN",
+      "sha256": "15f4fd94dc4ba4a8666ba95055862a9dafe8388c4049c6e5ddc837e324d7f9a3",
+      "bytes": 962723
+    },
+    {
+      "path": "ISAPI/Intelligent Security API (General).pdf",
+      "id": "1N2ERyggYGKL_bzNqf6bL4GS7ZDiRL4zE",
+      "sha256": "09d6458f6b25d8e6d15c75473e08b8fab96813b1eeeebd94175a705bbbbbc995",
+      "bytes": 7928224
+    },
+    {
+      "path": "ISAPI/Intelligent Security API (Intelligent Analysis and Event).pdf",
+      "id": "1LxfF8m2TCi_-xL4DyYBzO8XS01n4sjnD",
+      "sha256": "67cd79c9bf778409cc529d61650d21f2eacf6786faa7c3e681910404417a337e",
+      "bytes": 12750757
+    },
+    {
+      "path": "ISAPI/Intelligent Security API( Person-Based Access Control ).pdf",
+      "id": "19pqweZTzPLWeemmyQo8m5PtG49NMyuUu",
+      "sha256": "1a70466329b065c225d6d9c0e8c218c4e404cb2d01ee78e03525e581f28796e7",
+      "bytes": 1150671
+    },
+    {
+      "path": "ISAPI/isapi.pdf",
+      "id": "1lQTHx3cQhPiXFOpuphwqvIhXzefTNeyS",
+      "sha256": "3d687dafc8e878563493c6acb8b9f1ff3f690d72900c69d6d561cb0246d56703",
+      "bytes": 5224806
+    }
+  ],
+  "github": {
+    "repo": "SYSCOM-Labs/API-DOCS",
+    "commit": "a4547f0458f71f6f7871ed2e3387005dee1aac7d",
+    "files": [
+      {
+        "path": "HIKVISION/HikConnect-Team-Skill/README.md",
+        "key": "ApiDocs/HikConnect/HikConnect-Team-Skill/README.md",
+        "sha256": "40d28b27575a764fe7284f105a6b90461f705cba6c1abafd8b01607c729918a9",
+        "bytes": 2702
+      },
+      {
+        "path": "HIKVISION/HikConnect-Team/APENDICE-A.md",
+        "key": "ApiDocs/HikConnect/HikConnect-Team/APENDICE-A.md",
+        "sha256": "cee6b17c891766eff8cd1f7357acc66d64acb8149bb1d426f0d6ca72ad0ef454",
+        "bytes": 97437
+      },
+      {
+        "path": "HIKVISION/HikConnect-Team/HISTORIAL-ACTUALIZACIONES.md",
+        "key": "ApiDocs/HikConnect/HikConnect-Team/HISTORIAL-ACTUALIZACIONES.md",
+        "sha256": "792017eceb54b87d634328e063914f93bdf903cab102396849c3fe5d6aa2f7ec",
+        "bytes": 5370
+      },
+      {
+        "path": "HIKVISION/HikConnect-Team/llms-full.txt",
+        "key": "ApiDocs/HikConnect/HikConnect-Team/llms-full.txt",
+        "sha256": "a73a926b33f7e7e51ff679811a60888421c4a50c0ed3987ca34d6d08f14409d0",
+        "bytes": 353979
+      },
+      {
+        "path": "HIKVISION/HikConnect-Team/llms.txt",
+        "key": "ApiDocs/HikConnect/HikConnect-Team/llms.txt",
+        "sha256": "ce7fa200819af8914807121fdd5f1443ca3b5ecf6b52ba82e0d9f62f48e7e758",
+        "bytes": 16785
+      },
+      {
+        "path": "HIKVISION/HikConnect-Team/README.md",
+        "key": "ApiDocs/HikConnect/HikConnect-Team/README.md",
+        "sha256": "d2e5baee988f0e79394d3b3a65846b705b1249a06bb002f867cbc871c78acd1a",
+        "bytes": 218231
+      },
+      {
+        "path": "HIKVISION/HikGateway/APENDICE-A.md",
+        "key": "ApiDocs/HikGateway/HikGateway/APENDICE-A.md",
+        "sha256": "4a52423dd34821e7d1575ef92b365bd79ae1fed9cc0b3dbb7d0d0f27fb3a7e30",
+        "bytes": 36633
+      },
+      {
+        "path": "HIKVISION/HikGateway/docs/HikGateway.postman_collection.json",
+        "key": "ApiDocs/HikGateway/HikGateway/docs/HikGateway.postman_collection.json",
+        "sha256": "f756ab8bbd302e25e220bf269bf455cb3be0ca854750e76dd3e416201834604d",
+        "bytes": 227399
+      },
+      {
+        "path": "HIKVISION/HikGateway/HISTORIAL-ACTUALIZACIONES.md",
+        "key": "ApiDocs/HikGateway/HikGateway/HISTORIAL-ACTUALIZACIONES.md",
+        "sha256": "5f06587de5ea9459a503dd3e8eeb4a2507d90724bb05e9b11187c09ce7ec1670",
+        "bytes": 3705
+      },
+      {
+        "path": "HIKVISION/HikGateway/README.md",
+        "key": "ApiDocs/HikGateway/HikGateway/README.md",
+        "sha256": "9366fa57bdc2dd3ec2341ebae521eba87fd4df282109a0e3e13a30596af0dcf6",
+        "bytes": 171489
+      },
+      {
+        "path": "HIKVISION/HikPartnerPro/APENDICE-A.md",
+        "key": "ApiDocs/HikPartnerPro/HikPartnerPro/APENDICE-A.md",
+        "sha256": "573299a8375f0bfcd55a3701552a3bedfcf1e16da7e61c7f4ec4eb2fa39c936d",
+        "bytes": 4152
+      },
+      {
+        "path": "HIKVISION/HikPartnerPro/docs/README.md",
+        "key": "ApiDocs/HikPartnerPro/HikPartnerPro/docs/README.md",
+        "sha256": "2a6d63caaf9b21b644be64212fd04dba5d45e55325c9d18563ec6de594094917",
+        "bytes": 427
+      },
+      {
+        "path": "HIKVISION/HikPartnerPro/HISTORIAL-ACTUALIZACIONES.md",
+        "key": "ApiDocs/HikPartnerPro/HikPartnerPro/HISTORIAL-ACTUALIZACIONES.md",
+        "sha256": "40b24790b3a4eb0df05505288afd039381fbc748a26a8cd0addca28f1fb160f6",
+        "bytes": 1407
+      },
+      {
+        "path": "HIKVISION/HikPartnerPro/README.md",
+        "key": "ApiDocs/HikPartnerPro/HikPartnerPro/README.md",
+        "sha256": "e6f42f9302432b31e6600269d7486597112e473cb1b4f2b40105f8601a4b5a0f",
+        "bytes": 4924
+      },
+      {
+        "path": "HIKVISION/README.md",
+        "key": "ApiDocs/README.md",
+        "sha256": "7a5c148318521984cc58ac729cab6f73176be82e67ccc46a288e9c1769df0401",
+        "bytes": 2731
+      }
+    ]
+  }
+}

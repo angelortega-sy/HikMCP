@@ -7,7 +7,7 @@ Monorepo pnpm: 3 servidores MCP independientes + `packages/shared/` + `servers/h
 | `servers/hikcentral-mcp/` | `hc_*` (29) | gateway Artemis OpenAPI (HMAC) | puertas/PTZ/alarmas de un sitio |
 | `servers/hikpartnerpro-mcp/` | `hpp_*` (18) | HPP OpenAPI cloud (Bearer) | cuenta partner cloud |
 | `servers/hikdevice-mcp/` | `hd_*` (37) | ISAPI nativa del equipo (Digest + sesión `WebSession`, puerto 80) | disco/firmware: puede formatear |
-| `servers/hik-router-mcp/` | - (no añade tools) | multiplexa los 3 servers + `hikui` | ninguno propio: agrega catálogos y enruta por nombre |
+| `servers/hik-router-mcp/` | `hik_knowledge_search` | multiplexa los 3 servers + `hikui` | una búsqueda offline de todo el corpus; no escribe |
 
 No unificar: auth, red y blast-radius distintos (on-prem vs cloud vs device). Cada server se instala solo si el cliente tiene esa tecnología.
 
@@ -22,12 +22,13 @@ Requiere Node >=22.12, pnpm 10.34.6. Orden de gates: `build -> lint -> check-ver
 
 ```sh
 pnpm install
-pnpm bootstrap                  # build + selfcheck (único comando de instalación)
+pnpm sync-knowledge             # Drive + API-DOCS -> doc/ y .knowledge/ (git-ignored), SHA-256 contra knowledge.lock.json
+pnpm bootstrap                  # sync-knowledge + build + selfcheck (único comando de instalación)
 pnpm lint                       # solo check-no-secrets (bloquea .env/.pem/.key)
 pnpm check-versions             # VERSION == 6 manifests
 pnpm verify-registration        # spawn real + tools/list vs TOOL_DEFS (sin creds)
 pnpm typecheck
-pnpm test                       # 788 tests (shared 320 + hpp 68 + hc 162 + hd 223 + router 10 + scripts 5)
+pnpm test                       # 798 tests (shared 325 + hpp 68 + hc 162 + hd 223 + router 11 + scripts 9)
 pnpm selfcheck                  # 17 checks, sin secretos, exit 1 si hay errores
 pnpm add-device                 # ISAPI -> secrets/<alias>.env (600), nunca vía chat
 pnpm add-device --central | --hpp | --web | --list
@@ -102,7 +103,7 @@ Fuente completa: `servers/hikcentral-mcp/LIMITACIONES.md`, `docs/LIMITACIONES-HI
 - Catálogo ISAPI (**aumento, nunca gate**): `node scripts/build-isapi-catalog.mjs` → `packages/shared/src/catalog/isapiEndpoints.ts` (generado desde los PDFs ISAPI de `.knowledge/`, corre antes `extract-manuals.py`). `hd_isapi_call` lo usa para clasificar read/write y sugerir rutas cercanas (`known`/`suggest`); **la denylist sigue siendo la puerta**.
 - `VERSION` en `packages/shared/src/version.ts` + `pnpm check-versions` (6 manifests deben coincidir). Semver: 1.1.0 feature, 1.0.1 fix/docs, 2.0.0 breaking.
 - Specs/planes: `docs/superpowers/`. Corpus: `scripts/extract-manuals.py` -> `.knowledge/` (git-ignored). Índice híbrido (opcional): `pnpm build-embeddings` -> `.knowledge/embeddings/` (git-ignored).
-- `doc/doc/HikConnect/` (OpenAPI de Hik-Connect for Teams) está extraído en `.knowledge` con prefijo `HikConnect`. Ningún `*_knowledge_search` lo consulta: no es HikCentral ni Hik-Partner Pro.
+- `doc/doc/HikConnect/` (OpenAPI de Hik-Connect for Teams) está extraído en `.knowledge` con prefijo `HikConnect`. `hc_knowledge_search` no lo ve: no es HikCentral. `hik_knowledge_search` (umbrella) sí lo etiqueta, con `specialized_tool: null`. Las guías de SYSCOM entran como `ApiDocs/` (`authority: guide`) y tampoco entran en `hc_*`.
 
 ## Diagnóstico rápido
 
