@@ -29,6 +29,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { hikuiInstalled, resolveHikuiPaths } from './hikui-paths.mjs';
 
 const ROOT = resolve(fileURLToPath(import.meta.url), '..', '..');
 const DIST = join(ROOT, 'servers', 'hik-router-mcp', 'dist', 'index.js');
@@ -36,20 +37,9 @@ const DOTENV = join(ROOT, '.env');
 const SERVER_NAME = 'hikvision';
 
 // The hikui (Python/Playwright) fallback lives in the other repo. Offer it
-// only when both paths exist on THIS machine: env wins, otherwise a sibling
-// clone ../Hikui-mcp (Windows venv or POSIX venv). Never a hardcoded home dir.
-function hikuiPaths() {
-  const fromEnv = process.env.HIKROUTER_HIKUI_PYTHON;
-  const fromEnvSrv = process.env.HIKROUTER_HIKUI_SERVER;
-  if (fromEnv && fromEnvSrv) return { py: fromEnv, srv: fromEnvSrv };
-  const sibling = join(ROOT, '..', 'Hikui-mcp');
-  const srv = join(sibling, 'servers', 'hikui', 'server.py');
-  const pyWin = join(sibling, 'backend', 'venv', 'Scripts', 'python.exe');
-  const pyPosix = join(sibling, 'backend', 'venv', 'bin', 'python');
-  return { py: existsSync(pyWin) ? pyWin : pyPosix, srv };
-}
-const { py: HIKUI_PY, srv: HIKUI_SERVER } = hikuiPaths();
-const uiAvailable = existsSync(HIKUI_PY) && existsSync(HIKUI_SERVER);
+// only when both paths exist on THIS machine. Resolution is scripts/hikui-paths.mjs.
+const { py: HIKUI_PY, srv: HIKUI_SERVER } = resolveHikuiPaths(ROOT);
+const uiAvailable = hikuiInstalled({ py: HIKUI_PY, srv: HIKUI_SERVER });
 
 function home(...parts) {
   return join(homedir(), ...parts);

@@ -20,7 +20,8 @@
     "verify-registration": "node scripts/verify-registration.mjs",
     "lint": "node scripts/check-no-secrets.mjs",
     "typecheck": "pnpm -r --if-present typecheck",
-    "test": "pnpm -r --if-present test"
+    "test:scripts": "node --test scripts/hikui-paths.test.mjs",
+    "test": "pnpm -r --if-present test && pnpm test:scripts"
   },
   "devDependencies": {
     "@clack/prompts": "^1.8.1",
