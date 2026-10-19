@@ -315,25 +315,22 @@ otra credencial (la de la web), así que **HikMCP sigue siendo 3 servers Node
 independientes y no se fusiona con Python**. Lo que comparten es el **cliente MCP**:
 opencode/Claude los agrega de forma nativa y el agente ve las tools de los dos.
 
-### Cómo registrarlo (ya está en el `opencode.jsonc`)
+### Cómo registrarlo
 
-La entrada `hikui` ya viene en el `opencode.jsonc` de la raíz (cuarta entrada, tras
-`hikcentral` / `hikdevice` / `hikpartnerpro`):
+El `opencode.jsonc` de la raíz arranca un solo proceso, el umbrella
+(`servers/hik-router-mcp`). La vía UI no viene encendida: vive en otro repo y
+la ruta es de esta máquina, así que no se versiona. Cuando `../Hikui-mcp`
+existe al lado de este clon, `pnpm setup-clients` la detecta y escribe las dos
+variables. A mano, en el entorno del cliente:
 
 ```jsonc
-"hikui": {
-  "type": "local",
-  "command": [
-    "C:\\Users\\angel\\Documents\\Hikui-mcp\\backend\\venv\\Scripts\\python.exe",
-    "C:\\Users\\angel\\Documents\\Hikui-mcp\\servers\\hikui\\server.py"
-  ],
-  "cwd": "C:\\Users\\angel\\Documents\\Hikui-mcp\\servers\\hikui"
-}
+"HIKROUTER_HIKUI_PYTHON": "C:\\ruta\\Hikui-mcp\\backend\\venv\\Scripts\\python.exe",
+"HIKROUTER_HIKUI_SERVER": "C:\\ruta\\Hikui-mcp\\servers\\hikui\\server.py"
 ```
 
 Requiere la venv de `Hikui-mcp` (`backend/venv`, con Playwright + Chromium) y sus
-credenciales de la web en `Hikui-mcp/backend/.env` (nunca en este archivo). Ajusta
-las rutas si tu clon de `Hikui-mcp` no está en esa carpeta.
+credenciales de la web en `Hikui-mcp/backend/.env` (nunca en este archivo). Sin
+esas variables el umbrella arranca solo los 3 servers Node.
 
 ### Cómo se usan juntos: API primero, UI cuando la API no llega
 

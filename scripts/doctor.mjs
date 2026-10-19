@@ -193,8 +193,8 @@ function reportDevice(env) {
 
   if (single) {
     reportHost(env, 'HIKDEVICE', 'ISAPI device');
-    if (/^(1|true|yes)$/i.test(env.HIKDEVICE_READONLY ?? '')) ok('HD_READONLY', 'HIKDEVICE_READONLY is on: hd_reboot is not registered.');
-    else warn('HD_READWRITE', 'ISAPI is read/write: hd_reboot, hd_smart_test and the channel/event writes are registered, and hd_isapi_call can PUT/POST/DELETE outside its denylist.', 'Set HIKDEVICE_READONLY=1 to drop hd_reboot and keep hd_isapi_call on GET. Note it does not weaken the admin account itself.');
+    if (/^(1|true|yes)$/i.test(env.HIKDEVICE_READONLY ?? '')) ok('HD_READONLY', 'HIKDEVICE_READONLY is on: the write tools are not registered (reboot, SMART, channels, events, ACS enroll and remote door).');
+    else warn('HD_READWRITE', 'ISAPI is read/write: reboot, SMART, channel, event and ACS writes are registered, and hd_isapi_call can PUT/POST/DELETE outside its denylist.', 'Set HIKDEVICE_READONLY=1 to drop the write tools and keep hd_isapi_call on GET. Note it does not weaken the admin account itself.');
     profiles.push({ name: '(from .env)', host: env.HIKDEVICE_HOST, user: env.HIKDEVICE_USER, hasPass: true });
   }
 

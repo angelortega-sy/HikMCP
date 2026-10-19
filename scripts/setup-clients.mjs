@@ -36,9 +36,19 @@ const DOTENV = join(ROOT, '.env');
 const SERVER_NAME = 'hikvision';
 
 // The hikui (Python/Playwright) fallback lives in the other repo. Offer it
-// only when both paths exist on this machine.
-const HIKUI_PY = 'C:\\Users\\angel\\Documents\\Hikui-mcp\\backend\\venv\\Scripts\\python.exe';
-const HIKUI_SERVER = 'C:\\Users\\angel\\Documents\\Hikui-mcp\\servers\\hikui\\server.py';
+// only when both paths exist on THIS machine: env wins, otherwise a sibling
+// clone ../Hikui-mcp (Windows venv or POSIX venv). Never a hardcoded home dir.
+function hikuiPaths() {
+  const fromEnv = process.env.HIKROUTER_HIKUI_PYTHON;
+  const fromEnvSrv = process.env.HIKROUTER_HIKUI_SERVER;
+  if (fromEnv && fromEnvSrv) return { py: fromEnv, srv: fromEnvSrv };
+  const sibling = join(ROOT, '..', 'Hikui-mcp');
+  const srv = join(sibling, 'servers', 'hikui', 'server.py');
+  const pyWin = join(sibling, 'backend', 'venv', 'Scripts', 'python.exe');
+  const pyPosix = join(sibling, 'backend', 'venv', 'bin', 'python');
+  return { py: existsSync(pyWin) ? pyWin : pyPosix, srv };
+}
+const { py: HIKUI_PY, srv: HIKUI_SERVER } = hikuiPaths();
 const uiAvailable = existsSync(HIKUI_PY) && existsSync(HIKUI_SERVER);
 
 function home(...parts) {
