@@ -9,10 +9,9 @@
 // (hc_/hd_/hpp_/hikui_/hik_) so routing is a prefix lookup, and the ownership
 // order is API-first (see children.resolveChildSpecs).
 //
-// It is a PURE multiplexer: it adds no tools of its own. Its one piece of
-// logic is normalizing the Python hikui Artemis envelope to the unified
-// contract (normalize.ts), because the Node side is the source of truth
-// (docs/CONTRATO-TOOLS.md §2/§6).
+// It multiplexes the children and adds one tool of its own: hik_knowledge_search,
+// a read-only search over the whole local corpus. Every other tool still
+// belongs to a child. Names stay globally unique (hc_/hd_/hpp_/hik_/hikui_).
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
@@ -29,6 +28,7 @@ import {
 import type { CallToolResult, GetPromptResult, ReadResourceResult } from '@modelcontextprotocol/sdk/types.js';
 import { listKnowledgeDocs, VERSION } from '@hikmcp/shared';
 import { connectChild, resolveChildSpecs, type Child } from './children.js';
+import { hikKnowledgeTool, runHikKnowledgeSearch } from './knowledge.js';
 import { normalizeHikuiResult } from './normalize.js';
 
 // dist/index.js -> servers/hik-router-mcp/dist -> repo root (three levels up).
@@ -82,12 +82,24 @@ const server = new Server(
 
 server.setRequestHandler(ListToolsRequestSchema, async () => {
   await ready;
-  return { tools: children.flatMap((c) => c.tools) };
+  const localNames = new Set<string>([hikKnowledgeTool.name]);
+  const childTools = children.flatMap((c) => c.tools).filter((tool) => !localNames.has(tool.name));
+  return { tools: [hikKnowledgeTool, ...childTools] };
 });
 
 server.setRequestHandler(CallToolRequestSchema, async (req) => {
   await ready;
   const { name, arguments: args } = req.params;
+  if (name === hikKnowledgeTool.name) {
+    try {
+      return { content: [{ type: 'text', text: JSON.stringify(await runHikKnowledgeSearch(args)) }] };
+    } catch (e) {
+      return {
+        content: [{ type: 'text', text: JSON.stringify({ error: 'BAD_ARGS', message: String((e as Error)?.message ?? e) }) }],
+        isError: true,
+      };
+    }
+  }
   const owner = toolOwner.get(name);
   if (!owner) {
     return {

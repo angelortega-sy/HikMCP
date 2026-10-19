@@ -53,6 +53,7 @@ describe.runIf(haveDist)('hik-router-mcp (integration)', () => {
       [
         { id: 2, method: 'tools/list' },
         { id: 3, method: 'tools/call', params: { name: 'hc_doctor', arguments: {} } },
+        { id: 4, method: 'tools/call', params: { name: 'hik_knowledge_search', arguments: { query: 'door' } } },
       ],
       { HIKROUTER_INCLUDE: 'hikcentral,hikdevice,hikpartnerpro' },
     );
@@ -60,13 +61,17 @@ describe.runIf(haveDist)('hik-router-mcp (integration)', () => {
     expect(tools).toContain('hc_doctor');
     expect(tools).toContain('hd_knowledge_search');
     expect(tools).toContain('hpp_site_health');
-    // 29 (hc) + 37 (hd) + 18 (hpp): the merge must not drop or duplicate any.
-    expect(tools.length).toBe(84);
-    expect(new Set(tools).size).toBe(84);
+    expect(tools).toContain('hik_knowledge_search');
+    // 29 (hc) + 37 (hd) + 18 (hpp) + the router's own hik_knowledge_search.
+    expect(tools.length).toBe(85);
+    expect(new Set(tools).size).toBe(85);
 
     const call = res.get(3)!.result;
     expect(call.isError).toBeFalsy();
     expect(call.content[0].type).toBe('text');
+    const knowledge = JSON.parse(res.get(4)!.result.content[0].text);
+    expect(res.get(4)!.result.isError).toBeFalsy();
+    expect(knowledge).toHaveProperty('hits');
   });
 
   it('returns UNKNOWN_TOOL for a name no child serves', async () => {
