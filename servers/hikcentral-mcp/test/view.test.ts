@@ -187,6 +187,62 @@ describe('hc_view_camera', () => {
     spy.mockRestore();
   });
 
+  it('does not warn when the playlist request fails', async () => {
+    const spy = stubGatewayAndPlaylist(new Response('hvc1', { status: 500 }));
+    const out = await runTool('hc_view_camera', { cameraId: '193' }, cfg) as Record<string, unknown>;
+    expect(out).not.toHaveProperty('warning');
+    expect(existsSync(String(out.playerFile))).toBe(true);
+    spy.mockRestore();
+  });
+
+  it('does not read past the playlist cap, so a late HEVC tag is invisible', async () => {
+    let pulls = 0;
+    let cancelled = false;
+    const stream = new ReadableStream({
+      pull(controller) {
+        pulls += 1;
+        if (pulls === 1) controller.enqueue(new TextEncoder().encode('a'.repeat(64_000)));
+        else {
+          controller.enqueue(new TextEncoder().encode('hvc1'));
+          controller.close();
+        }
+      },
+      cancel() {
+        cancelled = true;
+      },
+    });
+    const spy = stubGatewayAndPlaylist(new Response(stream, { status: 200 }));
+    const out = await runTool('hc_view_camera', { cameraId: '193' }, cfg) as Record<string, unknown>;
+    // The stream may prefetch one extra chunk into its queue. That chunk must
+    // not be decoded: hvc1 stays out of the probe, and the body is cancelled.
+    expect(cancelled).toBe(true);
+    expect(out).not.toHaveProperty('warning');
+    spy.mockRestore();
+  });
+
+  it('does not warn when the playlist probe times out', async () => {
+    const spy = vi.spyOn(globalThis, 'fetch').mockImplementation((url, init) => {
+      const u = String(url);
+      if (u.includes('live.m3u8')) {
+        return new Promise((_resolve, reject) => {
+          const signal = (init as RequestInit | undefined)?.signal;
+          const fail = () => reject(new DOMException('The operation was aborted.', 'AbortError'));
+          if (signal?.aborted) fail();
+          else signal?.addEventListener('abort', fail, { once: true });
+        });
+      }
+      const path = u.split('?')[0];
+      const data = path.includes('previewURLs')
+        ? { url: 'http://10.0.0.1:83/live.m3u8' }
+        : { total: 1, list: [{ cameraIndexCode: '193', cameraName: 'Viva', status: 1 }] };
+      return Promise.resolve(new Response(JSON.stringify({ code: '0', msg: 'ok', data }), { status: 200 }));
+    });
+    const out = await runTool('hc_view_camera', { cameraId: '193' }, cfg) as Record<string, unknown>;
+    expect(out).not.toHaveProperty('warning');
+    expect(existsSync(String(out.playerFile))).toBe(true);
+    spy.mockRestore();
+  }, 10_000);
+
   it('does not probe the playlist for a non-HLS protocol', async () => {
     const spy = stubGateway((path) => (path.includes('previewURLs') ? { url: 'rtsp://10.0.0.1:554/x' } : { list: [] }));
     await runTool('hc_view_camera', { cameraId: '193', protocol: 'rtsp' }, cfg);

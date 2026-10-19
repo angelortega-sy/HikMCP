@@ -163,13 +163,33 @@ const HLS_CODEC_PROBE_CHARS = 64_000;
 const HEVC_PLAYLIST = /hvc1|hev1/i;
 const HEVC_WARNING = 'HLS playlist is H.265/HEVC (hvc1/hev1): Chrome and Edge advance the timeline and paint no frames. Safari and VLC can play it. streamType 1 is the substream; probe that playlist too and do not assume it is H.264.';
 
+/** Stop once the cap is reached. `res.text()` would buffer the whole playlist
+ * before the slice threw the rest away. */
+async function readCappedText(res: Response, maxChars: number): Promise<string> {
+  const reader = res.body?.getReader();
+  if (!reader) return (await res.text()).slice(0, maxChars);
+  const dec = new TextDecoder();
+  let out = '';
+  try {
+    while (out.length < maxChars) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      out += dec.decode(value, { stream: true });
+    }
+    out += dec.decode();
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
+  return out.slice(0, maxChars);
+}
+
 async function hlsHevcWarning(url: string): Promise<string | undefined> {
   const ac = new AbortController();
   const timer = setTimeout(() => ac.abort(), HLS_CODEC_PROBE_MS);
   try {
     const res = await fetch(url, { signal: ac.signal });
     if (!res.ok) return undefined;
-    const text = (await res.text()).slice(0, HLS_CODEC_PROBE_CHARS);
+    const text = await readCappedText(res, HLS_CODEC_PROBE_CHARS);
     return HEVC_PLAYLIST.test(text) ? HEVC_WARNING : undefined;
   } catch {
     return undefined;
