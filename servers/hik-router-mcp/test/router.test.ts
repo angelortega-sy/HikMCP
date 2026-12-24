@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { KNOWLEDGE_TOOLS, OPERATOR_TOOLS } from '../src/profile.js';
+import { OPERATOR_TOOLS } from '../src/profile.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const pkg = join(here, '..');
@@ -149,60 +149,6 @@ describe.runIf(haveDist)('hik-router-mcp (integration)', () => {
       rmSync(dir, { recursive: true, force: true });
     }
   }, 40000);
-
-  it('knowledge profile lists only the five search tools and blocks prompts and child resources', async () => {
-    const res = await runRouter(
-      [
-        { id: 2, method: 'tools/list' },
-        { id: 3, method: 'tools/call', params: { name: 'hc_doctor', arguments: {} } },
-        { id: 4, method: 'prompts/list' },
-        { id: 5, method: 'prompts/get', params: { name: 'diagnostico-sitio', arguments: {} } },
-        { id: 6, method: 'resources/list' },
-        { id: 7, method: 'resources/templates/list' },
-        { id: 8, method: 'resources/read', params: { uri: 'hikmcp://knowledge' } },
-        { id: 9, method: 'resources/read', params: { uri: 'hikmcp://some-child-resource' } },
-        { id: 10, method: 'tools/call', params: { name: 'hik_doctor', arguments: {} } },
-      ],
-      {
-        HIKROUTER_INCLUDE: 'hikcentral,hikdevice,hikpartnerpro,hikconnect',
-        HIKROUTER_EXCLUDE: 'hikcentral-admin',
-        HIKROUTER_PROFILE: 'knowledge',
-        HIKMCP_EMBED: '0',
-      },
-      50000,
-    );
-
-    const tools: string[] = res.get(2)!.result.tools.map((t: { name: string }) => t.name);
-    expect(tools.sort()).toEqual([...KNOWLEDGE_TOOLS].sort());
-
-    const blocked = res.get(3)!.result;
-    expect(blocked.isError).toBe(true);
-    expect(JSON.parse(blocked.content[0].text)).toMatchObject({
-      error: 'PROFILE_BLOCKED',
-      profile: 'knowledge',
-    });
-
-    expect(res.get(4)!.result.prompts).toEqual([]);
-    expect(res.get(5)!.error?.message).toContain('PROFILE_BLOCKED');
-    expect(JSON.parse(res.get(5)!.error.message)).toMatchObject({ error: 'PROFILE_BLOCKED', profile: 'knowledge' });
-
-    const resources: Array<{ uri: string }> = res.get(6)!.result.resources;
-    expect(resources.map((r) => r.uri)).toEqual(['hikmcp://knowledge']);
-    expect(res.get(7)!.result.resourceTemplates).toEqual([]);
-
-    const catalog = JSON.parse(res.get(8)!.result.contents[0].text);
-    expect(Array.isArray(catalog.docs)).toBe(true);
-
-    expect(res.get(9)!.error?.message).toContain('PROFILE_BLOCKED');
-    expect(JSON.parse(res.get(9)!.error.message)).toMatchObject({ error: 'PROFILE_BLOCKED', profile: 'knowledge' });
-
-    const localBlocked = res.get(10)!.result;
-    expect(localBlocked.isError).toBe(true);
-    expect(JSON.parse(localBlocked.content[0].text)).toMatchObject({
-      error: 'PROFILE_BLOCKED',
-      profile: 'knowledge',
-    });
-  }, 50000);
 
   it('returns UNKNOWN_TOOL for a name no child serves', async () => {
     const res = await runRouter(

@@ -114,7 +114,7 @@ async function registerClient(origin: string): Promise<string> {
 
 // PKCE authorize + code exchange for an existing client. Calling it twice for
 // the same client_id yields two distinct bearer tokens, as with the shared
-// pre-registered OAuth client on the public VPS.
+// locally pre-registered OAuth client.
 async function issueTokenForClient(
   origin: string,
   clientId: string,

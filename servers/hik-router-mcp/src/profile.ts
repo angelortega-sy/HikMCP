@@ -35,18 +35,8 @@ export const OPERATOR_TOOLS = [
   'hkc_alarm_log',
 ] as const;
 
-// Public knowledge-only profile: search the manual corpus without touching any
-// device or account. Keep this list in sync with the documentation and tests.
-export const KNOWLEDGE_TOOLS = [
-  'hik_knowledge_search',
-  'hc_knowledge_search',
-  'hd_knowledge_search',
-  'hpp_knowledge_search',
-  'hkc_knowledge_search',
-] as const;
-
 export interface ToolProfile {
-  name: 'full' | 'operator' | 'knowledge';
+  name: 'full' | 'operator';
   /** null = every tool the children registered. */
   allow: ReadonlySet<string> | null;
   note: string | null;
@@ -56,7 +46,6 @@ export function resolveToolProfile(env: NodeJS.ProcessEnv): ToolProfile {
   const raw = env.HIKROUTER_PROFILE?.trim() ?? '';
   if (raw === '' || raw === 'full') return { name: 'full', allow: null, note: null };
   if (raw === 'operator') return { name: 'operator', allow: new Set(OPERATOR_TOOLS), note: null };
-  if (raw === 'knowledge') return { name: 'knowledge', allow: new Set(KNOWLEDGE_TOOLS), note: null };
   return {
     name: 'operator',
     allow: new Set(OPERATOR_TOOLS),
