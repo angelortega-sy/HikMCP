@@ -15,7 +15,6 @@
     "pack-portable": "node scripts/pack-portable.mjs",
     "add-device": "node scripts/add-device.mjs",
     "setup-secrets": "node scripts/setup-secrets.mjs",
-    "oauth-check": "node scripts/oauth-check.mjs",
     "hikui-check": "node scripts/hikui-check.mjs",
     "inventory": "node scripts/inventory.mjs",
     "evidence": "node scripts/evidence.mjs",

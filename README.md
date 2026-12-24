@@ -106,49 +106,6 @@ selfcheck y primera foto de salud) usa `pnpm onboard`; en Windows,
 OpenRouter elige el modelo dentro de Hermes. No sustituye a este servidor: su
 MCP remoto, si se usa, es otra entrada de `mcp_servers`.
 
-### MCP remoto para ChatGPT (demo)
-
-El router también puede hablar **Streamable HTTP** en vez de stdio:
-
-```sh
-HIKROUTER_PROFILE=operator HIKROUTER_POLICY=readonly \
-HIKROUTER_INCLUDE=hikconnect,hikpartnerpro \
-node servers/hik-router-mcp/dist/index.js --http
-```
-
-Escucha en `http://127.0.0.1:8790/mcp` y expone `GET /healthz`. Ajusta con
-`HIKROUTER_HTTP_HOST`, `HIKROUTER_HTTP_PORT` y `HIKROUTER_HTTP_PATH`. Para una
-prueba con ChatGPT, publica ese puerto con un túnel efímero
-(`cloudflared tunnel --url http://127.0.0.1:8790`) y usa la URL pública + `/mcp`
-como conector personalizado. **Sin auth** es solo para demo: loopback, túnel
-temporal, perfil `operator`, política `readonly`, y cierra el túnel al terminar.
-
-Para OAuth 2.1, arranca con el issuer público y una clave local:
-
-```sh
-HIKROUTER_AUTH=oauth \
-HIKROUTER_OAUTH_ISSUER=https://TU-TUNEL.trycloudflare.com \
-HIKROUTER_OAUTH_PASSWORD='una-clave-larga' \
-HIKROUTER_PROFILE=operator HIKROUTER_POLICY=readonly \
-HIKROUTER_INCLUDE=hikconnect,hikpartnerpro \
-node servers/hik-router-mcp/dist/index.js --http
-```
-
-El router publica `/.well-known/oauth-protected-resource`,
-`/.well-known/oauth-authorization-server`, `/authorize`, `/token` y
-`/register` (registro dinámico). En ChatGPT elige autenticación **OAuth** y
-deja que descubra el servidor; si la interfaz te pide Client ID/Secret, usa
-`HIKROUTER_OAUTH_CLIENT_ID`, `HIKROUTER_OAUTH_CLIENT_SECRET` y
-`HIKROUTER_OAUTH_REDIRECT_URIS=*` (solo demo). Los clientes DCR se guardan en
-`.cache/oauth/clients.json` (`HIKROUTER_OAUTH_CLIENTS_FILE`) y sobreviven al
-reinicio; los tokens y códigos no: reiniciar obliga a autorizar de nuevo. La
-página de autorización se puede dejar abierta hasta 30 minutos
-(`HIKROUTER_OAUTH_REQUEST_TTL`, 60..86400 s); si el router se reinicia, hay que
-empezar el flujo otra vez desde ChatGPT. Si pulsas **Autorizar** dos veces, el
-segundo envío devuelve el mismo código en lugar de caducar. Si vienes de una versión sin
-persistencia, borra y recrea el conector una vez para que el cliente DCR quede
-guardado.
-
 Para desarrollar el repo:
 
 ```sh
@@ -795,12 +752,9 @@ servers/hik-router-mcp/     umbrella  · multiplexa los 4 servers Node (+ hikui 
 secrets/                    credenciales por equipo (git-ignored)
 doc/                        PDFs del fabricante + el OpenAPI de HikCentral (git-ignored, local)
 .cursor/mcp.json            los servers para Cursor (sin credenciales)
-docs/superpowers/           specs y planes de implementación
 ```
 
 ## Empezar por aquí
-
-> Dirección y plan de 90 días: [`docs/PLAN-90-DIAS.md`](docs/PLAN-90-DIAS.md).
 
 Si algo no arranca o una tool no aparece, ve a `pnpm selfcheck` antes de nada.
 Para la pregunta equivalente **desde dentro de la conversación**, los cuatro

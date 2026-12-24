@@ -316,15 +316,11 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
 
 server.setRequestHandler(ListPromptsRequestSchema, async () => {
   await ready;
-  if (toolProfile.name === 'knowledge') return { prompts: [] };
   return { prompts: children.flatMap((c) => c.prompts) };
 });
 
 server.setRequestHandler(GetPromptRequestSchema, async (req) => {
   await ready;
-  if (toolProfile.name === 'knowledge') {
-    throw new Error(JSON.stringify(profileBlockError(req.params.name)));
-  }
   const owner = promptOwner.get(req.params.name);
   if (!owner) throw new Error(`Unknown prompt: ${req.params.name}`);
   return (await owner.client.getPrompt(req.params)) as GetPromptResult;
@@ -332,13 +328,11 @@ server.setRequestHandler(GetPromptRequestSchema, async (req) => {
 
 server.setRequestHandler(ListResourcesRequestSchema, async () => {
   await ready;
-  if (toolProfile.name === 'knowledge') return { resources: [KNOWLEDGE_RESOURCE] };
   return { resources: [KNOWLEDGE_RESOURCE, ...children.flatMap((c) => c.resources)] };
 });
 
 server.setRequestHandler(ListResourceTemplatesRequestSchema, async () => {
   await ready;
-  if (toolProfile.name === 'knowledge') return { resourceTemplates: [] };
   return { resourceTemplates: children.flatMap((c) => c.templates) };
 });
 
@@ -348,9 +342,6 @@ server.setRequestHandler(ReadResourceRequestSchema, async (req) => {
     return {
       contents: [{ uri: KNOWLEDGE_URI, mimeType: 'application/json', text: JSON.stringify(listKnowledgeDocs(), null, 2) }],
     } as ReadResourceResult;
-  }
-  if (toolProfile.name === 'knowledge') {
-    throw new Error(JSON.stringify(profileBlockError(req.params.uri)));
   }
   const owner = resourceOwner.get(req.params.uri);
   if (!owner) throw new Error(`Unknown resource: ${req.params.uri}`);

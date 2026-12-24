@@ -640,7 +640,7 @@ export class OAuthServer {
       return { ok: false, reason: 'invalid' };
     }
     // Sessions are scoped to the bearer token itself, not just its OAuth
-    // client_id: a shared pre-registered client (the public VPS uses one)
+    // client_id: a shared pre-registered client (for local testing)
     // issues a distinct token per user, and their sessions must not cross.
     const tokenId = createHash('sha256').update(value).digest('hex');
     return { ok: true, clientId: token.clientId, tokenId };
