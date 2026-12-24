@@ -1,0 +1,27 @@
+{
+  "name": "@hikmcp/hikcentral-mcp",
+  "version": "1.10.0",
+  "license": "Apache-2.0",
+  "type": "module",
+  "engines": { "node": ">=22.12" },
+  "bin": {
+    "hikcentral-mcp": "./dist/index.js"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run --passWithNoTests",
+    "dev": "tsx src/index.ts"
+  },
+  "dependencies": {
+    "@hikmcp/shared": "workspace:*",
+    "@modelcontextprotocol/sdk": "1.31.0",
+    "zod": "4.6.5"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.0",
+    "tsx": "4.23.15",
+    "typescript": "5.9.3",
+    "vitest": "5.0.2"
+  }
+}

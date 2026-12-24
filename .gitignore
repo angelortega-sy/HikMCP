@@ -1,0 +1,26 @@
+node_modules/
+dist/
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+config.local.json
+doc/
+.knowledge/
+.superpowers/
+# Binarios descargados por pnpm setup-player (go2rtc). Nunca se commitean.
+.cache/
+# Credenciales de dispositivos, un archivo por equipo (blast radius por archivo).
+# Sólo se commitea secrets/README.example.md, nunca un *.env de este directorio.
+secrets/*.env
+secrets/devices/*.env
+API-DOCS/
+# Estado y log del monitor Jarvis (pnpm jarvis). Local por definicion.
+.jarvis/
+# Config MCP local de VS Code (pnpm setup-clients, rutas absolutas por maquina).
+.vscode/
+# Config MCP local de Cursor (rutas absolutas por maquina; el global y el de proyecto).
+.cursor/
+
+.archify/

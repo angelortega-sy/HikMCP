@@ -1,0 +1,27 @@
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+jobs:
+  gates:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # Build FIRST on fresh checkouts: servers resolve @hikmcp/shared from
+      # dist/, which does not exist until shared is built (typecheck/test
+      # fail otherwise). Local clones hit the same on first run.
+      - run: pnpm -r --if-present build
+      - run: pnpm lint
+      - run: pnpm check-versions
+      # Servers boot unconfigured (lazy config), so this asks each dist binary
+      # for its tools/list with zero secrets and compares it to TOOL_DEFS.
+      - run: pnpm verify-registration
+      - run: pnpm typecheck
+      - run: pnpm test

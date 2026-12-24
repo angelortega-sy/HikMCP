@@ -1,0 +1,41 @@
+# Local HTTPS front door for the HikMCP webhook receiver.
+#
+#   Internet/LAN -> Caddy (TLS) -> http://127.0.0.1:8787
+#
+# The upstream listener stays bound to loopback. Caddy terminates TLS with its
+# internal CA; install that root certificate on the machine/platform that will
+# send callbacks, or use a publicly trusted certificate in production.
+#
+# Override the host/port when the callback comes from another machine:
+#   $env:HIKMCP_CADDY_HOST = "hikmcp.lab"
+#   $env:HIKMCP_CADDY_PORT = "8443"
+{
+	admin off
+}
+
+https://{$HIKMCP_CADDY_HOST:localhost}:{$HIKMCP_CADDY_PORT:8443} {
+	tls internal
+
+	# Only the webhook surface is reachable. Everything else is a 404.
+	@webhook path / /health /webhook /webhooks /webhook/* /webhooks/*
+	handle @webhook {
+		request_body {
+			max_size 1MB
+		}
+		reverse_proxy {$HIKMCP_WEBHOOK_UPSTREAM:127.0.0.1:8787} {
+			# The app trusts these only because it listens on loopback.
+			header_up X-Real-IP {remote_host}
+		}
+	}
+
+	handle {
+		respond "Not found" 404
+	}
+
+	header {
+		-Server
+		-X-Powered-By
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "no-referrer"
+	}
+}

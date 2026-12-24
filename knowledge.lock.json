@@ -1,0 +1,654 @@
+{
+  "version": 1,
+  "driveFolderId": "1imi5dkug6INTqcthwmaPP8rJLlbQYSiB",
+  "drive": [
+    {
+      "path": "Hikcentral/HikCentral Professional OpenAPI V3.1.1_Developer Guide_V3.1.1_20260723.pdf",
+      "id": "1ny9zyunV5Motdk6owDi_DcODok0irnTa",
+      "sha256": "e0464fc1446006bd3aad9e35d32db1cf00d5e0dc54f4eb29b5b89ff905f8336e",
+      "bytes": 13652323
+    },
+    {
+      "path": "Hikcentral/HikCentral Professional V3.1.1 Control Client_User Manual_V3.1.1_20260706.pdf",
+      "id": "1M7Nscf_Yu8mgtxw1yMb1gHAk4T9PwxAW",
+      "sha256": "792c6eb79412f639fa33de09ab875d25d7c1ef82a17e1a637dbb6a0a39885ff5",
+      "bytes": 19115468
+    },
+    {
+      "path": "Hikcentral/HikCentral Professional V3.1.1 Web Client _User Manual_V3.1.1_20260729.pdf",
+      "id": "1cc9ZqKW0zWnAJVTnnolMsEVdsyVkrtgt",
+      "sha256": "82260254f0a94c311e9ac8fb266475c961adfd119a12832b4456511b9ed7c91d",
+      "bytes": 42171541
+    },
+    {
+      "path": "Hikcentral/HikCentral Professional V3.1.1_Quick Start Guide_V3.1.1_20260720.pdf",
+      "id": "13mrnoX_IK0mD-lmOIBX4VkzE5QBbnBkW",
+      "sha256": "18a58c8bcf12e2e7b1c66580a8af122cc41c366af2f2b28ab6d0f55158f1f1ae",
+      "bytes": 1166795
+    },
+    {
+      "path": "Hikcentral/iDataCloud Storage-pStor V2.1.1 Deployment Guide_20260808.pdf",
+      "id": "1H4L7L94xHM0-I5Y5UKPdQ8gphJWJD7Xr",
+      "sha256": "c54c60eb7d0622b64401713334bc00247989cb1db0d298b4fc1f95666149f873",
+      "bytes": 3030707
+    },
+    {
+      "path": "Hikcentral/iDataCloud Storage-pStor V2.1.1 User Manual_20260808.pdf",
+      "id": "1vwsciALBdyjtungD4-aXnI5viW_Xi1L1",
+      "sha256": "1d38ca6b79adc638ba0733f6e2c41708d50e0f09684ac68460e807ef01a8b283",
+      "bytes": 5775073
+    },
+    {
+      "path": "Hikcentral/openapi-api.yaml",
+      "id": "1JMIbFoxmB9WlYVQ1wTwJKLfSg2XpiDkB",
+      "sha256": "4a3e958424a308dad58f27eb2b80227eb7fe2fd6a21a8d4fb9077d3b907949bb",
+      "bytes": 1455315
+    },
+    {
+      "path": "HikConnect/Hik-Connect for Teams OpenAPI Developer Guide_V2.15.500_20260904.pdf",
+      "id": "1eEkJKVWlwVmDR3-fyfdX4EDzTSbQ3MGc",
+      "sha256": "db8c847900fc8af167c9b42dd4066ce100c71ff1937a617e99800b20bf291299",
+      "bytes": 4759817
+    },
+    {
+      "path": "HikPartnerPro/Hik-Partner Pro Network SDK (Windows)_Developer Guide_V1.3.0_20230413.PDF",
+      "id": "101RODPcQRezVkaZGGiOrC19-1Gj30BCR",
+      "sha256": "5bca6e25609d58ff7622cf15a4b71db9e1b9fa25c0dfb7d2350050635b6e9b33",
+      "bytes": 1091065
+    },
+    {
+      "path": "HikPartnerPro/Hik-Partner Pro OpenAPI Developer Guide_V2.15.500_20260904.pdf",
+      "id": "1KIx-A9IE5ssN_EbZsX_vqz-XqUqPyohQ",
+      "sha256": "fb36c9dc5e83f4d7b58459cfc321d85443db1df5837a78d25fdb156a87f6c2bf",
+      "bytes": 3219532
+    },
+    {
+      "path": "HikPartnerPro/Hik-Partner Pro_User Manual_VX.X_20260828.pdf",
+      "id": "14lUF07OIrq_Sff4gpBdGt0U7W7nRYSIL",
+      "sha256": "aecfaee2598db685dc30daa3b2ea54428ee8185e3ae22bcdd55e6454f079c987",
+      "bytes": 78980734
+    },
+    {
+      "path": "ISAPI/Control de Acceso/ISAPI Control de Acceso.txt",
+      "id": "1h3JrPoWZOZ44dajVMwpiatVeLSEU7Ey-",
+      "sha256": "b731202757224a649b46c9fca86e42dd1f16a095907c11f5602b56083af0188f",
+      "bytes": 7561
+    },
+    {
+      "path": "ISAPI/Control de Acceso/ISAPI_Controllers_Pro Series/ISAPI_Controllers_Pro Series/Access Control Event Types and Event Linkage Types.pdf",
+      "id": "1thFNRq8biQOTGscRYucYUsvrelpTU1Nx",
+      "sha256": "d1a465b82665ed16f8e64ad223c9d1d0a84e82b93b05ad1da4dc3a0161b8a4ac",
+      "bytes": 1309291
+    },
+    {
+      "path": "ISAPI/Control de Acceso/ISAPI_Controllers_Pro Series/ISAPI_Controllers_Pro Series/Country and Region Code.pdf",
+      "id": "1p-kHCQAdv3JVUesVvFa9v_OYFEDXrf02",
+      "sha256": "abef0fd509a896a116b90d43f21a8897adc6138dda99305efe63ba00a21ee61c",
+      "bytes": 419700
+    },
+    {
+      "path": "ISAPI/Control de Acceso/ISAPI_Controllers_Pro Series/ISAPI_Controllers_Pro Series/ErrorCode.xlsx",
+      "id": "1PziMjBzYdftb61NkXGftLZVvsh_Qo5Yf",
+      "sha256": "fbc5c3f4ccfbd69d6a235684387d764d6814b1037f823c6da0ae4c7d9f67a5f1",
+      "bytes": 141657
+    },
+    {
+      "path": "ISAPI/Control de Acceso/ISAPI_Controllers_Pro Series/ISAPI_Controllers_Pro Series/Field Dictionary.xlsx",
+      "id": "1ILtkqEmrAqxVNjaBiviB_DzOOVdiLD7A",
+      "sha256": "dca4382d6c6ec3695e24bb1a612d7ba46d212ade328b63b056770202be8b4627",
+      "bytes": 104599
+    },
+    {
+      "path": "ISAPI/Control de Acceso/ISAPI_Controllers_Pro Series/ISAPI_Controllers_Pro Series/ISAPI_Controllers_Pro Series.pdf",
+      "id": "1utxX7y9B3vCalk_qIgdvwBmFizdmMtEg",
+      "sha256": "d74d5beed8008e3f2a50ce3fee2e28099f0e5d07f3929330e30a49341a81f492",
+      "bytes": 11549640
+    },
+    {
+      "path": "ISAPI/Control de Acceso/ISAPI_Controllers_Pro Series/ISAPI_Controllers_Pro Series/Log.pdf",
+      "id": "1IrD0W_RMcDeMkI5BR3F3FNhX78Q4oe9-",
+      "sha256": "7caa5210a7d123ea1ad4c26518b80ad30287f5aeb149f83f6c810628e8e1f3a0",
+      "bytes": 378888
+    },
+    {
+      "path": "ISAPI/Control de Acceso/ISAPI_Controllers_Pro Series/ISAPI_Controllers_Pro Series/Region Code.pdf",
+      "id": "1CEJwy03PD-X_UtoaN9_WaZea8dihIco3",
+      "sha256": "763c7d189a33e4876e5e4e79c08fc5230299a3c4a187b1426e59d847c32f0b87",
+      "bytes": 209219
+    },
+    {
+      "path": "ISAPI/Control de Acceso/ISAPI_Face Recognition Terminals_Pro Series/ISAPI_Face Recognition Terminals_Pro Series/Access Control Event Types and Event Linkage Types.pdf",
+      "id": "17HPsEgEGHQhZz6LyTE4-0unbJmCOq0Kf",
+      "sha256": "900f46ccee48c4b82d5012348931ed9a78221f5562aaba903f7b34bb16760ba4",
+      "bytes": 1309291
+    },
+    {
+      "path": "ISAPI/Control de Acceso/ISAPI_Face Recognition Terminals_Pro Series/ISAPI_Face Recognition Terminals_Pro Series/Country and Region Code.pdf",
+      "id": "1VZ5eO5YupI2SQgY4iM-nH2h6CRIb9JSf",
+      "sha256": "c51d2f6139649bf4f7076b3107469be6c75cabcf1e66df0b2be0d1c6da786353",
+      "bytes": 419700
+    },
+    {
+      "path": "ISAPI/Control de Acceso/ISAPI_Face Recognition Terminals_Pro Series/ISAPI_Face Recognition Terminals_Pro Series/ErrorCode.xlsx",
+      "id": "1tKIC5RZMVI32hvBMBaHOxuepZ1_s6Bb_",
+      "sha256": "fbc5c3f4ccfbd69d6a235684387d764d6814b1037f823c6da0ae4c7d9f67a5f1",
+      "bytes": 141657
+    },
+    {
+      "path": "ISAPI/Control de Acceso/ISAPI_Face Recognition Terminals_Pro Series/ISAPI_Face Recognition Terminals_Pro Series/Field Dictionary.xlsx",
+      "id": "1kGKZaW-FR8jq8FmcvooNi-GUBFt8RTuZ",
+      "sha256": "dca4382d6c6ec3695e24bb1a612d7ba46d212ade328b63b056770202be8b4627",
+      "bytes": 104599
+    },
+    {
+      "path": "ISAPI/Control de Acceso/ISAPI_Face Recognition Terminals_Pro Series/ISAPI_Face Recognition Terminals_Pro Series/ISAPI_Face Recognition Terminals_Pro Series.pdf",
+      "id": "1xa36ksMtVydSZLs_eiMwFwCB4sJJBkZ-",
+      "sha256": "c2e130b307b4d4c4b6c384382354de61ee336b6a99a23f60aeb7c8c1563c8c74",
+      "bytes": 11083155
+    },
+    {
+      "path": "ISAPI/Control de Acceso/ISAPI_Face Recognition Terminals_Pro Series/ISAPI_Face Recognition Terminals_Pro Series/Log.pdf",
+      "id": "1RnMjapl62Vu_8ju2tPYWR1w2vYBh2OVS",
+      "sha256": "11502d1fb5f8e583a83831e0cec13177d483f8accafcfe24b4f59177e8b8111a",
+      "bytes": 378888
+    },
+    {
+      "path": "ISAPI/Control de Acceso/ISAPI_Face Recognition Terminals_Pro Series/ISAPI_Face Recognition Terminals_Pro Series/Region Code.pdf",
+      "id": "1NUMr3McXSRlDpCVVOcXO2lUXERwf592s",
+      "sha256": "93626ef778f31d30ba07988ab0c2c58dfedb1741ce6b834ab5f0f7d3ac98d86a",
+      "bytes": 209219
+    },
+    {
+      "path": "ISAPI/Control de Acceso/ISAPI_Face Recognition Terminals_Ultra Series/ISAPI_Face Recognition Terminals_Ultra Series/Access Control Event Types and Event Linkage Types.pdf",
+      "id": "1WWq_2jJ1-l9KeAJachccv0DdN4dpqkog",
+      "sha256": "ec0343d53eefef4292783c3a986071d50e11378e09800b556d58fd32b3f866b2",
+      "bytes": 1309291
+    },
+    {
+      "path": "ISAPI/Control de Acceso/ISAPI_Face Recognition Terminals_Ultra Series/ISAPI_Face Recognition Terminals_Ultra Series/Country and Region Code.pdf",
+      "id": "1zrj2AVTI70c93iKuyFbWaTvRLAyCRIoH",
+      "sha256": "e4765f1d68b650cfafdaf689722bc74aec435c90ae2ccd56219c43a00a2fa387",
+      "bytes": 419700
+    },
+    {
+      "path": "ISAPI/Control de Acceso/ISAPI_Face Recognition Terminals_Ultra Series/ISAPI_Face Recognition Terminals_Ultra Series/ErrorCode.xlsx",
+      "id": "1F9ie7yf8M9UT71BOd6D7USvp6gwDFPPC",
+      "sha256": "fbc5c3f4ccfbd69d6a235684387d764d6814b1037f823c6da0ae4c7d9f67a5f1",
+      "bytes": 141657
+    },
+    {
+      "path": "ISAPI/Control de Acceso/ISAPI_Face Recognition Terminals_Ultra Series/ISAPI_Face Recognition Terminals_Ultra Series/Field Dictionary.xlsx",
+      "id": "1-6w0xY_aSMg-hT_qkDb9kvtCKBuJq_Yu",
+      "sha256": "dca4382d6c6ec3695e24bb1a612d7ba46d212ade328b63b056770202be8b4627",
+      "bytes": 104599
+    },
+    {
+      "path": "ISAPI/Control de Acceso/ISAPI_Face Recognition Terminals_Ultra Series/ISAPI_Face Recognition Terminals_Ultra Series/ISAPI_Face Recognition Terminals_Ultra Series.pdf",
+      "id": "1SsqcmMPUZVhP3Iim8XdSF2Df2LBsHAUi",
+      "sha256": "811f5a533233aee39c079247dca432c61506bd61e01b28b1f2012b8428489a3f",
+      "bytes": 5971618
+    },
+    {
+      "path": "ISAPI/Control de Acceso/ISAPI_Face Recognition Terminals_Ultra Series/ISAPI_Face Recognition Terminals_Ultra Series/Log.pdf",
+      "id": "1-3qyfPaIPlFfE--AR95mKam_qmZ5hcTy",
+      "sha256": "29f28dfa1f831a3208ed18195d2c282529f37a9517f8414ae2874bbd757bf77f",
+      "bytes": 378888
+    },
+    {
+      "path": "ISAPI/Control de Acceso/ISAPI_Face Recognition Terminals_Ultra Series/ISAPI_Face Recognition Terminals_Ultra Series/Region Code.pdf",
+      "id": "1QdrrBUE1PgwfbkKK3Yqc4WHi4vo8X8JZ",
+      "sha256": "6f8c84a0fd61dfee28cfc1383e9764f41a7d82eb4785251b49da687197c6b7bb",
+      "bytes": 209219
+    },
+    {
+      "path": "ISAPI/Control de Acceso/ISAPI_Face Recognition Terminals_Value Series/ISAPI_Face Recognition Terminals_Value Series/Access Control Event Types and Event Linkage Types.pdf",
+      "id": "1zgW71HxfI0vP20_V36mungO6azXHOavu",
+      "sha256": "600cb7d0fd744302be879e14721c8d6f17ab2b90a416f5eb854440cf7f795537",
+      "bytes": 1309291
+    },
+    {
+      "path": "ISAPI/Control de Acceso/ISAPI_Face Recognition Terminals_Value Series/ISAPI_Face Recognition Terminals_Value Series/Country and Region Code.pdf",
+      "id": "1zr2G6jgUoQvESGUl2exyF-8pxlfsl4o6",
+      "sha256": "a19ae5430ce4092469393ee02f66a37b76750aad44887801368f84a5e3078262",
+      "bytes": 419700
+    },
+    {
+      "path": "ISAPI/Control de Acceso/ISAPI_Face Recognition Terminals_Value Series/ISAPI_Face Recognition Terminals_Value Series/ErrorCode.xlsx",
+      "id": "17Fgc51vcMchKDTMzNkElhnyiMSACtf6X",
+      "sha256": "fbc5c3f4ccfbd69d6a235684387d764d6814b1037f823c6da0ae4c7d9f67a5f1",
+      "bytes": 141657
+    },
+    {
+      "path": "ISAPI/Control de Acceso/ISAPI_Face Recognition Terminals_Value Series/ISAPI_Face Recognition Terminals_Value Series/Field Dictionary.xlsx",
+      "id": "1Mu4mzKNhPQW9c88sa0da4KHFIXbd8rhC",
+      "sha256": "dca4382d6c6ec3695e24bb1a612d7ba46d212ade328b63b056770202be8b4627",
+      "bytes": 104599
+    },
+    {
+      "path": "ISAPI/Control de Acceso/ISAPI_Face Recognition Terminals_Value Series/ISAPI_Face Recognition Terminals_Value Series/ISAPI_Face Recognition Terminals_Value Series.pdf",
+      "id": "1EqOtEXJZhgMzErrvncaleZBxmpcojVyQ",
+      "sha256": "81b83e8336490fa7fdf922f158a2f34c92589936535a78323793d556a9f8dcf6",
+      "bytes": 11883474
+    },
+    {
+      "path": "ISAPI/Control de Acceso/ISAPI_Face Recognition Terminals_Value Series/ISAPI_Face Recognition Terminals_Value Series/Log.pdf",
+      "id": "1VpAdYATPtiUxGwsHCQKw2EiighK5SYRT",
+      "sha256": "8b04f18c421488d8e14fc85a76dadb55684cbccf0aba07f3ecab5ab7bea9cc49",
+      "bytes": 378888
+    },
+    {
+      "path": "ISAPI/Control de Acceso/ISAPI_Face Recognition Terminals_Value Series/ISAPI_Face Recognition Terminals_Value Series/Region Code.pdf",
+      "id": "1i-vtc0DdOw0cC9VZ0fM2ra4_FiGkQ637",
+      "sha256": "124d6be5c8bb4d895600cc92f936f1873d72899584ffab218904d634ce00ea42",
+      "bytes": 209219
+    },
+    {
+      "path": "ISAPI/Control de Acceso/ISAPI_IP Series_Pro Series/ISAPI_IP Series_Pro Series/Access Control Event Types and Event Linkage Types.pdf",
+      "id": "10_N3XyIsoLlcebfqRQfGqMb8D2pl_3n9",
+      "sha256": "504808cf2bcc289058c60c0ac29647d2d6694b0169733b21c38ee31db6ab48db",
+      "bytes": 1309291
+    },
+    {
+      "path": "ISAPI/Control de Acceso/ISAPI_IP Series_Pro Series/ISAPI_IP Series_Pro Series/Country and Region Code.pdf",
+      "id": "1qeTD5tJumexUmSiHt2dOCvECbKc6wd3n",
+      "sha256": "6adfa9893068d5daaeaaab47b1e1776f4d96d38fe30ce12629591151c4df852a",
+      "bytes": 419700
+    },
+    {
+      "path": "ISAPI/Control de Acceso/ISAPI_IP Series_Pro Series/ISAPI_IP Series_Pro Series/ErrorCode.xlsx",
+      "id": "1etK9_iE67u4-xGUZ6TWAveC1HfKNj1fx",
+      "sha256": "fbc5c3f4ccfbd69d6a235684387d764d6814b1037f823c6da0ae4c7d9f67a5f1",
+      "bytes": 141657
+    },
+    {
+      "path": "ISAPI/Control de Acceso/ISAPI_IP Series_Pro Series/ISAPI_IP Series_Pro Series/Field Dictionary.xlsx",
+      "id": "1TH-ZbTyo8Fx6fRUpxSFJUhw5IpU7p-0r",
+      "sha256": "dca4382d6c6ec3695e24bb1a612d7ba46d212ade328b63b056770202be8b4627",
+      "bytes": 104599
+    },
+    {
+      "path": "ISAPI/Control de Acceso/ISAPI_IP Series_Pro Series/ISAPI_IP Series_Pro Series/ISAPI_IP Series_Pro Series.pdf",
+      "id": "13ugqVlRdJ--498sFj_B8xXAsiu_5OTWG",
+      "sha256": "7cbd71ed905366179a6d521a12148bc7f993432d3bc2714ae8b9501257876553",
+      "bytes": 10086485
+    },
+    {
+      "path": "ISAPI/Control de Acceso/ISAPI_IP Series_Pro Series/ISAPI_IP Series_Pro Series/Log.pdf",
+      "id": "1zFa4n9XNWMnCdIXGuJYKWiOvPQMPTcAP",
+      "sha256": "4576296d66f108df87b5b536f49c421e62006553ae41886d05fec3fe8e1adc5e",
+      "bytes": 378888
+    },
+    {
+      "path": "ISAPI/Control de Acceso/ISAPI_IP Series_Pro Series/ISAPI_IP Series_Pro Series/Region Code.pdf",
+      "id": "1WunaeQQtYkiomkeGlR_K1YOIcQX8XElk",
+      "sha256": "dcd794d5e1adde0de90e8bf129bd877388785f635790c7eb1fa694329a9c89c7",
+      "bytes": 209219
+    },
+    {
+      "path": "ISAPI/Control de Acceso/ISAPI_Speed Gates_Swing Barriers/ISAPI_Speed Gates_Swing Barriers/Access Control Event Types and Event Linkage Types.pdf",
+      "id": "1zX1OoYoRSWqlD80YYTY7ezWraq4yyrnG",
+      "sha256": "00249ad47af7347a546a891c48e799cb7417827109e98b4a1d5ab16e1328a525",
+      "bytes": 846258
+    },
+    {
+      "path": "ISAPI/Control de Acceso/ISAPI_Speed Gates_Swing Barriers/ISAPI_Speed Gates_Swing Barriers/Country and Region Code.pdf",
+      "id": "1-LzXnZIVkMPid7JN4X-5tR491jnOwz2V",
+      "sha256": "2f072216be2739fb73f37db3b6a490aaa9308ac50de6f4b7406ba42a6ff95647",
+      "bytes": 283973
+    },
+    {
+      "path": "ISAPI/Control de Acceso/ISAPI_Speed Gates_Swing Barriers/ISAPI_Speed Gates_Swing Barriers/ErrorCode.xlsx",
+      "id": "1grT-RG6Xgpa8KVJzDHwQeQnysyeMdXbl",
+      "sha256": "fbc5c3f4ccfbd69d6a235684387d764d6814b1037f823c6da0ae4c7d9f67a5f1",
+      "bytes": 141657
+    },
+    {
+      "path": "ISAPI/Control de Acceso/ISAPI_Speed Gates_Swing Barriers/ISAPI_Speed Gates_Swing Barriers/Field Dictionary.xlsx",
+      "id": "1Y6LfhgTQBgOIY-m1roduLUsNuJn7gf4g",
+      "sha256": "dca4382d6c6ec3695e24bb1a612d7ba46d212ade328b63b056770202be8b4627",
+      "bytes": 104599
+    },
+    {
+      "path": "ISAPI/Control de Acceso/ISAPI_Speed Gates_Swing Barriers/ISAPI_Speed Gates_Swing Barriers/ISAPI_Speed Gates_Swing Barriers.pdf",
+      "id": "1dbldHK_Nl14tPcpkN66WkSrI6PsV95vN",
+      "sha256": "79a98fbf9999bf45b385576e4fa4624642aa8440615b94f2e389befc43035a8a",
+      "bytes": 10137423
+    },
+    {
+      "path": "ISAPI/Control de Acceso/ISAPI_Speed Gates_Swing Barriers/ISAPI_Speed Gates_Swing Barriers/Log.pdf",
+      "id": "12gtZqoeY3lT-tWCioRxTMqqN1bYfcTWk",
+      "sha256": "3cab7e107822a04d6cf5dca5bb2ac3c0b44d82a7db08f90fe728c42ed1f3c297",
+      "bytes": 344989
+    },
+    {
+      "path": "ISAPI/Control de Acceso/ISAPI_Speed Gates_Swing Barriers/ISAPI_Speed Gates_Swing Barriers/Region Code.pdf",
+      "id": "1u0yI2rLtFUX7NtoWa_93r_gX42AA4tHU",
+      "sha256": "3ab5a707b33731e2657bad89d6a235ace183e47d7b99d9a69a9cce6b4d9257c7",
+      "bytes": 181135
+    },
+    {
+      "path": "ISAPI/Control de Acceso/Person Based Access Control/ISAPI Control de Acceso.postman_collection.json",
+      "id": "1vFoCZqXIU5a0NUIwU1hVq_cRKxX9ttLo",
+      "sha256": "2765ba955f977c6dccedc4e0c026d1405fb1aea086d04e4691006eef58f21d68",
+      "bytes": 114105
+    },
+    {
+      "path": "ISAPI/Control de Acceso/Person Based Access Control/Person Based Access Control.pdf",
+      "id": "15K3hv6CYOxBxFHVVo1-NI9BWpbuzqvpX",
+      "sha256": "4a4c1ed2ef8a56ccb576f0c3774aa9c3083b0ce3e52e985eded48ef2e3ecb55e",
+      "bytes": 5538393
+    },
+    {
+      "path": "ISAPI/Intelligent Security API (ANPR) Part 1.pdf",
+      "id": "12oHPArSvOUkQ6zvT6yBahuFsjih2p8Xn",
+      "sha256": "4f0eb5578f7feb2fbdc2254bbbd59027f86c10670b1e2db84d7f0ec9bb39a05b",
+      "bytes": 1701944
+    },
+    {
+      "path": "ISAPI/Intelligent Security API (ANPR) Part 2.pdf",
+      "id": "1KPzTc1AneVMz93Ho5IBaMrTMUlmI18tN",
+      "sha256": "15f4fd94dc4ba4a8666ba95055862a9dafe8388c4049c6e5ddc837e324d7f9a3",
+      "bytes": 962723
+    },
+    {
+      "path": "ISAPI/Intelligent Security API (General).pdf",
+      "id": "1N2ERyggYGKL_bzNqf6bL4GS7ZDiRL4zE",
+      "sha256": "09d6458f6b25d8e6d15c75473e08b8fab96813b1eeeebd94175a705bbbbbc995",
+      "bytes": 7928224
+    },
+    {
+      "path": "ISAPI/Intelligent Security API (Intelligent Analysis and Event).pdf",
+      "id": "1LxfF8m2TCi_-xL4DyYBzO8XS01n4sjnD",
+      "sha256": "67cd79c9bf778409cc529d61650d21f2eacf6786faa7c3e681910404417a337e",
+      "bytes": 12750757
+    },
+    {
+      "path": "ISAPI/Intelligent Security API( Person-Based Access Control ).pdf",
+      "id": "19pqweZTzPLWeemmyQo8m5PtG49NMyuUu",
+      "sha256": "1a70466329b065c225d6d9c0e8c218c4e404cb2d01ee78e03525e581f28796e7",
+      "bytes": 1150671
+    },
+    {
+      "path": "ISAPI/isapi.pdf",
+      "id": "1lQTHx3cQhPiXFOpuphwqvIhXzefTNeyS",
+      "sha256": "3d687dafc8e878563493c6acb8b9f1ff3f690d72900c69d6d561cb0246d56703",
+      "bytes": 5224806
+    },
+    {
+      "path": "ISAPI/Videovigilancia/ISAPI Videovigilancia.txt",
+      "id": "1LmIB13gCnWju552Ae3xaNexEA_ZzFhCj",
+      "sha256": "f48b0bfd7acc5b29cc76e9ba30f5a6086a5ff72ff4c4fc67c402103036db1501",
+      "bytes": 131547
+    },
+    {
+      "path": "ISAPI/Videovigilancia/ISAPI_Network Cameras_DeepinView Series/ISAPI_Network Cameras_DeepinView Series/Access Control Event Types and Event Linkage Types.pdf",
+      "id": "1W6xBTRELC7ao6vGQJPmfOjFrF_PWKD60",
+      "sha256": "f7ecbe4af68a780579a310fdfd9796125220f3062423b16935f3027f8d641c26",
+      "bytes": 1309587
+    },
+    {
+      "path": "ISAPI/Videovigilancia/ISAPI_Network Cameras_DeepinView Series/ISAPI_Network Cameras_DeepinView Series/Country and Region Code.pdf",
+      "id": "14nQ8Maqk4hhXYSkRrwY8q4EJu3moAn9q",
+      "sha256": "008e53114c7e3cc051243364e6d623f869eaee28955abbfd2e7b9b05e84821d4",
+      "bytes": 419889
+    },
+    {
+      "path": "ISAPI/Videovigilancia/ISAPI_Network Cameras_DeepinView Series/ISAPI_Network Cameras_DeepinView Series/ErrorCode.xlsx",
+      "id": "1xXoVMfJbBv0oVTp9klthEnGneU1ZFufF",
+      "sha256": "fbc5c3f4ccfbd69d6a235684387d764d6814b1037f823c6da0ae4c7d9f67a5f1",
+      "bytes": 141657
+    },
+    {
+      "path": "ISAPI/Videovigilancia/ISAPI_Network Cameras_DeepinView Series/ISAPI_Network Cameras_DeepinView Series/Field Dictionary.xlsx",
+      "id": "1rM8hzUixtBThEO6tcfv5CNwWBUUlXqF4",
+      "sha256": "dca4382d6c6ec3695e24bb1a612d7ba46d212ade328b63b056770202be8b4627",
+      "bytes": 104599
+    },
+    {
+      "path": "ISAPI/Videovigilancia/ISAPI_Network Cameras_DeepinView Series/ISAPI_Network Cameras_DeepinView Series/ISAPI_Network Cameras_DeepinView Series.pdf",
+      "id": "19DdFcltg41J_TV28JjYNBztsU9ml_2Ra",
+      "sha256": "e1efe276dc351aa15c771c9a33bea0ee7ac7b4324494212bc80c457640acb6d7",
+      "bytes": 12266491
+    },
+    {
+      "path": "ISAPI/Videovigilancia/ISAPI_Network Cameras_DeepinView Series/ISAPI_Network Cameras_DeepinView Series/Log.pdf",
+      "id": "1L-Z6V4mYHbucRdj2Ry1fcMAOkjbJgM8n",
+      "sha256": "65095eee8903847d3b10520bd4f27c5c56d05fd8d13b6ddcc4b96bf7bcfce025",
+      "bytes": 379166
+    },
+    {
+      "path": "ISAPI/Videovigilancia/ISAPI_Network Cameras_DeepinView Series/ISAPI_Network Cameras_DeepinView Series/Region Code.pdf",
+      "id": "1OGZTm7xSSosGpG8P0OtgXDHQeyi0Ag_I",
+      "sha256": "8db600a910f5bc5701e29c24fb08437659b6385696caa6c9420aa40f9bb3f0cc",
+      "bytes": 209369
+    },
+    {
+      "path": "ISAPI/Videovigilancia/ISAPI_Network Cameras_Pro Series(EasyIP)/ISAPI_Network Cameras_Pro Series(EasyIP)/ISAPI_Network Cameras_Pro Series(EasyIP).pdf",
+      "id": "18BNZCtk5seFAlhY_WYPzVMlt_Q4SDYVv",
+      "sha256": "521b577f90417b3fb458608d181fffd6b2f02d1f2de31d6746da9e36e4a7e373",
+      "bytes": 9306308
+    },
+    {
+      "path": "ISAPI/Videovigilancia/ISAPI_Network Video Recorders_Pro Series/ISAPI_Network Video Recorders_Pro Series/Access Control Event Types and Event Linkage Types.pdf",
+      "id": "1E1-J1uJwV0AcKU4WkxVkK22q8mfrJGFi",
+      "sha256": "e30a980e61ba0ee68e2fc51f929f92c2d586b0a8a616041dd35bfe6630df5d2c",
+      "bytes": 1309587
+    },
+    {
+      "path": "ISAPI/Videovigilancia/ISAPI_Network Video Recorders_Pro Series/ISAPI_Network Video Recorders_Pro Series/Country and Region Code.pdf",
+      "id": "1dsQ4_z9po5GpJ7klzRNpBkOoW581dLc-",
+      "sha256": "96ab8585b0dcaadf525c483f16ba9c5d52c81abcbebd6cd1d20e520ecd0a10d7",
+      "bytes": 419889
+    },
+    {
+      "path": "ISAPI/Videovigilancia/ISAPI_Network Video Recorders_Pro Series/ISAPI_Network Video Recorders_Pro Series/ErrorCode.xlsx",
+      "id": "1-CK2bqPLpatk6428D0oNhptLiePojt1X",
+      "sha256": "fbc5c3f4ccfbd69d6a235684387d764d6814b1037f823c6da0ae4c7d9f67a5f1",
+      "bytes": 141657
+    },
+    {
+      "path": "ISAPI/Videovigilancia/ISAPI_Network Video Recorders_Pro Series/ISAPI_Network Video Recorders_Pro Series/Field Dictionary.xlsx",
+      "id": "1rNxHVfm3VE2dQhwni7U7ew8f0dnBgWWN",
+      "sha256": "dca4382d6c6ec3695e24bb1a612d7ba46d212ade328b63b056770202be8b4627",
+      "bytes": 104599
+    },
+    {
+      "path": "ISAPI/Videovigilancia/ISAPI_Network Video Recorders_Pro Series/ISAPI_Network Video Recorders_Pro Series/ISAPI_Network Video Recorders_Pro Series.pdf",
+      "id": "19fBYmc-W_2tFxOqo64A_OtU0WIazPr3O",
+      "sha256": "7c10b9f8afa2d9c249ca0547a08f3eb95b3bb09c9c43ba2b22970516d69d6852",
+      "bytes": 8944328
+    },
+    {
+      "path": "ISAPI/Videovigilancia/ISAPI_Network Video Recorders_Pro Series/ISAPI_Network Video Recorders_Pro Series/Log.pdf",
+      "id": "1AzPI5Qmp4bhBwS-QMRfYUF3IKQ-attcE",
+      "sha256": "1d63bbcbde86253fa4e48227676b92273f3ccfbfd91210ce5fb0506cce5d2dd0",
+      "bytes": 379166
+    },
+    {
+      "path": "ISAPI/Videovigilancia/ISAPI_Network Video Recorders_Pro Series/ISAPI_Network Video Recorders_Pro Series/Region Code.pdf",
+      "id": "1ESaCncSJA_KPiCuJtUM7HR_WYgnRAb7i",
+      "sha256": "b8fdaf341acc1ec5906e7176e03ab09c966e8a4f28fe4305457c26f0d32f8164",
+      "bytes": 209369
+    },
+    {
+      "path": "ISAPI/Videovigilancia/ISAPI_Network Video Recorders_Special Series/ISAPI_Network Video Recorders_Special Series/Access Control Event Types and Event Linkage Types.pdf",
+      "id": "1Sl_TlRaPGEk2ai-y10WHnjTDXU0H9ifS",
+      "sha256": "a79ec6e49b932650acced1da52de4bad86a7254e3c4e4e66f344900f851b40a6",
+      "bytes": 1309587
+    },
+    {
+      "path": "ISAPI/Videovigilancia/ISAPI_Network Video Recorders_Special Series/ISAPI_Network Video Recorders_Special Series/Country and Region Code.pdf",
+      "id": "1G60FRbNs-9uhfXKOiv-YVEKOy53C1OoA",
+      "sha256": "e89b47d73cf89fc892b25e07708e1346229e4360f879226f3e8d0cd2dc88f09d",
+      "bytes": 419889
+    },
+    {
+      "path": "ISAPI/Videovigilancia/ISAPI_Network Video Recorders_Special Series/ISAPI_Network Video Recorders_Special Series/ErrorCode.xlsx",
+      "id": "1VKHmGsC_5UZoDb46J-pfgO-GVDuxCifw",
+      "sha256": "fbc5c3f4ccfbd69d6a235684387d764d6814b1037f823c6da0ae4c7d9f67a5f1",
+      "bytes": 141657
+    },
+    {
+      "path": "ISAPI/Videovigilancia/ISAPI_Network Video Recorders_Special Series/ISAPI_Network Video Recorders_Special Series/Field Dictionary.xlsx",
+      "id": "1itWWPPhD6egV9dXWF6nUM1OkLGFmd2lB",
+      "sha256": "dca4382d6c6ec3695e24bb1a612d7ba46d212ade328b63b056770202be8b4627",
+      "bytes": 104599
+    },
+    {
+      "path": "ISAPI/Videovigilancia/ISAPI_Network Video Recorders_Special Series/ISAPI_Network Video Recorders_Special Series/ISAPI_Network Video Recorders_Special Series.pdf",
+      "id": "1Uo5bHpBPaAslZAqwtMmoXjOLwZVQoNO3",
+      "sha256": "b1168636b249e85d23fae7f78d48821b305def5650652f954254496a3b6f259d",
+      "bytes": 5178974
+    },
+    {
+      "path": "ISAPI/Videovigilancia/ISAPI_Network Video Recorders_Special Series/ISAPI_Network Video Recorders_Special Series/Log.pdf",
+      "id": "1lB9BCPelG_ze_Op2_bu7eSlKrXNGdqfx",
+      "sha256": "57e0f7d1bd66b4bd52f56d01ec2206e8e97bd4c6d7689d31e7aabff40427d4a4",
+      "bytes": 379166
+    },
+    {
+      "path": "ISAPI/Videovigilancia/ISAPI_Network Video Recorders_Special Series/ISAPI_Network Video Recorders_Special Series/Region Code.pdf",
+      "id": "1jMAI8qPvgrRo3l6KwdmOhhfZRQikUpKY",
+      "sha256": "fe88640c16ea7aa16bf7f542d79b816a6c6c59a64aa5154f565dc0083bda3fe7",
+      "bytes": 209369
+    },
+    {
+      "path": "ISAPI/Videovigilancia/ISAPI_Network Video Recorders_VPro Series/ISAPI_Network Video Recorders_VPro Series/Access Control Event Types and Event Linkage Types.pdf",
+      "id": "1p1EkIj3i2ZsCTXQ5pU8k19_qD_o1rveX",
+      "sha256": "873ceffed2afe1dfbe08d81c61ff5690d29b3b420cd05e21fb31583dd4fba956",
+      "bytes": 1309587
+    },
+    {
+      "path": "ISAPI/Videovigilancia/ISAPI_Network Video Recorders_VPro Series/ISAPI_Network Video Recorders_VPro Series/Country and Region Code.pdf",
+      "id": "10L2btaawJhGE6TI50yM6kzjgh5IEo1qH",
+      "sha256": "deca1638d98cf3532ecc65c53753b7bbbe6b94a67071633e5b644fa3f887d779",
+      "bytes": 419889
+    },
+    {
+      "path": "ISAPI/Videovigilancia/ISAPI_Network Video Recorders_VPro Series/ISAPI_Network Video Recorders_VPro Series/ErrorCode.xlsx",
+      "id": "1PPqO4HU5Eo9eKMaD-xTdp-q5aMI7Lk8_",
+      "sha256": "fbc5c3f4ccfbd69d6a235684387d764d6814b1037f823c6da0ae4c7d9f67a5f1",
+      "bytes": 141657
+    },
+    {
+      "path": "ISAPI/Videovigilancia/ISAPI_Network Video Recorders_VPro Series/ISAPI_Network Video Recorders_VPro Series/Field Dictionary.xlsx",
+      "id": "1X514Ra6kMdrGDDJYqHMGjanmjT35zWeR",
+      "sha256": "dca4382d6c6ec3695e24bb1a612d7ba46d212ade328b63b056770202be8b4627",
+      "bytes": 104599
+    },
+    {
+      "path": "ISAPI/Videovigilancia/ISAPI_Network Video Recorders_VPro Series/ISAPI_Network Video Recorders_VPro Series/ISAPI_Network Video Recorders_VPro Series.pdf",
+      "id": "1rfk1W-pij0GPRqMoYJQyjXCVzjgnMPne",
+      "sha256": "10c8975c9a7efd1619e61abc3ff2d3dd89e780142d7a1407373dd253b9f2c215",
+      "bytes": 7311196
+    },
+    {
+      "path": "ISAPI/Videovigilancia/ISAPI_Network Video Recorders_VPro Series/ISAPI_Network Video Recorders_VPro Series/Log.pdf",
+      "id": "1EWHRsajgh472CsryRXL0RsnLliliswsg",
+      "sha256": "8c5d97880bca61a0cb962d6471e08975533470f0db100e74b02f258646f9d332",
+      "bytes": 379166
+    },
+    {
+      "path": "ISAPI/Videovigilancia/ISAPI_Network Video Recorders_VPro Series/ISAPI_Network Video Recorders_VPro Series/Region Code.pdf",
+      "id": "1oiCtfG2bh4PXHRU3Q_5HoedV1mjauSUa",
+      "sha256": "bd2c0e9768adf57d63d83f152fbbc347ad1e1d82682768c81c68da082205f69d",
+      "bytes": 209369
+    }
+  ],
+  "github": {
+    "repo": "SYSCOM-Labs/API-DOCS",
+    "commit": "a4547f0458f71f6f7871ed2e3387005dee1aac7d",
+    "files": [
+      {
+        "path": "HIKVISION/HikConnect-Team-Skill/README.md",
+        "key": "ApiDocs/HikConnect/HikConnect-Team-Skill/README.md",
+        "sha256": "40d28b27575a764fe7284f105a6b90461f705cba6c1abafd8b01607c729918a9",
+        "bytes": 2702
+      },
+      {
+        "path": "HIKVISION/HikConnect-Team/APENDICE-A.md",
+        "key": "ApiDocs/HikConnect/HikConnect-Team/APENDICE-A.md",
+        "sha256": "cee6b17c891766eff8cd1f7357acc66d64acb8149bb1d426f0d6ca72ad0ef454",
+        "bytes": 97437
+      },
+      {
+        "path": "HIKVISION/HikConnect-Team/HISTORIAL-ACTUALIZACIONES.md",
+        "key": "ApiDocs/HikConnect/HikConnect-Team/HISTORIAL-ACTUALIZACIONES.md",
+        "sha256": "792017eceb54b87d634328e063914f93bdf903cab102396849c3fe5d6aa2f7ec",
+        "bytes": 5370
+      },
+      {
+        "path": "HIKVISION/HikConnect-Team/llms-full.txt",
+        "key": "ApiDocs/HikConnect/HikConnect-Team/llms-full.txt",
+        "sha256": "a73a926b33f7e7e51ff679811a60888421c4a50c0ed3987ca34d6d08f14409d0",
+        "bytes": 353979
+      },
+      {
+        "path": "HIKVISION/HikConnect-Team/llms.txt",
+        "key": "ApiDocs/HikConnect/HikConnect-Team/llms.txt",
+        "sha256": "ce7fa200819af8914807121fdd5f1443ca3b5ecf6b52ba82e0d9f62f48e7e758",
+        "bytes": 16785
+      },
+      {
+        "path": "HIKVISION/HikConnect-Team/README.md",
+        "key": "ApiDocs/HikConnect/HikConnect-Team/README.md",
+        "sha256": "d2e5baee988f0e79394d3b3a65846b705b1249a06bb002f867cbc871c78acd1a",
+        "bytes": 218231
+      },
+      {
+        "path": "HIKVISION/HikGateway/APENDICE-A.md",
+        "key": "ApiDocs/HikGateway/HikGateway/APENDICE-A.md",
+        "sha256": "4a52423dd34821e7d1575ef92b365bd79ae1fed9cc0b3dbb7d0d0f27fb3a7e30",
+        "bytes": 36633
+      },
+      {
+        "path": "HIKVISION/HikGateway/docs/HikGateway.postman_collection.json",
+        "key": "ApiDocs/HikGateway/HikGateway/docs/HikGateway.postman_collection.json",
+        "sha256": "f756ab8bbd302e25e220bf269bf455cb3be0ca854750e76dd3e416201834604d",
+        "bytes": 227399
+      },
+      {
+        "path": "HIKVISION/HikGateway/HISTORIAL-ACTUALIZACIONES.md",
+        "key": "ApiDocs/HikGateway/HikGateway/HISTORIAL-ACTUALIZACIONES.md",
+        "sha256": "5f06587de5ea9459a503dd3e8eeb4a2507d90724bb05e9b11187c09ce7ec1670",
+        "bytes": 3705
+      },
+      {
+        "path": "HIKVISION/HikGateway/README.md",
+        "key": "ApiDocs/HikGateway/HikGateway/README.md",
+        "sha256": "9366fa57bdc2dd3ec2341ebae521eba87fd4df282109a0e3e13a30596af0dcf6",
+        "bytes": 171489
+      },
+      {
+        "path": "HIKVISION/HikPartnerPro/APENDICE-A.md",
+        "key": "ApiDocs/HikPartnerPro/HikPartnerPro/APENDICE-A.md",
+        "sha256": "573299a8375f0bfcd55a3701552a3bedfcf1e16da7e61c7f4ec4eb2fa39c936d",
+        "bytes": 4152
+      },
+      {
+        "path": "HIKVISION/HikPartnerPro/docs/README.md",
+        "key": "ApiDocs/HikPartnerPro/HikPartnerPro/docs/README.md",
+        "sha256": "2a6d63caaf9b21b644be64212fd04dba5d45e55325c9d18563ec6de594094917",
+        "bytes": 427
+      },
+      {
+        "path": "HIKVISION/HikPartnerPro/HISTORIAL-ACTUALIZACIONES.md",
+        "key": "ApiDocs/HikPartnerPro/HikPartnerPro/HISTORIAL-ACTUALIZACIONES.md",
+        "sha256": "40b24790b3a4eb0df05505288afd039381fbc748a26a8cd0addca28f1fb160f6",
+        "bytes": 1407
+      },
+      {
+        "path": "HIKVISION/HikPartnerPro/README.md",
+        "key": "ApiDocs/HikPartnerPro/HikPartnerPro/README.md",
+        "sha256": "e6f42f9302432b31e6600269d7486597112e473cb1b4f2b40105f8601a4b5a0f",
+        "bytes": 4924
+      },
+      {
+        "path": "HIKVISION/README.md",
+        "key": "ApiDocs/README.md",
+        "sha256": "7a5c148318521984cc58ac729cab6f73176be82e67ccc46a288e9c1769df0401",
+        "bytes": 2731
+      }
+    ]
+  }
+}

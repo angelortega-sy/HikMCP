@@ -1,0 +1,46 @@
+{
+  "name": "hikmcp",
+  "version": "1.10.0",
+  "license": "Apache-2.0",
+  "packageManager": "pnpm@10.34.6",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "bootstrap": "pnpm -r --if-present build && pnpm sync-knowledge --soft && pnpm selfcheck",
+    "sync-knowledge": "node scripts/sync-knowledge.mjs",
+    "check-versions": "node scripts/check-versions.mjs",
+    "selfcheck": "node scripts/doctor.mjs",
+    "onboard": "node scripts/onboard.mjs",
+    "pack-portable": "node scripts/pack-portable.mjs",
+    "add-device": "node scripts/add-device.mjs",
+    "setup-secrets": "node scripts/setup-secrets.mjs",
+    "oauth-check": "node scripts/oauth-check.mjs",
+    "hikui-check": "node scripts/hikui-check.mjs",
+    "inventory": "node scripts/inventory.mjs",
+    "evidence": "node scripts/evidence.mjs",
+    "health": "node scripts/health.mjs",
+    "listen-events": "node scripts/listen-events.mjs",
+    "setup-player": "node scripts/setup-player.mjs",
+    "ingest-docs": "node scripts/ingest-docs.mjs",
+    "build-embeddings": "node scripts/build-embeddings.mjs",
+    "eval-knowledge": "node scripts/eval-knowledge.mjs",
+    "jarvis": "node scripts/jarvis.mjs",
+    "setup-clients": "node scripts/setup-clients.mjs",
+    "setup-hikcentral": "node scripts/setup-hikcentral.mjs",
+    "audit-clients": "node scripts/audit-clients.mjs",
+    "rehearse-from-zero": "node scripts/rehearse-from-zero.mjs",
+    "verify-registration": "node scripts/verify-registration.mjs",
+    "lint": "node scripts/check-no-secrets.mjs",
+    "typecheck": "pnpm -r --if-present typecheck",
+    "test:scripts": "node --test \"scripts/*.test.mjs\"",
+    "test": "pnpm -r --if-present test && pnpm test:scripts"
+  },
+  "devDependencies": {
+    "@clack/prompts": "^1.8.1",
+    "yaml": "^2.9.1"
+  },
+  "dependencies": {
+    "nodemailer": "^10.3.1"
+  }
+}
